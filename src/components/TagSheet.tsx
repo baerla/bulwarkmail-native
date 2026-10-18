@@ -159,7 +159,7 @@ export function tagRowIndent(depth: number): { paddingLeft: number } {
 
 function makeStyles(c: ThemePalette) {
   return StyleSheet.create({
-    overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+    overlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
     overlayPress: { flex: 1 },
     sheet: {
       position: 'absolute',

@@ -1376,7 +1376,7 @@ export const DOCKED_WIDTH = 272;
 function makeStyles(c: ThemePalette) {
   return StyleSheet.create({
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   overlayPress: { flex: 1 },
@@ -1658,7 +1658,7 @@ function makeStyles(c: ThemePalette) {
 
   // Long-press action sheet / name prompt
   sheetOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   sheet: {
@@ -1688,7 +1688,7 @@ function makeStyles(c: ThemePalette) {
   sheetRowText: { ...typography.body, color: c.text },
   // Centres the prompt in the space above the keyboard and the navigation bar.
   promptCenter: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
   },

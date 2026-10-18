@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     overflow: 'hidden',
   },
-  outline: { ...StyleSheet.absoluteFillObject, borderWidth: 1 },
+  outline: { ...StyleSheet.absoluteFill, borderWidth: 1 },
   // The title clears the light style's bar.
   blockWithBar: { paddingStart: 3 + TINTED_BAR_WIDTH },
   barWithBar: { paddingStart: 4 + TINTED_BAR_WIDTH },

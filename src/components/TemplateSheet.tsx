@@ -219,7 +219,7 @@ export function TemplateSheet({ visible, onClose, onPick }: TemplateSheetProps) 
 
 function makeStyles(c: ThemePalette) {
   return StyleSheet.create({
-    sheetOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+    sheetOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)' },
     manage: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -230,7 +230,7 @@ function makeStyles(c: ThemePalette) {
       borderTopColor: c.border,
     },
     manageText: { ...typography.body, color: c.textSecondary },
-    manager: { ...StyleSheet.absoluteFillObject, backgroundColor: c.background },
+    manager: { ...StyleSheet.absoluteFill, backgroundColor: c.background },
     managerHeader: {
       flexDirection: 'row',
       alignItems: 'center',
