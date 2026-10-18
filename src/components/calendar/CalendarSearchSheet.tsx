@@ -248,7 +248,7 @@ export function CalendarSearchSheet({
             keyExtractor={(row) => row.key}
             keyboardShouldPersistTaps="handled"
             automaticallyAdjustKeyboardInsets
-            ListHeaderComponent={searching ? <ActivityIndicator style={styles.more} color={c.primary} /> : null}
+            ListHeaderComponent={searching ? <ActivityIndicator style={styles.more} color={c.primary} /> : undefined}
             renderItem={({ item }) => (item.kind === 'header'
               ? <Text style={styles.section}>{item.label}</Text>
               : renderEvent(item.event))}

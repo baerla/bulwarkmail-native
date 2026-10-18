@@ -97,7 +97,7 @@ export function DirectoryBrowser({ query }: DirectoryBrowserProps) {
             <Lock size={14} color={c.mutedForeground} />
             <Text style={styles.noteText}>{restrictedNote}</Text>
           </View>
-        ) : null}
+        ) : undefined}
         renderItem={({ item }) => {
           const kind = typeLabel(item);
           return (

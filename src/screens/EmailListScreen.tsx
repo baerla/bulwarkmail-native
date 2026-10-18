@@ -1098,7 +1098,7 @@ export default function EmailListScreen({
   }, [setSearchQuery, addRecentSearch]);
   // A search handed over by a deep link (the search widget): run it, or with
   // no query just put the cursor in the search field.
-  const searchInputRef = React.useRef<TextInput>(null);
+  const searchInputRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
   const pendingSearch = usePendingMailSearch((s) => s.query);
   React.useEffect(() => {
     if (pendingSearch === null) return;
@@ -1243,7 +1243,7 @@ export default function EmailListScreen({
     spacing.lg,
     filterWindowKnown ? filterWindow.full - filterWindow.now : 0,
   );
-  const filterScrollRef = React.useRef<ScrollView>(null);
+  const filterScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   // The size fields are near the end: bring them up once the keyboard is out.
   const revealSizeFields = () => {
     setTimeout(() => filterScrollRef.current?.scrollToEnd({ animated: true }), 350);

@@ -1429,7 +1429,7 @@ export default function FilesScreen() {
       })}
       <Text style={styles.placesTitle} accessibilityRole="header">{rootLabel}</Text>
     </View>
-  ) : null;
+  ) : undefined;
 
   // A `/files/<folder>?preview=<name>` link (webmail files-app): once the
   // drive is listed, walk to the folder and open the file there. A link into

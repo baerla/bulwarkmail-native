@@ -42,7 +42,7 @@ export function RecipientPicker<R extends ChipRecipient>({
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
   const keyboardPadding = useModalKeyboardPadding(visible);
-  const inputRef = React.useRef<TextInput>(null);
+  const inputRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
   const showList = suggestions.length > 0 || (!!onSearchServer && !!input.trim());
 
   return (

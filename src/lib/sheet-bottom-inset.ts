@@ -1,5 +1,5 @@
 import React from 'react';
-import { Dimensions, Keyboard, Platform, type KeyboardMetrics } from 'react-native';
+import { Dimensions, Keyboard, Platform, type KeyboardMetrics, type ScaledSize } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { keyboardObstruction } from './use-keyboard-obstruction';
 
@@ -59,7 +59,7 @@ function useKeyboardOverlap(enabled: boolean, safeBottom: number): number {
             Keyboard.addListener('keyboardDidHide', () => setOverlap(0)),
           ];
     let lastWindow = Dimensions.get('window');
-    const dims = Dimensions.addEventListener('change', ({ window }) => {
+    const dims = Dimensions.addEventListener('change', ({ window }: { window: ScaledSize }) => {
       if (window.width === lastWindow.width && window.height === lastWindow.height) return;
       lastWindow = window;
       setOverlap(0);

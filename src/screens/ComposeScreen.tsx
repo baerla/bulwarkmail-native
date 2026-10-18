@@ -667,15 +667,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // wrapped into "Betref" / "f" in a fixed 56 dp column.
   const { fontScale, height: windowHeight } = useWindowDimensions();
   const fieldLabelWidth = React.useMemo(() => ({ width: Math.round(56 * Math.max(1, fontScale)) }), [fontScale]);
-  const subjectRef = React.useRef<TextInput>(null);
-  const plainBodyRef = React.useRef<TextInput>(null);
+  const subjectRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
+  const plainBodyRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
   const [subjectFocused, setSubjectFocused] = React.useState(false);
 
   // The composer's ScrollView and its live offset. On Android the editor page
   // hands back the caret-reveal pans it undoes (see `pinVisualViewport` in
   // editor-html); scrolling the composer by the same amount keeps the caret
   // where the pan had put it, without leaving the body drawn shifted up.
-  const bodyScrollRef = React.useRef<ScrollView>(null);
+  const bodyScrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const bodyScrollY = React.useRef(0);
   const onEditorViewportShift = React.useCallback((dy: number) => {
     const y = Math.max(0, bodyScrollY.current + dy);
@@ -728,7 +728,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const pickerClosedAtRef = React.useRef<number | null>(null);
   // The bottom edge of each address row in window coordinates, measured
   // while it has the focus, to tell whether the list fits under it.
-  const fieldRowRefs = React.useRef<Partial<Record<Field, View | null>>>({});
+  const fieldRowRefs = React.useRef<Partial<Record<Field, React.ComponentRef<typeof View> | null>>>({});
   const [activeFieldBottom, setActiveFieldBottom] = React.useState<number | null>(null);
   const suggestField = pickerField ?? activeField;
   const suggestionQuery = inputFor(suggestField);
