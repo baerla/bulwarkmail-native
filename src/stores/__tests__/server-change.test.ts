@@ -375,8 +375,8 @@ describe('reconcileServerFingerprint', () => {
 
   it('tries again with the next session when dropping failed part-way', async () => {
     await seed(ACCOUNT);
-    const multiRemove = AsyncStorage.multiRemove as ReturnType<typeof vi.fn>;
-    multiRemove.mockRejectedValueOnce(new Error('disk full'));
+    const removeMany = AsyncStorage.removeMany as ReturnType<typeof vi.fn>;
+    removeMany.mockRejectedValueOnce(new Error('disk full'));
 
     await expect(reconcileServerFingerprint(ACCOUNT, session('1.0'))).rejects.toThrow('disk full');
 

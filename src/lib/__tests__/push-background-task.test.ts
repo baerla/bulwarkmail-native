@@ -731,7 +731,7 @@ describe('pushBackgroundTask keeps the push subscription alive', () => {
 
     // Recorded now: the next pushes leave it alone for a day.
     server.calls = [];
-    await AsyncStorage.multiRemove([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
+    await AsyncStorage.removeMany([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
     await push();
     expect(server.calls).toEqual(['Email/get', 'Mailbox/get']);
   });
@@ -751,7 +751,7 @@ describe('pushBackgroundTask keeps the push subscription alive', () => {
     ]) {
       // The server's copy runs out in two days: extended.
       Object.assign(server, { expires: new Date(Date.now() + 2 * DAY).toISOString(), calls: [] });
-      await AsyncStorage.multiRemove([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
+      await AsyncStorage.removeMany([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
       await setup();
       await push();
       expect(server.calls).toEqual(['Email/get', 'Mailbox/get', 'PushSubscription/get', 'PushSubscription/set', 'PushSubscription/get']);
@@ -760,7 +760,7 @@ describe('pushBackgroundTask keeps the push subscription alive', () => {
       // The server's copy has a week left: recorded, not written.
       const serverExpires = new Date(Date.now() + 6.5 * DAY).toISOString();
       Object.assign(server, { expires: serverExpires, calls: [] });
-      await AsyncStorage.multiRemove([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
+      await AsyncStorage.removeMany([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
       await setup();
       await push();
       expect(server.calls).toEqual(['Email/get', 'Mailbox/get', 'PushSubscription/get']);
@@ -777,7 +777,7 @@ describe('pushBackgroundTask keeps the push subscription alive', () => {
       },
     ]) {
       server.calls = [];
-      await AsyncStorage.multiRemove([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
+      await AsyncStorage.removeMany([`push:notifiedIds:v1:${LOCAL}`, `push:lastNotifiedEmailId:v2:${LOCAL}`]);
       await AsyncStorage.removeItem(`push:optedOut:v1:${LOCAL}`);
       await setup();
       await push();

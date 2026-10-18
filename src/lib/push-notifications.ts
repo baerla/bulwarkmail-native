@@ -191,7 +191,7 @@ export async function migrateLegacyPushKeys(): Promise<void> {
     await writePushAccountIds([...ids, legacyAccountId]);
   }
 
-  await AsyncStorage.multiRemove([
+  await AsyncStorage.removeMany([
     LEGACY_PUSH_ACCOUNT_ID_KEY,
     LEGACY_DEVICE_CLIENT_ID_KEY,
     LEGACY_SUBSCRIPTION_ID_KEY,
@@ -1689,7 +1689,7 @@ async function clearAccountPushKeys(accountId: string): Promise<void> {
     const jmapAccountId = (await readPushJmapAccountIds())[accountId];
     if (jmapAccountId) await removeIosPushAccount(jmapAccountId);
   }
-  await AsyncStorage.multiRemove([
+  await AsyncStorage.removeMany([
     subscriptionIdKey(accountId),
     deviceClientIdKey(accountId),
     lastNotifiedKey(accountId),
@@ -1709,7 +1709,7 @@ async function clearAccountPushKeys(accountId: string): Promise<void> {
  * resync re-creates it (see lib/server-change).
  */
 export async function forgetPushServerState(accountId: string): Promise<void> {
-  await AsyncStorage.multiRemove([
+  await AsyncStorage.removeMany([
     lastNotifiedKey(accountId),
     notifiedIdsKey(accountId),
     emailPushRefusedKey(accountId),
@@ -2153,7 +2153,7 @@ export async function teardownPushNotifications(): Promise<void> {
     await clearAccountPushKeys(accountId);
   }
 
-  await AsyncStorage.multiRemove([PUSH_ACCOUNT_IDS_KEY, PUSH_JMAP_ACCOUNT_IDS_KEY]);
+  await AsyncStorage.removeMany([PUSH_ACCOUNT_IDS_KEY, PUSH_JMAP_ACCOUNT_IDS_KEY]);
 
   const native = getNative();
   if (native) {
