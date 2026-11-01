@@ -73,8 +73,8 @@
     "demo_tagline": "Scopri un client di posta completo. Nessun account richiesto.",
     "demo_no_signup": "Nessuna registrazione - esplora liberamente con dati di esempio",
     "mobile_handoff": {
-      "title": "Open the Bulwark mobile app?",
-      "description": "This sign-in page was opened by an app on this device. Your sign-in for {username} will be handed to the app that registered the Bulwark link. Continue only if you started this from the Bulwark mobile app.",
+      "title": "Open the OT-InfraSec mail app?",
+      "description": "This sign-in page was opened by an app on this device. Your sign-in for {username} will be handed to the app that registered the Bulwark link. Continue only if you started this from the OT-InfraSec mail app.",
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
@@ -3524,7 +3524,8 @@
       "manage": "Gestisci regole",
       "senders_count": "{count, plural, one {# mittente} other {# mittenti}}",
       "cross_account": "Seleziona messaggi di un solo account",
-      "opaque_hint": "I tuoi filtri sono stati modificati a mano. Apri le impostazioni dei filtri",
+      "opaque_hint": "I tuoi filtri sono stati modificati a mano. Apri le impostazioni dei filtri"
+,
       "loading": "Caricamento delle regole…",
       "load_failed": "Impossibile caricare le regole",
       "none": "Nessuna regola",

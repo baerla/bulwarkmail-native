@@ -3,11 +3,11 @@ appId: org.bulwarkmail.mobile
 ---
 # simctl openurl acts like a link from another app: iOS asks first.
 - extendedWaitUntil:
-    visible: "Open in .*Bulwark Mobile.*|Sign in with a link.|Open the sign-in page of.*"
+    visible: "Open in .*OT-InfraSec Mail.*|Sign in with a link.|Open the sign-in page of.*"
     timeout: ${LINK_WAIT || 60000}
 - runFlow:
     when:
-      visible: "Open in .*Bulwark Mobile.*"
+      visible: "Open in .*OT-InfraSec Mail.*"
     commands:
       - tapOn: "Open"
 # Right after a sign-out the app can take a while to get to the link.

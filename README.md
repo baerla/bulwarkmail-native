@@ -8,7 +8,7 @@
 
 </div>
 
-# Bulwark Mobile
+# OT-InfraSec Mail
 
 > **Beta - work in progress.** Many features are unfinished or rough. Expect bugs, missing functionality, and breaking changes between releases. Do not rely on this for primary email yet.
 

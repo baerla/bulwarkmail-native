@@ -703,7 +703,7 @@
     "advanced": {
       "about": {
         "deprecated_update": "Frissítés szükséges: {version}",
-        "mobile_title": "Bulwark Mobile",
+        "mobile_title": "OT-InfraSec Mail",
         "security_update": "Biztonsági frissítés: {version}",
         "update_available": "Frissítés: {version}",
         "update_store_hint": "elérhető a TestFlightban / App Store-ban"

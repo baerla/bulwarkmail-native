@@ -31,8 +31,8 @@ const APS_ENVIRONMENT = process.env.APS_ENVIRONMENT === 'development' ? 'develop
 
 module.exports = {
   expo: {
-    name: 'Bulwark Mobile',
-    slug: 'bulwark-mobile',
+    name: 'Mail OT-InfraSec',
+    slug: 'mail-ot-infrasec',
     // mailto: lets Android/iOS offer the app for mail links in other apps;
     // bulwarkmail: is the webmail's sign-in link (bulwarkmail://pair?...).
     // org.bulwarkmail.mobile: is where Stalwart 1.0 sends the browser sign-in
@@ -69,7 +69,7 @@ module.exports = {
         backgroundColor: '#ffffff',
       },
       predictiveBackGestureEnabled: false,
-      package: 'com.anonymous.bulwarkmobile',
+      package: 'de.ot-infrasec.bulwarkmobile',
       // The AsyncStorage database holds cached message bodies, the outbox and
       // the account registry; the platform backup would ship all of it to the
       // user's Google account. Credentials live in SecureStore (excluded by
@@ -143,7 +143,7 @@ module.exports = {
       commit: COMMIT,
       // Settings → About → Source code. A modified build sets SOURCE_CODE_URL
       // to where its own source is (AGPL §13); the default is upstream.
-      sourceCodeUrl: process.env.SOURCE_CODE_URL || 'https://github.com/bulwarkmail/native',
+      sourceCodeUrl: process.env.SOURCE_CODE_URL || 'https://github.com/baerla/bulwarkmail-native',
       // src/lib/ios-push-shared.ts
       iosSharedKeychainGroup: `${APPLE_TEAM_ID}.org.bulwarkmail.shared`,
       iosAppKeychainGroup: `${APPLE_TEAM_ID}.org.bulwarkmail.mobile`,

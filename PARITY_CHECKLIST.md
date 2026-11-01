@@ -1,6 +1,6 @@
 # Webmail parity checklist
 
-Audit of **Bulwark Mobile** (`bulwarkmail/native`, v0.1.58 @ `82b97fa`) against
+Audit of **OT-InfraSec Mail** (`bulwarkmail/native`, v0.1.58 @ `82b97fa`) against
 **Bulwark Webmail** (`bulwarkmail/webmail`, v1.9.2 @ `39dcc6b2`), taken on
 2026-08-29. The goal is feature *and* bugfix parity: every user-facing webmail
 behaviour, and every webmail changelog fix since the native app was started

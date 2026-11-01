@@ -294,7 +294,7 @@ live('live Stalwart sign-in', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        client_name: `Bulwark Mobile consent check ${Date.now()}`,
+        client_name: `OT-InfraSec Mail consent check ${Date.now()}`,
         redirect_uris: [REGISTERED_REDIRECT_URI],
         token_endpoint_auth_method: 'none',
         grant_types: ['authorization_code', 'refresh_token'],

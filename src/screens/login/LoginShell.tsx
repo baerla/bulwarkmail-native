@@ -90,7 +90,7 @@ export default function LoginShell({
 
         {showFooter ? (
           <View style={styles.footer}>
-            <Text style={styles.footerText}>Bulwark Mobile v{APP_VERSION}</Text>
+            <Text style={styles.footerText}>OT-InfraSec Mail v{APP_VERSION}</Text>
           </View>
         ) : null}
       </KeyboardAvoidingView>

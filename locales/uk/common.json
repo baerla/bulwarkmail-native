@@ -73,8 +73,8 @@
     "demo_tagline": "Спробуйте повнофункціональний поштовий клієнт. Обліковий запис не потрібен.",
     "demo_no_signup": "Реєстрація не потрібна - вільно досліджуйте з зразками даних",
     "mobile_handoff": {
-      "title": "Open the Bulwark mobile app?",
-      "description": "This sign-in page was opened by an app on this device. Your sign-in for {username} will be handed to the app that registered the Bulwark link. Continue only if you started this from the Bulwark mobile app.",
+      "title": "Open the OT-InfraSec mail app?",
+      "description": "This sign-in page was opened by an app on this device. Your sign-in for {username} will be handed to the app that registered the Bulwark link. Continue only if you started this from the OT-InfraSec mail app.",
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
@@ -3524,7 +3524,8 @@
       "manage": "Керувати правилами",
       "senders_count": "{count, plural, one {# відправника} few {# відправників} many {# відправників} other {# відправника}}",
       "cross_account": "Виберіть листи з одного облікового запису",
-      "opaque_hint": "Ваші фільтри відредаговано вручну. Відкрийте налаштування фільтрів",
+      "opaque_hint": "Ваші фільтри відредаговано вручну. Відкрийте налаштування фільтрів"
+,
       "loading": "Завантаження правил…",
       "load_failed": "Не вдалося завантажити правила",
       "none": "Правил поки немає",

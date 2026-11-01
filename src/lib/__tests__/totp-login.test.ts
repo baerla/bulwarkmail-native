@@ -52,7 +52,7 @@ function fakeServer(
       if (version === '0.16') return json({ type: 'about:blank', status: 404 }, 404);
       const params = new URL(url).searchParams;
       return json(knows(params.get('client_id') ?? '', params.get('redirect_uri'))
-        ? { name: 'Bulwark Mobile' }
+        ? { name: 'OT-InfraSec Mail' }
         : { error: 'invalid_client', description: 'Unknown client id', redirect: false });
     }
     if (path === '/auth/register') {

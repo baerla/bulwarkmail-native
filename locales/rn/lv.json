@@ -707,7 +707,7 @@
     "advanced": {
       "about": {
         "deprecated_update": "Nepieciešams atjauninājums: {version}",
-        "mobile_title": "Bulwark Mobile",
+        "mobile_title": "OT-InfraSec Mail",
         "security_update": "Drošības atjauninājums: {version}",
         "update_available": "Atjauninājums: {version}",
         "update_store_hint": "pieejams TestFlight / App Store"

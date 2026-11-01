@@ -9,7 +9,7 @@ builds the Google Play bundle; see [Google Play](#google-play).
 Every APK up to and including 0.1.62 was signed with `android/app/debug.keystore`,
 the debug key that ships with the React Native template. Its password is
 `android` and copies of it are everywhere, so anyone could sign an APK that
-Android accepts as an update to Bulwark Mobile. Such an "update" runs as the
+Android accepts as an update to OT-InfraSec Mail. Such an "update" runs as the
 app, with its accounts, SecureStore credentials and mail cache. This is
 [S2 in the 2026-09 audit](audit-2026-09.md#s2).
 

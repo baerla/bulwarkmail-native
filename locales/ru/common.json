@@ -73,8 +73,8 @@
     "demo_tagline": "Попробуйте полнофункциональный почтовый клиент. Аккаунт не нужен.",
     "demo_no_signup": "Регистрация не требуется - исследуйте свободно с примерными данными",
     "mobile_handoff": {
-      "title": "Open the Bulwark mobile app?",
-      "description": "This sign-in page was opened by an app on this device. Your sign-in for {username} will be handed to the app that registered the Bulwark link. Continue only if you started this from the Bulwark mobile app.",
+      "title": "Open the OT-InfraSec mail app?",
+      "description": "This sign-in page was opened by an app on this device. Your sign-in for {username} will be handed to the app that registered the Bulwark link. Continue only if you started this from the OT-InfraSec mail app.",
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
@@ -3524,7 +3524,8 @@
       "manage": "Управление правилами",
       "senders_count": "{count, plural, one {# отправителя} few {# отправителей} many {# отправителей} other {# отправителя}}",
       "cross_account": "Выберите письма из одной учётной записи",
-      "opaque_hint": "Ваши фильтры отредактированы вручную. Откройте настройки фильтров",
+      "opaque_hint": "Ваши фильтры отредактированы вручную. Откройте настройки фильтров"
+,
       "loading": "Загрузка правил…",
       "load_failed": "Не удалось загрузить правила",
       "none": "Правил пока нет",

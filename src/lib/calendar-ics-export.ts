@@ -129,7 +129,7 @@ export function eventToICS(event: CalendarEvent): string {
   const now = formatNow();
   const lines: string[] = [
     'BEGIN:VCALENDAR',
-    'PRODID:-//Bulwark Mobile//EN',
+    'PRODID:-//OT-InfraSec Mail//EN',
     'VERSION:2.0',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',

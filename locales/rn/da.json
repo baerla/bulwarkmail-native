@@ -704,7 +704,7 @@
     "advanced": {
       "about": {
         "deprecated_update": "Opdatering påkrævet: {version}",
-        "mobile_title": "Bulwark Mobile",
+        "mobile_title": "OT-InfraSec Mail",
         "security_update": "Sikkerhedsopdatering: {version}",
         "update_available": "Opdatering: {version}",
         "update_store_hint": "tilgængelig i TestFlight / App Store"

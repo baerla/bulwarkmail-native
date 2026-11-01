@@ -66,7 +66,7 @@ function renameTemplate(dir: string) {
 function appConfig(projectRoot: string) {
   const config = {
     _internal: { projectRoot },
-    name: 'Bulwark Mobile',
+    name: 'OT-InfraSec Mail',
     slug: 'bulwark-mobile',
     version: '1.0.0',
     ios: { bundleIdentifier: 'org.bulwarkmail.mobile', buildNumber: '1' },

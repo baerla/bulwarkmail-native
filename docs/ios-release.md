@@ -82,7 +82,7 @@ failure lands at the very end of a ~30 minute build.
 
 developer.apple.com → Profiles → **+** → Distribution → **App Store Connect**.
 Pick the App ID from step 4 and the distribution certificate from step 2, name it
-`Bulwark Mobile App Store`, and download the `.mobileprovision`.
+`OT-InfraSec Mail App Store`, and download the `.mobileprovision`.
 
 The build signs **manually** and this profile is not optional. Automatic signing
 would be less to maintain, but `xcodebuild archive` under automatic signing always

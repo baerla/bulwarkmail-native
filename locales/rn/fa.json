@@ -702,7 +702,7 @@
     "advanced": {
       "about": {
         "deprecated_update": "به‌روزرسانی الزامی: {version}",
-        "mobile_title": "Bulwark Mobile",
+        "mobile_title": "OT-InfraSec Mail",
         "security_update": "به‌روزرسانی امنیتی: {version}",
         "update_available": "به‌روزرسانی: {version}",
         "update_store_hint": "در TestFlight / App Store موجود است"

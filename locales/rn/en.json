@@ -1043,7 +1043,7 @@
     "advanced": {
       "about": {
         "deprecated_update": "Update required: {version}",
-        "mobile_title": "Bulwark Mobile",
+        "mobile_title": "OT-InfraSec Mail",
         "security_update": "Security update: {version}",
         "update_available": "Update: {version}",
         "update_store_hint": "available in TestFlight / App Store"

@@ -703,7 +703,7 @@
     "advanced": {
       "about": {
         "deprecated_update": "Шинэчлэл шаардлагатай: {version}",
-        "mobile_title": "Bulwark Mobile",
+        "mobile_title": "OT-InfraSec Mail",
         "security_update": "Аюулгүй байдлын шинэчлэл: {version}",
         "update_available": "Шинэчлэл: {version}",
         "update_store_hint": "TestFlight / App Store-оос авах боломжтой"
