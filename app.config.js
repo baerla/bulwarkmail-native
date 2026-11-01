@@ -66,7 +66,7 @@ module.exports = {
     android: {
       adaptiveIcon: {
         foregroundImage: './assets/adaptive-icon.png',
-        backgroundColor: '#db2d54',
+        backgroundColor: '#ffffff',
       },
       predictiveBackGestureEnabled: false,
       package: 'com.anonymous.bulwarkmobile',
