@@ -1,28 +1,27 @@
-diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt
-index 0db6200..1968e1e 100644
---- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt
-+++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemModule.kt
-@@ -4,6 +4,7 @@ import android.content.Context
- import android.net.Uri
- import android.os.Build
- import android.util.Base64
+diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDownload.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDownload.kt
+index 0222bdc..82e6d22 100644
+--- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDownload.kt
++++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/FileSystemDownload.kt
+@@ -1,5 +1,6 @@
+ package expo.modules.filesystem
+ 
 +import android.webkit.CookieManager
  import android.webkit.URLUtil
- import androidx.annotation.RequiresApi
- import expo.modules.interfaces.filesystem.Permission
-@@ -16,6 +17,9 @@ import expo.modules.kotlin.modules.Module
- import expo.modules.kotlin.modules.ModuleDefinition
- import expo.modules.kotlin.typedarray.TypedArray
- import expo.modules.kotlin.types.Either
+ import expo.modules.kotlin.services.FilePermissionService
+ import kotlinx.coroutines.Dispatchers
+@@ -9,6 +10,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
+ import kotlinx.coroutines.withContext
+ import okhttp3.Call
+ import okhttp3.Callback
 +import okhttp3.Cookie
 +import okhttp3.CookieJar
 +import okhttp3.HttpUrl
  import okhttp3.OkHttpClient
  import okhttp3.Request
- import java.io.File
-@@ -23,6 +27,18 @@ import java.io.FileOutputStream
- import java.net.URI
- import java.util.EnumSet
+ import okhttp3.Response
+@@ -40,8 +44,20 @@ class DownloadTaskStore {
+   }
+ }
  
 +// File transfers send the system cookies, as React Native's networking module does for
 +// the app's requests: a proxy in front of the server may need the cookie it set there.
@@ -36,20 +35,14 @@ index 0db6200..1968e1e 100644
 +  override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
 +}
 +
- class FileSystemModule : Module() {
-   private val context: Context
-     get() = appContext.reactContext ?: throw Exceptions.AppContextLost()
-@@ -67,7 +83,7 @@ class FileSystemModule : Module() {
-       }
+ /** Shared OkHttpClient instance reused across all downloads. */
+-private val sharedHttpClient = OkHttpClient()
++private val sharedHttpClient = OkHttpClient.Builder().cookieJar(SystemCookies).build()
  
-       val request = requestBuilder.build()
--      val client = OkHttpClient()
-+      val client = OkHttpClient.Builder().cookieJar(SystemCookies).build()
-       val response = request.await(client)
- 
-       if (!response.isSuccessful) {
+ /**
+  * Executes a file download with optional progress reporting.
 diff --git a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
-index 73a8bd5..b51b1d1 100644
+index f6b7d93..c4e55a5 100644
 --- a/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
 +++ b/node_modules/expo-file-system/android/src/main/java/expo/modules/filesystem/legacy/FileSystemLegacyModule.kt
 @@ -31,6 +31,7 @@ import okhttp3.Headers
@@ -60,7 +53,7 @@ index 73a8bd5..b51b1d1 100644
  import okhttp3.OkHttpClient
  import okhttp3.Request
  import okhttp3.RequestBody
-@@ -1005,6 +1006,7 @@ open class FileSystemLegacyModule : Module() {
+@@ -1001,6 +1002,7 @@ open class FileSystemLegacyModule : Module() {
      get() {
        if (client == null) {
          val builder = OkHttpClient.Builder()
