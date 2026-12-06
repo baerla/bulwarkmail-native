@@ -9,8 +9,9 @@ import android.os.Build
 import android.util.Log
 import com.facebook.react.modules.network.ForwardingCookieHandler
 import com.facebook.react.modules.network.ReactCookieJarContainer
-import com.reactnativecommunity.asyncstorage.AsyncLocalStorageUtil
-import com.reactnativecommunity.asyncstorage.ReactDatabaseSupplier
+import kotlinx.coroutines.runBlocking
+import org.asyncstorage.legacy_storage.Entry
+import org.asyncstorage.legacy_storage.StorageSupplier
 import okhttp3.FormBody
 import okhttp3.JavaNetCookieJar
 import okhttp3.MediaType.Companion.toMediaType
@@ -957,13 +958,13 @@ object BulwarkNativePushFetcher {
 
     // ─── Shared AsyncStorage (`RKStorage`) Access ───────────────────────────
 
+    // AsyncStorage 3's default export is its "legacy" Room store; StorageSupplier is
+    // its public handle for native code, so JS and this fetcher see the same rows.
+    // The callers are already off the main thread, so blocking here is fine.
     private fun readAsyncStorageItem(context: Context, key: String): String? {
         return try {
-            val supplier = ReactDatabaseSupplier.getInstance(context)
-            synchronized(supplier) {
-                val db = supplier.get()
-                AsyncLocalStorageUtil.getItemImpl(db, key)
-            }
+            runBlocking { StorageSupplier.getInstance(context).getValues(listOf(key)) }
+                .firstOrNull { it.key == key }?.value
         } catch (e: Exception) {
             Log.w(TAG, "Failed to read AsyncStorage key $key: ${e.message}")
             null
@@ -973,27 +974,8 @@ object BulwarkNativePushFetcher {
     private fun writeAsyncStorageItems(context: Context, pairs: List<Pair<String, String>>) {
         if (pairs.isEmpty()) return
         try {
-            val supplier = ReactDatabaseSupplier.getInstance(context)
-            synchronized(supplier) {
-                val db = supplier.get()
-                db.beginTransaction()
-                try {
-                    for ((key, value) in pairs) {
-                        val cv = ContentValues().apply {
-                            put("key", key)
-                            put("value", value)
-                        }
-                        db.insertWithOnConflict(
-                            "catalystLocalStorage",
-                            null,
-                            cv,
-                            SQLiteDatabase.CONFLICT_REPLACE,
-                        )
-                    }
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
-                }
+            runBlocking {
+                StorageSupplier.getInstance(context).setValues(pairs.map { (k, v) -> Entry(k, v) })
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to write AsyncStorage keys: ${e.message}")
@@ -1012,17 +994,7 @@ object BulwarkNativePushFetcher {
 
     private fun removeAsyncStorageItems(context: Context, keys: List<String>) {
         try {
-            val supplier = ReactDatabaseSupplier.getInstance(context)
-            synchronized(supplier) {
-                val db = supplier.get()
-                db.beginTransaction()
-                try {
-                    for (key in keys) db.delete("catalystLocalStorage", "key = ?", arrayOf(key))
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
-                }
-            }
+            runBlocking { StorageSupplier.getInstance(context).removeValues(keys) }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to remove AsyncStorage keys: ${e.message}")
         }
