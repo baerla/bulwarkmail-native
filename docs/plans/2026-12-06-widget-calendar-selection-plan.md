@@ -1,6 +1,6 @@
 # Plan: per-widget calendar selection across accounts
 
-- **Status:** Phase 1 done (branch `feat/widget-calendar-selection`). Phases 2–5 open.
+- **Status:** Phases 1–2 done (branch `feat/widget-calendar-selection`). Phases 3–5 open.
 - **Date:** 2026-12-06
 - **Decision:** [ADR 0001](../adr/0001-per-widget-calendar-selection-across-accounts.md)
 - **Vocabulary:** [GLOSSARY.md](../../GLOSSARY.md): calendar view selection, widget calendar selection, event widget, read-only event view.
@@ -95,9 +95,19 @@ Also: an account's list is dropped in `account-store.removeAccount`, the single 
    - a switch loads B's list;
    - server change forgets only that account's list.
 
-## Phase 2: multi-account snapshot and draw-time filtering
+## Phase 2: multi-account snapshot and draw-time filtering ✅
 
 Ships the accepted behaviour change: Same as calendar view across all accounts.
+
+How it was built, where it differs from the steps below:
+- The loader is `src/widgets/calendar-jmap.ts`. It always expands recurrences on the device and drops the store's per-session probes. It retries in UTC when the server refuses the user's time zone.
+- `mapServerEventToStoreEvent` moved to `src/lib/calendar-store-ids.ts`; the store re-exports it.
+- Other accounts load on every refresh, even outside the running app. The active account still loads only with the app; otherwise its previous events stay.
+- One client per account per refresh, shared by the mail previews and the calendars (`clientCache` in `build.ts`).
+- The snapshot stays `version: 1`. The new fields (`calendarKeys`, `uid`, `recurrenceId`, `viewSelection`, `directory`) are optional; an old snapshot draws unfiltered. Account recency (`accountsAt`) was not needed.
+- Invitations are capped at 30 after merging (was 10), since each widget filters them afterwards.
+- Task-only calendars are left out of the directory only for the active account (from the store). For other accounts that needs an object scan, so it is left to Phase 3.
+- Until Phase 3, the empty-state tap opens the app, and a tap on another account's event still switches accounts (until Phase 4).
 
 1. **Range loader for any account.** Add `src/widgets/calendar-jmap.ts` (or extend `jmap.ts`). It takes a detached `JMAPClient` and is modelled on `loadEventsInRange`:
    - `Calendar/get` over the account's primary and shared calendar accounts. Calendars are namespaced like the store does (reuse `mapServerEventToStoreEvent` and the store's calendar-mapping helper, moved to `src/lib` if they pull in the store). Task-only calendars are dropped (see `src/device-sync/app/collections.ts` for the existing logic).

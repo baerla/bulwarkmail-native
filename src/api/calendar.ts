@@ -49,7 +49,7 @@ function timeZoneKey(timeZone: string): string {
   return `${jmapClient.currentSession?.apiUrl ?? ''}|${timeZone}`;
 }
 
-function isTimeZoneRefusal(type: string | undefined, description: string | undefined): boolean {
+export function isTimeZoneRefusal(type: string | undefined, description: string | undefined): boolean {
   return type === 'invalidArguments' && /invalid timeZone/i.test(description ?? '');
 }
 
@@ -186,7 +186,7 @@ export function noteCalendarAccessError(accountId: string, err: unknown): boolea
  * sending the plural form fails the whole query with `unsupportedFilter`.
  * Multiple calendars are expressed as an OR of singular conditions.
  */
-function buildInCalendarFilter(calendarIds: string[]): Record<string, unknown> {
+export function buildInCalendarFilter(calendarIds: string[]): Record<string, unknown> {
   if (calendarIds.length === 1) {
     return { inCalendar: calendarIds[0] };
   }
@@ -205,7 +205,7 @@ function buildInCalendarFilter(calendarIds: string[]): Record<string, unknown> {
 // No `recurrenceOverrides`: Stalwart 1.0 fails a CalendarEvent/get that asks
 // for them together with `utcStart` or `utcEnd` (invalidArguments, before any
 // id is read). getEvents reads them with a get of their own.
-const CALENDAR_EVENT_PROPERTIES = [
+export const CALENDAR_EVENT_PROPERTIES = [
   'id', '@type', 'uid', 'calendarIds', 'title', 'description', 'descriptionContentType',
   'start', 'duration', 'timeZone', 'showWithoutTime',
   'utcStart', 'utcEnd', 'status', 'freeBusyStatus',
@@ -218,7 +218,7 @@ const CALENDAR_EVENT_PROPERTIES = [
 ];
 
 /** The second get of getEvents: the overrides, by id. */
-const OVERRIDE_PROPERTIES = ['id', 'recurrenceOverrides'];
+export const OVERRIDE_PROPERTIES = ['id', 'recurrenceOverrides'];
 
 // Asked for only on server-expanded ranges: servers that expand recurrences
 // for the app (see supportsSyntheticCalendarIds) know these. An occurrence
@@ -442,7 +442,7 @@ export function resetSyntheticIdSupport(): void {
 // `privateMetadata` panicked on the server (1.0.0 answers it). An explicit
 // list keeps them, and whatever else a release adds to the default, out of
 // every calendar load. 0.16.6 knows every one of these.
-const CALENDAR_PROPERTIES = [
+export const CALENDAR_PROPERTIES = [
   'id', 'name', 'description', 'color', 'sortOrder', 'isSubscribed', 'isVisible', 'isDefault',
   'myRights', 'shareWith', 'defaultAlertsWithTime', 'defaultAlertsWithoutTime',
 ];
@@ -649,7 +649,7 @@ function placeableBound(seconds: number, timeZone: string | undefined, direction
 }
 
 /** placeableBound of a LocalDateTime; anything else as it is. */
-function placeableLocalBound(value: string, timeZone: string | undefined, direction: -1 | 1): string {
+export function placeableLocalBound(value: string, timeZone: string | undefined, direction: -1 | 1): string {
   const seconds = wallClockSeconds(value);
   return seconds === null ? value : localDateTimeOf(placeableBound(seconds, timeZone, direction));
 }

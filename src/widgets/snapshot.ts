@@ -98,6 +98,14 @@ export interface EventItem {
   /** Signed-in account (app registry id) the event was loaded for. */
   accountId?: string;
   jmapAccountId?: string;
+  /**
+   * The calendars holding the event, as calendar keys (./calendar-selection).
+   * Absent in snapshots stored before widgets chose their calendars.
+   */
+  calendarKeys?: string[];
+  /** iCalendar UID and occurrence, to show an event reaching two accounts once. */
+  uid?: string;
+  recurrenceId?: string;
   title: string;
   start: number;
   end: number;
@@ -111,6 +119,19 @@ export interface EventItem {
   /** The user's own participation status when they are invited. */
   myStatus?: 'needs-action' | 'accepted' | 'tentative' | 'declined';
   organizerName?: string;
+}
+
+/** One signed-in account's calendars, for choosing a widget's calendars. */
+export interface CalendarDirectoryAccount {
+  accountId: string;
+  label: string;
+  calendars: Array<{
+    key: string;
+    name: string;
+    color: string;
+    /** Shared with the user from another JMAP account. */
+    shared: boolean;
+  }>;
 }
 
 export interface Invitation extends EventItem {
@@ -223,10 +244,22 @@ export interface WidgetSnapshot {
   };
   calendar: {
     supported: boolean;
-    /** Events from the start of the current month through five weeks ahead. */
+    /**
+     * Events from the start of the current month through five weeks ahead,
+     * of every signed-in account; each widget keeps those of its calendars
+     * (./calendar-selection).
+     */
     events: EventItem[];
     invitations: Invitation[];
+    /** Birthdays of the active account's contacts. */
     birthdays: Birthday[];
+    /**
+     * Calendar keys shown in each account's calendar view, which widgets on
+     * "Same as calendar view" show. Absent in older snapshots.
+     */
+    viewSelection?: string[];
+    /** Every account's calendars. Absent in older snapshots. */
+    directory?: CalendarDirectoryAccount[];
   };
   tasks: { supported: boolean; items: TaskItem[] };
   files: { supported: boolean; items: FileItem[] };

@@ -2131,8 +2131,10 @@
       "files": "Files"
     },
     "state": {
+      "choose_calendars": "Tap to choose",
       "error": "Couldn't show this widget",
       "loading": "Loading…",
+      "no_calendars": "No calendars selected",
       "open_app": "Open the app once if this stays empty.",
       "open_to_load": "Open Bulwark to load this",
       "signed_out": "Sign in to Bulwark"

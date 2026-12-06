@@ -76,6 +76,8 @@ export function startWidgetSync(): () => void {
     }),
     useCalendarStore.subscribe((state, prev) => {
       if (state.events !== prev.events || state.tasks !== prev.tasks || state.calendars !== prev.calendars) schedule(8000);
+      // Widgets on "Same as calendar view" follow the calendar screen's toggles.
+      else if (state.hiddenCalendarIds !== prev.hiddenCalendarIds) schedule(1500);
     }),
     useSettingsStore.subscribe((state, prev) => {
       if (

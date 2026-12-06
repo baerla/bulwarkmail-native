@@ -8,8 +8,9 @@
 // snapshot; the time-dependent views are still recomputed when a widget draws.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { jmapClient } from '../api/jmap-client';
-import { CAPABILITIES, type CalendarEvent, type ContactCard, type FileNode } from '../api/types';
+import { jmapClient, type JMAPClient } from '../api/jmap-client';
+import { Platform } from 'react-native';
+import { CAPABILITIES, type Calendar, type CalendarEvent, type ContactCard, type FileNode } from '../api/types';
 import { generateAccountId } from '../lib/account-utils';
 import { generateEmailAvatarColor, getEmailInitials } from '../lib/avatar-utils';
 import { getEventEndDate, getEventStartDate } from '../lib/calendar-utils';
@@ -27,12 +28,16 @@ import { fetchInboxPreview, fetchMailSection, openClient, type MailSection } fro
 import { normalizeHex } from './theme';
 import { resolveAvatarImages } from './avatar-images';
 import { storeRefresh } from './state';
+import { listLocals } from './local-state';
+import { accountOfKey, calendarKey, customKeysOf } from './calendar-selection';
+import { loadCalendars, loadEventsInRange as loadOtherEvents, loadSelfEmails, supportsCalendars } from './calendar-jmap';
 import { uiStarted } from './ui-presence';
 import {
   emptySnapshot,
   loadSnapshot,
   type AccountSummary,
   type Birthday,
+  type CalendarDirectoryAccount,
   type EventItem,
   type FileItem,
   type Invitation,
@@ -130,8 +135,8 @@ function toEventItem(
   selfEmails: string[],
   accountId: string,
 ): EventItem {
-  const calId = Object.keys(event.calendarIds ?? {}).find((id) => event.calendarIds[id]);
-  const cal = calId ? calendarsById.get(calId) : undefined;
+  const calIds = Object.keys(event.calendarIds ?? {}).filter((id) => event.calendarIds[id]);
+  const cal = calIds.length > 0 ? calendarsById.get(calIds[0]) : undefined;
   const start = getEventStartDate(event).getTime();
   const end = Math.max(start, getEventEndDate(event).getTime());
   const location = Object.values(event.locations ?? {}).find((l) => l?.name)?.name;
@@ -166,6 +171,9 @@ function toEventItem(
     serverId: event.originalId || event.id,
     accountId,
     ...(event.accountId ? { jmapAccountId: event.accountId } : {}),
+    calendarKeys: calIds.map((id) => calendarKey(accountId, id)),
+    ...(event.uid ? { uid: event.uid } : {}),
+    ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
     title: event.title || '',
     start,
     end,
@@ -182,46 +190,52 @@ function toEventItem(
   };
 }
 
-async function buildCalendar(
-  now: number,
-  selfEmails: string[],
-  previous: WidgetSnapshot,
-  accountId: string,
-): Promise<WidgetSnapshot['calendar']> {
-  const calendarsSupported = jmapClient.hasAccountCapability(CAPABILITIES.CALENDARS);
-  if (!calendarsSupported) return { supported: false, events: [], invitations: [], birthdays: await buildBirthdays(now) };
-  const { useCalendarStore, loadEventsInRange } = require('../stores/calendar-store') as typeof import('../stores/calendar-store');
-  // Always refetch: the persisted list can predate a calendar deleted and
-  // re-created on the server under the same id, which would put events under
-  // the old name and colour.
-  try {
-    await useCalendarStore.getState().fetchCalendars();
-  } catch {
-    // fall back to the cached list
-  }
-  const { calendars } = useCalendarStore.getState();
-  const hiddenCalendarIds = await readHidden(accountId);
-  const visible = calendars.filter((c) => !hiddenCalendarIds.includes(c.id));
-  const byId = new Map(calendars.map((c) => [c.id, { name: c.name, color: c.color }]));
+type OpenClient = (registryAccountId: string) => Promise<JMAPClient | null>;
 
+/** openClient, once per account for one refresh: mail previews and calendars share the session. */
+function clientCache(): OpenClient {
+  const clients = new Map<string, Promise<JMAPClient | null>>();
+  return (id) => {
+    let client = clients.get(id);
+    if (!client) {
+      client = openClient(id);
+      clients.set(id, client);
+    }
+    return client;
+  };
+}
+
+interface CalendarSlice {
+  supported: boolean;
+  /** Store ids, as calendar-store and ./calendar-jmap name them. */
+  calendars: Calendar[];
+  taskOnly: string[];
+  events: EventItem[];
+  invitations: Invitation[];
+}
+
+/** From the start of the current month's first week through five weeks ahead: what Month and Agenda draw. */
+function calendarRange(now: number): { start: number; end: number } {
   const first = new Date(now);
   first.setDate(1);
-  const rangeStart = startOfWeek(first.getTime(), useSettingsStore.getState().calendarFirstDayOfWeek === 0 ? 0 : 1);
-  const rangeEnd = Math.max(addDays(startOfDay(now), 36), addDays(rangeStart, 42));
-  let raw: CalendarEvent[];
-  try {
-    raw = visible.length === 0
-      ? []
-      : await loadEventsInRange(calendars, visible.map((c) => c.id), new Date(rangeStart).toISOString(), new Date(rangeEnd).toISOString());
-  } catch (err) {
-    console.warn('[widgets] calendar refresh failed', err);
-    return { ...previous.calendar, birthdays: await buildBirthdays(now) };
-  }
+  const start = startOfWeek(first.getTime(), useSettingsStore.getState().calendarFirstDayOfWeek === 0 ? 0 : 1);
+  return { start, end: Math.max(addDays(startOfDay(now), 36), addDays(start, 42)) };
+}
+
+function toSlice(
+  raw: CalendarEvent[],
+  calendars: Calendar[],
+  taskOnly: string[],
+  selfEmails: string[],
+  accountId: string,
+  now: number,
+  range: { start: number; end: number },
+): CalendarSlice {
+  const byId = new Map(calendars.map((c) => [c.id, { name: c.name, color: c.color }]));
   const live = raw.filter((e) => e.status !== 'cancelled');
   const events = live
     .map((e) => toEventItem(e, byId, selfEmails, accountId))
-    .filter((e) => e.end >= rangeStart && e.start < rangeEnd)
-    .sort((a, b) => a.start - b.start);
+    .filter((e) => e.end >= range.start && e.start < range.end);
 
   // One entry per series: answering an invitation answers the whole event.
   const invitations: Invitation[] = [];
@@ -236,12 +250,151 @@ async function buildCalendar(
     seen.add(key);
     invitations.push({ ...item, participantId });
   }
+  return { supported: true, calendars, taskOnly, events, invitations };
+}
+
+/** Which of an account's calendars to load: those its calendar view shows, and those a Custom widget names. */
+function wantedCalendars(accountId: string, calendars: Calendar[], hidden: string[], custom: Set<string>): string[] {
+  return calendars
+    .filter((c) => !hidden.includes(c.id) || custom.has(calendarKey(accountId, c.id)))
+    .map((c) => c.id);
+}
+
+/** The active account, through the app's calendar store (shared cache, server-side expansion). Null on failure. */
+async function loadActiveSlice(
+  accountId: string,
+  selfEmails: string[],
+  hidden: string[],
+  custom: Set<string>,
+  now: number,
+  range: { start: number; end: number },
+): Promise<CalendarSlice | null> {
+  if (!jmapClient.hasAccountCapability(CAPABILITIES.CALENDARS)) {
+    return { supported: false, calendars: [], taskOnly: [], events: [], invitations: [] };
+  }
+  const { useCalendarStore, loadEventsInRange } = require('../stores/calendar-store') as typeof import('../stores/calendar-store');
+  // Always refetch: the persisted list can predate a calendar deleted and
+  // re-created on the server under the same id, which would put events under
+  // the old name and colour.
+  try {
+    await useCalendarStore.getState().fetchCalendars();
+  } catch {
+    // fall back to the cached list
+  }
+  const { calendars, taskOnlyCalendarIds } = useCalendarStore.getState();
+  const wanted = wantedCalendars(accountId, calendars, hidden, custom);
+  try {
+    const raw = wanted.length === 0
+      ? []
+      : await loadEventsInRange(calendars, wanted, new Date(range.start).toISOString(), new Date(range.end).toISOString());
+    return toSlice(raw, calendars, taskOnlyCalendarIds, selfEmails, accountId, now, range);
+  } catch (err) {
+    console.warn('[widgets] calendar refresh failed', err);
+    return null;
+  }
+}
+
+/** Another signed-in account, through a client of its own. Null when it can't be reached or signed in. */
+async function loadOtherSlice(
+  open: OpenClient,
+  accountId: string,
+  hidden: string[],
+  custom: Set<string>,
+  now: number,
+  range: { start: number; end: number },
+): Promise<CalendarSlice | null> {
+  try {
+    const client = await open(accountId);
+    if (!client) return null;
+    if (!supportsCalendars(client)) return { supported: false, calendars: [], taskOnly: [], events: [], invitations: [] };
+    const calendars = await loadCalendars(client);
+    const wanted = wantedCalendars(accountId, calendars, hidden, custom);
+    const [raw, selfEmails] = await Promise.all([
+      wanted.length === 0
+        ? Promise.resolve([] as CalendarEvent[])
+        : loadOtherEvents(client, calendars, wanted, new Date(range.start).toISOString(), new Date(range.end).toISOString()),
+      loadSelfEmails(client),
+    ]);
+    return toSlice(raw, calendars, [], selfEmails, accountId, now, range);
+  } catch (err) {
+    console.warn('[widgets] calendar refresh of another account failed', err);
+    return null;
+  }
+}
+
+/**
+ * Every signed-in account's calendars and events (docs/adr/0001): each widget
+ * keeps those of its own calendars when drawn (./calendar-selection). An
+ * account that can't be loaded now (offline, sign-in expired, or the active
+ * one outside the running app) keeps what the previous snapshot had of it.
+ * iOS widgets show the active account only, so only it is loaded there.
+ */
+export async function buildCalendar(
+  now: number,
+  selfEmails: string[],
+  previous: WidgetSnapshot,
+  activeAccountId: string,
+  accounts: RegistryAccount[],
+  live: boolean,
+  open: OpenClient = openClient,
+): Promise<WidgetSnapshot['calendar']> {
+  const range = calendarRange(now);
+  const shown = Platform.OS === 'ios' ? accounts.filter((a) => a.id === activeAccountId) : accounts;
+  const custom = customKeysOf(await listLocals());
+  const hiddenBy = new Map(await Promise.all(shown.map(async (a) => [a.id, await readHidden(a.id)] as const)));
+  const slices = new Map(await Promise.all(shown.map(async (a) => {
+    const hidden = hiddenBy.get(a.id) ?? [];
+    const slice = a.id === activeAccountId
+      ? (live ? await loadActiveSlice(a.id, selfEmails, hidden, custom, now, range) : null)
+      : await loadOtherSlice(open, a.id, hidden, custom, now, range);
+    return [a.id, slice] as const;
+  })));
+
+  const events: EventItem[] = [];
+  const invitations: Invitation[] = [];
+  const directory: CalendarDirectoryAccount[] = [];
+  const viewSelection: string[] = [];
+  let supported = false;
+  for (const account of shown) {
+    const slice = slices.get(account.id);
+    const label = account.displayName || account.email || account.username || account.id;
+    if (slice) {
+      supported ||= slice.supported;
+      events.push(...slice.events);
+      invitations.push(...slice.invitations);
+      const hidden = hiddenBy.get(account.id) ?? [];
+      const calendars = slice.calendars.filter((c) => !slice.taskOnly.includes(c.id));
+      directory.push({
+        accountId: account.id,
+        label,
+        calendars: calendars.map((c) => ({
+          key: calendarKey(account.id, c.id),
+          name: c.name,
+          color: normalizeHex(c.color),
+          shared: !!c.isShared,
+        })),
+      });
+      viewSelection.push(...calendars.filter((c) => !hidden.includes(c.id)).map((c) => calendarKey(account.id, c.id)));
+    } else {
+      // Keep what the previous snapshot had of the account.
+      const mine = (e: EventItem) => e.accountId === account.id;
+      events.push(...previous.calendar.events.filter(mine));
+      invitations.push(...previous.calendar.invitations.filter(mine));
+      const known = previous.calendar.directory?.find((d) => d.accountId === account.id);
+      if (known) directory.push({ ...known, label });
+      viewSelection.push(...(previous.calendar.viewSelection ?? []).filter((k) => accountOfKey(k) === account.id));
+      supported ||= previous.calendar.supported && previous.calendar.events.some(mine);
+    }
+  }
 
   return {
-    supported: true,
-    events,
-    invitations: invitations.sort((a, b) => a.start - b.start).slice(0, 10),
-    birthdays: await buildBirthdays(now),
+    supported: supported || (!live && previous.calendar.supported),
+    events: events.sort((a, b) => a.start - b.start),
+    // Widgets keep their own calendars' invitations, so more than one shows are kept.
+    invitations: invitations.sort((a, b) => a.start - b.start).slice(0, 30),
+    birthdays: live ? await buildBirthdays(now) : previous.calendar.birthdays,
+    viewSelection,
+    directory,
   };
 }
 
@@ -385,7 +538,8 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   // they do in the app instead of staying as the app last left them.
   const borrowed = !singletonServes(activeAccountId) && !uiStarted() && (await borrowSingleton(activeAccountId));
   const live = borrowed || singletonServes(activeAccountId);
-  const client = live ? jmapClient : await openClient(activeAccountId);
+  const open = clientCache();
+  const client = live ? jmapClient : await open(activeAccountId);
   const next: WidgetSnapshot = {
     ...previous,
     version: 1,
@@ -399,10 +553,12 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
     archiveEnabled: await readArchiveEnabled(accounts.find((a) => a.id === activeAccountId)),
   };
   if (previous.activeAccountId !== activeAccountId) {
-    // Nothing of another account's data may linger in a widget.
+    // Nothing of another account's data may linger in a widget. Calendar
+    // events are the exception: they belong to every signed-in account
+    // (docs/adr/0001); only the birthdays come from the active one's contacts.
     const blank = emptySnapshot();
     next.mail = blank.mail;
-    next.calendar = blank.calendar;
+    next.calendar = { ...previous.calendar, birthdays: [] };
     next.tasks = blank.tasks;
     next.files = blank.files;
     next.vacation = null;
@@ -418,7 +574,7 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   const others = accounts.filter((a) => a.id !== activeAccountId);
   const previews = await Promise.all(others.map(async (a) => {
     try {
-      const c = await openClient(a.id);
+      const c = await open(a.id);
       return c ? { account: a, ...(await fetchInboxPreview(c, a.id)) } : null;
     } catch {
       return null;
@@ -458,14 +614,15 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   next.vacation = section.vacation;
   next.quota = section.quota;
 
+  // Other accounts' calendars load without the app; the active account's
+  // only with it (buildCalendar keeps its previous events otherwise).
+  next.calendar = await buildCalendar(now, section.selfEmails, next, activeAccountId, accounts, live, open);
   if (live) {
-    const [calendar, tasks, files, scheduled] = await Promise.all([
-      buildCalendar(now, section.selfEmails, next, activeAccountId),
+    const [tasks, files, scheduled] = await Promise.all([
       buildTasks(next, activeAccountId, borrowed),
       buildFiles(next),
       buildScheduled(next),
     ]);
-    next.calendar = calendar;
     next.tasks = tasks;
     next.files = files;
     next.mail.scheduled = scheduled;

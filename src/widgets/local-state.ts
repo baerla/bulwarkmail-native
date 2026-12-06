@@ -24,3 +24,24 @@ export async function saveLocal(widgetId: number, state: WidgetLocalState): Prom
 export async function removeLocal(widgetId: number): Promise<void> {
   await AsyncStorage.removeItem(key(widgetId));
 }
+
+/** Every placed widget's state that was ever saved (for the calendars Custom selections need). */
+export async function listLocals(): Promise<WidgetLocalState[]> {
+  try {
+    const keys = ((await AsyncStorage.getAllKeys()) as string[]).filter((k) => k.startsWith('widgets:local:'));
+    if (keys.length === 0) return [];
+    const out: WidgetLocalState[] = [];
+    for (const k of keys) {
+      const raw = await AsyncStorage.getItem(k);
+      try {
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed && typeof parsed === 'object') out.push(parsed as WidgetLocalState);
+      } catch {
+        // skip a broken entry
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}

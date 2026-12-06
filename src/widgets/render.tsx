@@ -11,6 +11,7 @@ import {
 import catalog from './catalog.json';
 import { makeFmt } from './format';
 import { loadLocal } from './local-state';
+import { applySelection, selectionOf } from './calendar-selection';
 import { Placeholder, Surface } from './primitives';
 import { serial } from './serial';
 import { readView } from './state';
@@ -73,14 +74,23 @@ const NEEDS_APP = new Set([
   'RecentFilesWidget',
 ]);
 
+// Widgets that show calendar events; each shows only its own calendars
+// (./calendar-selection, docs/adr/0001).
+export const EVENT_WIDGETS = new Set([
+  'AgendaWidget', 'WeekWidget', 'MonthWidget', 'TodayEventsWidget', 'NextEventWidget', 'DateNextWidget',
+  'UpNextWidget', 'TodayHubWidget', 'MailAndNextWidget', 'CountdownWidget', 'FreeTimeWidget', 'InvitationsWidget',
+]);
+
 function draw(
   name: string,
-  s: WidgetSnapshot,
+  snapshot: WidgetSnapshot,
   p: WidgetPalette,
   info: Pick<WidgetInfo, 'width' | 'height' | 'widgetId'>,
   local: WidgetLocalState,
   now: number,
 ): React.JSX.Element {
+  const applied = EVENT_WIDGETS.has(name) ? applySelection(snapshot, selectionOf(local)) : null;
+  const s = applied?.snapshot ?? snapshot;
   const f = makeFmt(s.locale, s.hour12);
   const openApp = { clickAction: 'OPEN_APP' };
   const layout = LAYOUTS[name];
@@ -115,6 +125,19 @@ function draw(
         </Surface>
       );
     }
+  }
+  if (applied?.empty && s.signedIn) {
+    return (
+      <Surface p={p}>
+        <Placeholder
+          p={p}
+          iconName="calendar"
+          title={f.t('widgets.state.no_calendars', 'No calendars selected')}
+          body={f.t('widgets.state.choose_calendars', 'Tap to choose')}
+          click={openApp}
+        />
+      </Surface>
+    );
   }
   try {
     return layout({ s, p, f, now, width: info.width, height: info.height, widgetId: info.widgetId, local });
@@ -167,7 +190,8 @@ export function redrawAll(): Promise<void> {
   const run = serial(async () => {
     queued = null;
     // iOS draws its WidgetKit widget itself from a snapshot handed over (./ios.ts).
-    if (Platform.OS === 'ios') await writeIosWidget(await readView());
+    // It shows the active account's calendar view (no per-widget choice there).
+    if (Platform.OS === 'ios') await writeIosWidget(applySelection(await readView(), { mode: 'view' }).snapshot);
     else await updateAllWidgets(await readView());
   });
   queued = run;
