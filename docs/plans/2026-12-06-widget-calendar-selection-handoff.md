@@ -10,7 +10,7 @@
 On Android, each placed event widget shows the calendars the user chose for it. The choice is either **Same as calendar view** (every signed-in account's visible calendars, combined) or **Custom** (an include-list that can span accounts). This is independent of what the app's calendar screen shows. iOS keeps the active account's calendar view.
 
 ## Status
-**Phases 1–3 are implemented (3 is unverified on a device). Phases 4–5 are open.**
+**Phases 1–4 are implemented (3 and 4 are unverified on a device). Phase 5 is open.**
 
 | Commit | What |
 |---|---|
@@ -79,15 +79,15 @@ On Android, each placed event widget shows the calendars the user chose for it. 
 - minSdk is Expo's default; below Android 12 the configure screen is mandatory on placement, and Save with Same as calendar view is a valid answer.
 - Not done: a test for the sync script's output (`--check` covers it).
 
+## Phase 4 (done in code, not yet run on a device)
+- Widget event links carry `peek=1` and the occurrence (`links.event`). `linking.ts` parses `peek`/`occurrence`; `isReadOnlyPeek` + `handleDeepLink` route another account's event to the new `ReadOnlyEvent` screen without `enterLinkAccount` (`App.tsx` passes `activeAccountId`). The active account's links are unchanged.
+- `src/screens/ReadOnlyEventScreen.tsx` loads the event with a detached client (`calendar-jmap.loadEventById`) and reuses `EventDetailSheet` with only `onRsvp` wired. After the sheet closes the screen offers "Open in <account>" (switch + `setPendingCalendarOpen`, the old behaviour) and Close.
+- Occurrence: the base event shown with the occurrence's start; recurrence overrides are not applied.
+- Actions on another account already route by the item's `accountId`, and every action ends in `refreshSnapshot`, which reloads all accounts, so no separate slice rebuild was needed.
+- Tests: link parsing and routing in `linking.test.ts`.
+
 ## After that
-- **Phase 4:** read-only event view.
-  - Widget event links get `peek=1`.
-  - `handleDeepLink` routes a non-active account's event to a new `ReadOnlyEvent` screen without switching accounts.
-  - Reuse `EventDetailSheet` if it works without `useCalendarStore`.
-- **Phase 5:**
-  - device checks in `docs/widgets-verification.md`;
-  - release note: multi-account users' existing widgets now include other accounts' calendars;
-  - mark the ADR implemented.
+- **Phase 5:** device checks in `docs/widgets-verification.md`; release note (multi-account users' existing widgets now include other accounts' calendars); mark the ADR implemented.
 
 ## Gotchas learned
 - `npm run i18n:harvest` re-sorts unrelated keys in `locales/rn/en.json` (it did so in `server_status`). Add keys by hand, or revert the unrelated churn.

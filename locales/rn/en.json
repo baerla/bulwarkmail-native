@@ -13,6 +13,9 @@
       "event_count": "{count, plural, one {# event} other {# events}}"
     },
     "account_changed": "The account changed while the calendar was loading or saving.",
+    "event_unavailable": "This event can’t be loaded right now.",
+    "open_in_account": "Open in {account}",
+    "rsvp_failed": "Couldn’t send your answer. Try again.",
     "alerts": {
       "minutes_after": "{count, plural, one {# minute after} other {# minutes after}}"
     },

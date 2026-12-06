@@ -89,8 +89,10 @@ export const links = {
   calendar: () => `${base}calendar`,
   // `account` is the JMAP account of a shared calendar (as in webmail
   // permalinks); `appAccount` the signed-in account the event was shown for.
-  event: (e: Pick<EventItem, 'serverId' | 'jmapAccountId' | 'accountId'>) =>
-    `${base}calendar/event/${enc(e.serverId)}${query({ account: e.jmapAccountId, appAccount: e.accountId })}`,
+  // `peek`: another account's event opens read-only, without switching the app
+  // to that account (linking.ts isReadOnlyPeek).
+  event: (e: Pick<EventItem, 'serverId' | 'jmapAccountId' | 'accountId' | 'recurrenceId'>) =>
+    `${base}calendar/event/${enc(e.serverId)}${query({ account: e.jmapAccountId, appAccount: e.accountId, peek: '1', occurrence: e.recurrenceId })}`,
   contacts: () => `${base}contacts`,
   files: () => `${base}files`,
   settings: (tab?: string) => `${base}settings${tab ? `/${enc(tab)}` : ''}`,

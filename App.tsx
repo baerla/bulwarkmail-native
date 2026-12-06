@@ -49,6 +49,7 @@ import EmailThreadScreen from './src/screens/EmailThreadScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import MailTab from './src/screens/MailTab';
 import ContactDetailScreen from './src/screens/ContactDetailScreen';
+import ReadOnlyEventScreen from './src/screens/ReadOnlyEventScreen';
 import GroupDetailScreen from './src/screens/GroupDetailScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 // Screens that aren't on the way to the inbox load on first visit
@@ -161,6 +162,7 @@ async function openCalendarReminder(target: CalendarReminderTarget): Promise<voi
 async function openDeepLink(link: DeepLink): Promise<void> {
   const opened = await handleDeepLink(link, {
     navigation: navigationRef,
+    activeAccountId: () => useAuthStore.getState().activeAccountId,
     resolveThreadId: async (emailId, jmapAccountId) => {
       try {
         const [email] = await getEmails([emailId], jmapAccountId);
@@ -969,6 +971,7 @@ export default function App() {
                 : { presentation: 'modal', animation: 'slide_from_bottom' }}
             />
             <Stack.Screen name="ContactDetail" component={ContactDetailScreen} />
+            <Stack.Screen name="ReadOnlyEvent" component={ReadOnlyEventScreen} options={{ headerShown: false }} />
             <Stack.Screen
               name="ContactForm"
               getComponent={() => require('./src/screens/ContactFormScreen').default}

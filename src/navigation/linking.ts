@@ -48,7 +48,10 @@ export type DeepLink =
   // one on a calendar shared with the user; `accountId`: the signed-in
   // account it belongs to (`?appAccount=`, from widgets). `view` and `date`
   // (`YYYY-MM-DD`): the view and day a `/calendar/<view>/<date>` link shows.
-  | { kind: 'calendar'; eventId?: string; view?: CalendarLinkView; date?: string; jmapAccountId?: string; accountId?: string }
+  // `peek` (`?peek=1`, from widgets): show the event read-only when it belongs
+  // to an account that is not the active one, instead of switching to it;
+  // `occurrence`: the recurrence id of the occurrence the widget showed.
+  | { kind: 'calendar'; eventId?: string; view?: CalendarLinkView; date?: string; jmapAccountId?: string; accountId?: string; peek?: true; occurrence?: string }
   // `edit`: `/contacts/<id>/edit` opens the contact's editor.
   | { kind: 'contact'; contactId: string; edit?: true }
   // `/contacts/new`, with `?email=`/`?addEmail=` and `?name=`/`?addName=`.
@@ -162,6 +165,8 @@ export function parseDeepLink(url: string): DeepLink | null {
           eventId: decodeSegment(value),
           ...(jmapAccountId ? { jmapAccountId } : {}),
           ...(appAccountId ? { accountId: appAccountId } : {}),
+          ...(search.get('peek') === '1' ? { peek: true as const } : {}),
+          ...(search.get('occurrence') ? { occurrence: search.get('occurrence')! } : {}),
         };
       }
       // `/calendar/<view>[/<date>]`, or a bare `/calendar/<date>` that keeps
@@ -325,12 +330,31 @@ export interface DeepLinkNavigator {
   // when that account is not signed in on this device, 'switched' when the
   // app moved to it (see AccountSwitchResult).
   switchAccount?: (accountId: string) => Promise<AccountSwitchResult>;
+  // The signed-in account the app shows now; lets a widget's `peek` link for
+  // another account open read-only instead of switching.
+  activeAccountId?: () => string | null;
+}
+
+/** A widget event link for an account other than the active one: shown read-only, no account switch. */
+export function isReadOnlyPeek(link: DeepLink, activeAccountId: string | null | undefined): boolean {
+  return link.kind === 'calendar' && !!link.peek && !!link.eventId && !!link.accountId
+    && !!activeAccountId && link.accountId !== activeAccountId;
 }
 
 /** Navigate for a parsed link. Returns false when nothing could be opened. */
 export async function handleDeepLink(link: DeepLink, nav: DeepLinkNavigator): Promise<boolean> {
   const { navigation } = nav;
   if (!navigation.isReady()) return false;
+
+  if (link.kind === 'calendar' && link.eventId && isReadOnlyPeek(link, nav.activeAccountId?.())) {
+    navigation.navigate('ReadOnlyEvent', {
+      appAccountId: link.accountId!,
+      serverId: link.eventId,
+      ...(link.jmapAccountId ? { jmapAccountId: link.jmapAccountId } : {}),
+      ...(link.occurrence ? { occurrence: link.occurrence } : {}),
+    });
+    return true;
+  }
 
   if ('accountId' in link && !(await enterLinkAccount(navigation, link.accountId, nav.switchAccount))) return false;
 

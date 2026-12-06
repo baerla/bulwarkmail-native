@@ -159,7 +159,7 @@ describe('handleDeepLink', () => {
     const navigation = nav();
     const url = links.event({ serverId: 'j', accountId: 'usera@example.org@mail', jmapAccountId: 'd' });
     const link = parseDeepLink(url);
-    expect(link).toEqual({ kind: 'calendar', eventId: 'j', jmapAccountId: 'd', accountId: 'usera@example.org@mail' });
+    expect(link).toEqual({ kind: 'calendar', eventId: 'j', jmapAccountId: 'd', accountId: 'usera@example.org@mail', peek: true });
     const switchAccount = vi.fn(async () => true);
     await handleDeepLink(link!, { navigation: navigation as never, resolveThreadId: async () => null, switchAccount });
     expect(switchAccount).toHaveBeenCalledWith('usera@example.org@mail');
@@ -297,6 +297,39 @@ describe('handleDeepLink', () => {
     );
     expect(ok).toBe(false);
   });
+  describe('widget peek links (another account opens read-only)', () => {
+    const event = { serverId: 'j', accountId: 'b@x@mail', jmapAccountId: 'd', recurrenceId: '2026-12-07T09:00:00' };
+
+    it('carries peek and the occurrence through the link', () => {
+      expect(parseDeepLink(links.event(event))).toEqual({
+        kind: 'calendar', eventId: 'j', jmapAccountId: 'd', accountId: 'b@x@mail', peek: true, occurrence: '2026-12-07T09:00:00',
+      });
+    });
+
+    it('opens ReadOnlyEvent without switching when the event is of another account', async () => {
+      const navigation = nav();
+      const switchAccount = vi.fn(async () => true as const);
+      const opened = await handleDeepLink(parseDeepLink(links.event(event))!, {
+        navigation: navigation as never, resolveThreadId: async () => null, switchAccount, activeAccountId: () => 'a@x@mail',
+      });
+      expect(opened).toBe(true);
+      expect(switchAccount).not.toHaveBeenCalled();
+      expect(navigation.navigate).toHaveBeenCalledWith('ReadOnlyEvent', {
+        appAccountId: 'b@x@mail', serverId: 'j', jmapAccountId: 'd', occurrence: '2026-12-07T09:00:00',
+      });
+    });
+
+    it('keeps the normal path for the active account', async () => {
+      const navigation = nav();
+      const switchAccount = vi.fn(async () => true as const);
+      await handleDeepLink(parseDeepLink(links.event(event))!, {
+        navigation: navigation as never, resolveThreadId: async () => null, switchAccount, activeAccountId: () => 'b@x@mail',
+      });
+      expect(switchAccount).toHaveBeenCalledWith('b@x@mail');
+      expect(navigation.navigate).not.toHaveBeenCalledWith('ReadOnlyEvent', expect.anything());
+    });
+  });
+
 });
 
 describe('shareToDeepLink', () => {

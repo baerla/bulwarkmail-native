@@ -109,6 +109,8 @@ export type RootStackParamList = {
     memberIds?: string[];
   };
   GroupDetail: { groupId: string };
+  /** A widget's event of a signed-in account that is not the active one (no account switch). */
+  ReadOnlyEvent: { appAccountId: string; serverId: string; jmapAccountId?: string; occurrence?: string };
   AddAccount: undefined;
   Scheduled: undefined;
 };

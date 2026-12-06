@@ -208,3 +208,23 @@ export async function loadSelfEmails(client: JMAPClient): Promise<string[]> {
   }
   return emails.filter(Boolean);
 }
+
+/**
+ * One event by its server id, for the read-only event view of another
+ * account (a widget tap). `jmapAccountId` is the shared account owning it, if
+ * any. Null when the server no longer has it. An occurrence of a series is
+ * the base event with that occurrence's start; overrides are not applied.
+ */
+export async function loadEventById(
+  client: JMAPClient,
+  calendars: Calendar[],
+  serverId: string,
+  jmapAccountId?: string,
+  occurrence?: string,
+): Promise<CalendarEvent | null> {
+  const accountId = jmapAccountId ?? client.accountId;
+  const [event] = await inCalendarTimeZone((timeZone) => getEvents(client, accountId, [serverId], timeZone));
+  if (!event) return null;
+  const shown = occurrence && event.recurrenceRules?.length ? { ...event, start: occurrence, recurrenceId: occurrence } : event;
+  return mapServerEventToStoreEvent(shown, calendars, accountId === client.accountId ? undefined : accountId);
+}
