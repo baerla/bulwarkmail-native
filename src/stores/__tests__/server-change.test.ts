@@ -141,7 +141,7 @@ async function seed(active: string): Promise<void> {
   // Identity "b" was userc@ on 0.16.23; on 1.0 it can be a group's address.
   useSettingsStore.setState({ preferredIdentityIds: { f: 'b', b: 'c' } });
   useCalendarStore.setState({ hiddenCalendarIds: ['c'] });
-  await AsyncStorage.setItem('webmail:calendar:hidden:v1', JSON.stringify(['c']));
+  await AsyncStorage.setItem(`webmail:calendar:hidden:v2:${active}`, JSON.stringify(['c']));
   useToastStore.setState({ toasts: [] });
 
   await writeServerFingerprint(ACCOUNT, sessionFingerprint(session('0.16.23')), 'f');
@@ -223,7 +223,7 @@ describe('reconcileServerFingerprint', () => {
 
     expect(useSettingsStore.getState().preferredIdentityIds).toEqual({ b: 'c' });
     expect(useCalendarStore.getState().hiddenCalendarIds).toEqual([]);
-    expect(await AsyncStorage.getItem('webmail:calendar:hidden:v1')).toBe('[]');
+    expect(await AsyncStorage.getItem(`webmail:calendar:hidden:v2:${ACCOUNT}`)).toBeNull();
   });
 
   it('follows the account to the JMAP id the new server gave it', async () => {

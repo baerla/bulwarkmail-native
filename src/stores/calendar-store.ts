@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createPersistStorage } from './persist-storage';
+import { useAccountStore } from './account-store';
 import { t } from './locale-store';
 import type { Calendar, CalendarEvent, CalendarRights, Participant, StateChange } from '../api/types';
 import { getEventStartDate, normalizeAllDayDuration } from '../lib/calendar-utils';
@@ -66,6 +66,7 @@ import { sortCalendars, sortOrderUpdates } from '../lib/calendar-sort';
 import { searchFilter } from '../lib/calendar-search';
 import { hasFloatingAllDayDates, occurrenceTickPatches, occurrenceToggleEntry, seriesCompletionUpdates } from '../lib/calendar-tasks';
 import { CALENDAR_AUTHORITY } from '../device-sync/types';
+import { forgetHidden, migrateLegacyHidden, readHidden, writeHidden } from '../lib/calendar-visibility';
 
 // extendRange merges up to twice the requested range (at least half a year,
 // at most about three years); past that it starts over with the request.
@@ -78,8 +79,6 @@ const MAX_MERGED_RANGE_MS = 3 * 366 * DAY_MS;
 function hasSchedulingParticipants(event?: Partial<CalendarEvent> | null): boolean {
   return !!event?.participants && Object.keys(event.participants).length > 0;
 }
-
-const HIDDEN_CALENDARS_STORAGE_KEY = 'webmail:calendar:hidden:v1';
 
 // Map a server CalendarEvent onto its store representation. For events from a
 // shared/group account the JMAP id is only unique within that account, so we
@@ -307,11 +306,10 @@ export interface CalendarState {
   toggleCalendarVisibility: (id: string) => void;
   setCalendarHidden: (id: string, hidden: boolean) => void;
   /**
-   * Show every calendar again. The hidden ids are kept for all accounts
-   * together, and a server that was replaced may have given one of them to
-   * another calendar (see lib/server-change).
+   * Show every calendar of the account again: a server that was replaced may
+   * have given a hidden id to another calendar (see lib/server-change).
    */
-  forgetHiddenCalendars: () => Promise<void>;
+  forgetHiddenCalendars: (accountId: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -427,10 +425,48 @@ function loadCalendarList(): Promise<boolean> {
   return calendarsInFlight;
 }
 
+// The calendar view selection is kept per account (lib/calendar-visibility).
+// `hiddenOwner` is the registry account the in-memory hiddenCalendarIds
+// belong to; it follows the active account. `hiddenLoad` drops a read that a
+// later switch overtook.
+let hiddenOwner: string | null = null;
+let hiddenLoad = 0;
+let followingActiveAccount = false;
+
 function persistHidden(ids: string[]): void {
-  void AsyncStorage.setItem(HIDDEN_CALENDARS_STORAGE_KEY, JSON.stringify(ids)).catch(
+  if (!hiddenOwner) return;
+  void writeHidden(hiddenOwner, ids).catch(
     (err) => console.warn('[calendar-store] persist hidden failed', err),
   );
+}
+
+const ACCOUNT_REGISTRY_TIMEOUT_MS = 5000;
+
+// The registry is persisted; on a cold start it may still be loading.
+async function accountRegistryHydrated(): Promise<void> {
+  const registry = useAccountStore.persist;
+  if (!registry || registry.hasHydrated()) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      unsubscribe();
+      resolve();
+    }, ACCOUNT_REGISTRY_TIMEOUT_MS);
+    const unsubscribe = registry.onFinishHydration(() => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+async function loadHiddenFor(
+  accountId: string | null,
+  set: (partial: Partial<CalendarState>) => void,
+): Promise<void> {
+  const load = ++hiddenLoad;
+  hiddenOwner = accountId;
+  const ids = accountId ? await readHidden(accountId) : [];
+  if (load === hiddenLoad) set({ hiddenCalendarIds: ids });
 }
 
 // Are [a1, b1] ⊇ [a2, b2]?
@@ -877,12 +913,16 @@ export const useCalendarStore = create<CalendarState>()(
   hydrate: async () => {
     if (get().hydrated) return;
     try {
-      const raw = await AsyncStorage.getItem(HIDDEN_CALENDARS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          set({ hiddenCalendarIds: parsed.filter((v) => typeof v === 'string') });
-        }
+      await accountRegistryHydrated();
+      const { accounts, activeAccountId } = useAccountStore.getState();
+      await migrateLegacyHidden(accounts.map((a) => a.id));
+      await loadHiddenFor(activeAccountId, set);
+      if (!followingActiveAccount) {
+        followingActiveAccount = true;
+        // Each account brings back its own calendar view selection.
+        useAccountStore.subscribe((state, prev) => {
+          if (state.activeAccountId !== prev.activeAccountId) void loadHiddenFor(state.activeAccountId, set);
+        });
       }
     } catch (err) {
       console.warn('[calendar-store] hydrate failed', err);
@@ -1483,6 +1523,7 @@ export const useCalendarStore = create<CalendarState>()(
       tasks: get().tasks.filter((t) => !t.calendarIds?.[id]),
       hiddenCalendarIds: get().hiddenCalendarIds.filter((x) => x !== id),
     });
+    persistHidden(get().hiddenCalendarIds);
     requestDeviceSync(CALENDAR_AUTHORITY);
   },
 
@@ -1700,11 +1741,15 @@ export const useCalendarStore = create<CalendarState>()(
     persistHidden(next);
   },
 
-  forgetHiddenCalendars: async () => {
+  forgetHiddenCalendars: async (accountId) => {
     // A read of the stored list still under way would bring them back.
     await get().hydrate();
-    set({ hiddenCalendarIds: [] });
-    persistHidden([]);
+    await forgetHidden(accountId);
+    // The list on screen is that account's, or nobody's yet.
+    if (!hiddenOwner || hiddenOwner === accountId) {
+      hiddenLoad += 1;
+      set({ hiddenCalendarIds: [] });
+    }
   },
 
   reset: () => {

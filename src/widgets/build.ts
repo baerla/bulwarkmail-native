@@ -17,6 +17,7 @@ import { getUserParticipantId, getUserStatus } from '../lib/calendar-participant
 import { getBirthday, getContactDisplayName, getDateParts } from '../lib/contact-utils';
 import { notificationLocale } from '../lib/push-background-task';
 import { readArchiveEnabled } from '../lib/archive-gate';
+import { readHidden } from '../lib/calendar-visibility';
 import { useSettingsStore } from '../stores/settings-store';
 import { useKeywordsStore, keywordToken } from '../stores/keywords-store';
 import { LIGHT_COLORS } from '../theme/tokens';
@@ -198,7 +199,8 @@ async function buildCalendar(
   } catch {
     // fall back to the cached list
   }
-  const { calendars, hiddenCalendarIds } = useCalendarStore.getState();
+  const { calendars } = useCalendarStore.getState();
+  const hiddenCalendarIds = await readHidden(accountId);
   const visible = calendars.filter((c) => !hiddenCalendarIds.includes(c.id));
   const byId = new Map(calendars.map((c) => [c.id, { name: c.name, color: c.color }]));
 

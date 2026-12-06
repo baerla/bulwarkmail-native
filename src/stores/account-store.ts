@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { createPersistStorage } from './persist-storage';
 import { AccountLimitError, generateAccountId, MAX_ACCOUNTS, setKnownAccounts } from '../lib/account-utils';
 import { generateAvatarColor } from '../lib/avatar-utils';
+import { forgetHidden } from '../lib/calendar-visibility';
 
 export interface AccountEntry {
   id: string;
@@ -108,6 +109,9 @@ export const useAccountStore = create<AccountState>()(
       },
 
       removeAccount: (accountId) => {
+        // Its calendar view selection goes with it; signing in again starts
+        // with every calendar shown.
+        void forgetHidden(accountId).catch(() => undefined);
         set((s) => {
           const remaining = s.accounts.filter((a) => a.id !== accountId);
           const wasDefault = s.defaultAccountId === accountId;

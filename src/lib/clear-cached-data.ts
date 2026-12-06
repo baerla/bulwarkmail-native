@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEmailStore } from '../stores/email-store';
 import { useContactsStore } from '../stores/contacts-store';
 import { useCalendarStore } from '../stores/calendar-store';
+import { useAccountStore } from '../stores/account-store';
 
 // Persisted, server-derived caches (Zustand persist names). The "Refresh
 // cached data" action drops these so a stale or wrong-account view can be
@@ -16,6 +17,7 @@ export const CACHE_STORAGE_KEYS = [
   'email-cache',
   'contacts-cache',
   'calendar-cache',
+  // The old shared calendar view selection; per-account lists since (lib/calendar-visibility).
   'webmail:calendar:hidden:v1',
   'webmail:contacts:category:v1',
 ];
@@ -36,6 +38,11 @@ export async function clearCachedData(): Promise<void> {
     await AsyncStorage.removeMany(CACHE_STORAGE_KEYS);
   } catch {
     // storage errors are non-fatal - the re-fetch below still refreshes state
+  }
+  // The active account's calendar view selection, as the shared list was.
+  const activeAccountId = useAccountStore.getState().activeAccountId;
+  if (activeAccountId) {
+    await useCalendarStore.getState().forgetHiddenCalendars(activeAccountId).catch(() => undefined);
   }
   const results = await Promise.allSettled([
     useEmailStore.getState().fetchMailboxes().then(() => useEmailStore.getState().refreshEmails()),
