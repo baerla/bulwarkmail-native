@@ -10,7 +10,7 @@
 On Android, each placed event widget shows the calendars the user chose for it. The choice is either **Same as calendar view** (every signed-in account's visible calendars, combined) or **Custom** (an include-list that can span accounts). This is independent of what the app's calendar screen shows. iOS keeps the active account's calendar view.
 
 ## Status
-**Phases 1–4 are implemented (3 and 4 are unverified on a device). Phase 5 is open.**
+**All phases are implemented. What is left is running the device checks in `docs/widgets-verification.md` (section "Per-widget calendar selection"), then ticking the plan's checklist.**
 
 | Commit | What |
 |---|---|
@@ -86,8 +86,8 @@ On Android, each placed event widget shows the calendars the user chose for it. 
 - Actions on another account already route by the item's `accountId`, and every action ends in `refreshSnapshot`, which reloads all accounts, so no separate slice rebuild was needed.
 - Tests: link parsing and routing in `linking.test.ts`.
 
-## After that
-- **Phase 5:** device checks in `docs/widgets-verification.md`; release note (multi-account users' existing widgets now include other accounts' calendars); mark the ADR implemented.
+## Phase 5 (done)
+Device checklist and release note are in `docs/widgets-verification.md`; the ADR is marked implemented. The plan's behaviour checklist stays unticked until the device run.
 
 ## Gotchas learned
 - `npm run i18n:harvest` re-sorts unrelated keys in `locales/rn/en.json` (it did so in `server_status`). Add keys by hand, or revert the unrelated churn.

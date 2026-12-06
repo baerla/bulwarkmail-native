@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: implemented (device checks pending, docs/widgets-verification.md)
 ---
 
 # Per-widget calendar selection across accounts, Android only

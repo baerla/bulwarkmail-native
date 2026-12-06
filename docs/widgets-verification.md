@@ -299,6 +299,50 @@ Checked and left as they are:
 - Mail and next's chip for the following event is 24dp tall; the whole
   column also opens the calendar.
 
+## Per-widget calendar selection: device checks (not yet run)
+
+Design: `docs/adr/0001-per-widget-calendar-selection-across-accounts.md`,
+plan: `docs/plans/2026-12-06-widget-calendar-selection-plan.md`. Use two
+signed-in accounts (A active, B not), each with at least two calendars, and one
+event invited at both addresses.
+
+Placing and configuring (Android only):
+
+- [ ] Place an Agenda widget. On Android 12+ it appears at once on Same as
+  calendar view; long-press, Reconfigure opens the configure screen. Below 12
+  the screen opens on placement, and Cancel removes the widget.
+- [ ] Custom: pick a calendar of A and one of B, Save. The widget shows only
+  those, with no account marker on the rows.
+- [ ] Two widgets with different selections side by side keep them apart.
+- [ ] Switch the active account in the app: the Custom widget does not change.
+- [ ] Turn a calendar off in the app's calendar view: Same as calendar view
+  widgets drop it; Custom widgets that name it keep it.
+- [ ] Deselect everything in Custom: the widget says "No calendars selected" and
+  tapping it opens the configure screen. **Android 14+ may refuse that start
+  from the widget tap** (`BulwarkWidgets.openConfigure`); if it does nothing,
+  note it and use Reconfigure.
+- [ ] Offline, the configure screen shows the last known calendars with a note.
+- [ ] Sign B out: B's events leave every widget, and B's keys leave the stored
+  Custom selections. Delete or unshare a selected calendar: it drops out.
+- [ ] B's sign-in expired (revoked password): its last known events stay.
+- [ ] The invited-twice event shows once (A's copy); Invitations follows the
+  selection strictly.
+
+Taps and actions:
+
+- [ ] Tap an event of B while A is active: the read-only event view opens, the
+  app stays on A. "Open in B" switches and opens it in the Calendar tab. A's
+  events open as before.
+- [ ] RSVP from the widget and from the read-only view on an invitation of B.
+- [ ] Recurring event of B: the view shows the tapped occurrence's start
+  (overrides are not applied).
+- [ ] iOS unchanged: shows the active account's calendar view, no configure.
+
+Release note: Event widgets can now show their own calendars (Android).
+Existing widgets start on "Same as calendar view", which now includes the
+calendars of every signed-in account, not only the active one. Tapping another
+account's event opens it read-only without switching accounts.
+
 ## Open
 
 - A0 cannot be shown on this emulator, where each registration takes
