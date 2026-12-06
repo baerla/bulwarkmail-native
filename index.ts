@@ -7,7 +7,7 @@ import './src/lib/crypto/install-webcrypto';
 import { createElement } from 'react';
 import { AppRegistry } from 'react-native';
 import { registerRootComponent } from 'expo';
-import { registerWidgetTaskHandler } from 'react-native-android-widget';
+import { registerWidgetConfigurationScreen, registerWidgetTaskHandler } from 'react-native-android-widget';
 
 import { pushBackgroundTask } from './src/lib/push-background-task';
 import { widgetTaskHandler } from './src/widgets/task-handler';
@@ -42,6 +42,13 @@ AppRegistry.registerHeadlessTask('BulwarkDeviceSync', () => async (data: import(
 
 // Home-screen widgets (Android): every widget event runs this headless task.
 registerWidgetTaskHandler(widgetTaskHandler);
+// The calendar choice of the event widgets opens in its own activity and React
+// root (WidgetConfigurationActivity). The screen is required when it first
+// renders so this file, which a headless task evaluates too, loads no UI.
+registerWidgetConfigurationScreen((props) => {
+  const Screen = (require('./src/widgets/config/WidgetCalendarConfigScreen') as typeof import('./src/widgets/config/WidgetCalendarConfigScreen')).default;
+  return createElement(Screen, props);
+});
 // ...and leaving the app refreshes them in one (BulwarkWidgetRefreshService).
 AppRegistry.registerHeadlessTask('BulwarkWidgetRefresh', () => refreshWidgetsInBackground);
 

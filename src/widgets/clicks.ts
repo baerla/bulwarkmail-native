@@ -17,7 +17,8 @@ export type WidgetActionName =
   | 'triageNext'
   | 'rsvp'
   | 'toggleTask'
-  | 'refresh';
+  | 'refresh'
+  | 'configure';
 
 export function action(name: WidgetActionName, data: Record<string, unknown> = {}): WidgetClick {
   return { clickAction: name, clickActionData: data };

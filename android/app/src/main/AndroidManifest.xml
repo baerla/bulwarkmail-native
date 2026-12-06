@@ -342,6 +342,11 @@
       </intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widgetprovider_storagewidget"/>
     </receiver>
+    <activity android:name=".widget.WidgetConfigurationActivity" android:exported="true" android:excludeFromRecents="true" android:theme="@style/AppTheme">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+      </intent-filter>
+    </activity>
     <!-- END WIDGETS -->
   </application>
 </manifest>

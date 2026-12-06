@@ -10,7 +10,7 @@
 On Android, each placed event widget shows the calendars the user chose for it. The choice is either **Same as calendar view** (every signed-in account's visible calendars, combined) or **Custom** (an include-list that can span accounts). This is independent of what the app's calendar screen shows. iOS keeps the active account's calendar view.
 
 ## Status
-**Phases 1 and 2 are done and committed. Phases 3–5 are open.**
+**Phases 1–3 are implemented (3 is unverified on a device). Phases 4–5 are open.**
 
 | Commit | What |
 |---|---|
@@ -70,27 +70,14 @@ On Android, each placed event widget shows the calendars the user chose for it. 
 - `src/widgets/__tests__/calendar-jmap.test.ts`
 - `src/widgets/__tests__/build-calendar.test.ts` (`buildCalendar` is exported for it)
 
-## Next: Phase 3 (configure screen)
-Full steps are in the plan. In short:
-
-1. **`catalog.json`:** `"configurable": true` on the 12 event widgets.
-2. **`scripts/sync-android-widgets.mjs`:** emit what the library's `app.plugin.js:48-90` would generate. That plugin never runs, because `android/` is maintained by hand.
-   - provider XML: `android:configure` + `android:widgetFeatures="reconfigurable|configuration_optional"`;
-   - `WidgetConfigurationActivity : RNWidgetConfigurationActivity()` in `WidgetProviders.kt`;
-   - a manifest `<activity>` with the `APPWIDGET_CONFIGURE` intent filter.
-   - Run `npm run widgets:sync`; `--check` must stay clean.
-3. **`index.ts`:** `registerWidgetConfigurationScreen` with a lazily `require()`d component. No top-level UI imports there (see `CLAUDE.md`).
-4. **The screen:**
-   - It runs in its own activity and JS root, so it hydrates settings/i18n/theme itself.
-   - It shows the directory from the snapshot first, then refreshes live through `calendar-jmap.loadCalendars` per account.
-   - On save, it writes `local.calendars` with `saveLocal`, triggers a snapshot refresh if Custom names unloaded calendars, then calls `renderWidget` and `setResult('ok')`.
-5. **Task-only calendars of other accounts** must not be listed. Only the active account is filtered today (store `taskOnlyCalendarIds`). Options: `findTasksOnlyCalendarIds` over a scan, or just hide calendars that hold no events.
-6. **Empty-state tap:** a native `BulwarkWidgets.openConfigure(widgetId)` plus an `OPEN_WIDGET_CONFIG` click action.
-7. **Pruning:** on sign-out, remove that account's keys from every `widgets:local:*` selection.
-
-**Check before starting Phase 3:**
-- **Android < 12:** the configure screen is mandatory there and can't be reopened. Find the app's minSdk (it comes from `rootProject.ext.minSdkVersion`, Expo's default) and decide whether that's acceptable.
-- **Second React root:** confirm the configure activity's second React root doesn't run `App.tsx` wiring or fight the live app's stores.
+## Phase 3 (done in code, not yet run on a device)
+- `catalog.json` marks the 12 event widgets `configurable`; `npm run widgets:sync` now emits `android:configure`, `widgetFeatures`, `WidgetConfigurationActivity` and its manifest `<activity>`. `--check` is clean. It also fixes a drift that predated this branch: the script wrote the literal package into the `WIDGET_CLICK` action, but the committed manifest uses `${applicationId}` (the `org.bulwarkmail.mobile` flavor needs that), so the script now emits the placeholder.
+- `index.ts` registers `registerWidgetConfigurationScreen` with a lazily `require()`d `src/widgets/config/WidgetCalendarConfigScreen.tsx`. The screen reads the snapshot, registry and a detached client only; it imports no store or `App`, so the second React root can't fight the app's stores.
+- Task-only calendars of other accounts: the live refresh only keeps calendars the last snapshot listed (an account never seen before may still show a task-only calendar).
+- Empty state: `action('configure')` calls `BulwarkWidgets.openConfigure(widgetId)`. **Check on a device:** Android 14+ may refuse the activity start from the widget's background broadcast (it then does nothing; the launcher's reconfigure action still works).
+- Pruning: `account-store.removeAccount` calls `pruneAccountSelections`; the build/draw already ignore unknown keys.
+- minSdk is Expo's default; below Android 12 the configure screen is mandatory on placement, and Save with Same as calendar view is a valid answer.
+- Not done: a test for the sync script's output (`--check` covers it).
 
 ## After that
 - **Phase 4:** read-only event view.

@@ -11,6 +11,8 @@
     android:description="@string/widgetprovider_nexteventwidget_description"
     android:initialLayout="@layout/rn_widget"
     android:previewImage="@drawable/nexteventwidget_preview"
+    android:configure="com.anonymous.bulwarkmobile.widget.WidgetConfigurationActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen">
 </appwidget-provider>

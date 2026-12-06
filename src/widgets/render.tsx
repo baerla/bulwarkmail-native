@@ -9,6 +9,7 @@ import {
   type WidgetRepresentation,
 } from 'react-native-android-widget';
 import catalog from './catalog.json';
+import { action } from './clicks';
 import { makeFmt } from './format';
 import { loadLocal } from './local-state';
 import { applySelection, selectionOf } from './calendar-selection';
@@ -134,7 +135,7 @@ function draw(
           iconName="calendar"
           title={f.t('widgets.state.no_calendars', 'No calendars selected')}
           body={f.t('widgets.state.choose_calendars', 'Tap to choose')}
-          click={openApp}
+          click={action('configure')}
         />
       </Surface>
     );

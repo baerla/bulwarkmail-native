@@ -4,6 +4,7 @@ import { createPersistStorage } from './persist-storage';
 import { AccountLimitError, generateAccountId, MAX_ACCOUNTS, setKnownAccounts } from '../lib/account-utils';
 import { generateAvatarColor } from '../lib/avatar-utils';
 import { forgetHidden } from '../lib/calendar-visibility';
+import { pruneAccountSelections } from '../widgets/local-state';
 
 export interface AccountEntry {
   id: string;
@@ -112,6 +113,7 @@ export const useAccountStore = create<AccountState>()(
         // Its calendar view selection goes with it; signing in again starts
         // with every calendar shown.
         void forgetHidden(accountId).catch(() => undefined);
+        void pruneAccountSelections(accountId);
         set((s) => {
           const remaining = s.accounts.filter((a) => a.id !== accountId);
           const wasDefault = s.defaultAccountId === accountId;

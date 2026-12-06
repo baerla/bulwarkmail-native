@@ -3,6 +3,7 @@
 // dropped when the widget is removed.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { accountOfKey } from './calendar-selection';
 import type { WidgetLocalState } from './layouts/types';
 
 const key = (widgetId: number) => `widgets:local:${widgetId}`;
@@ -43,5 +44,26 @@ export async function listLocals(): Promise<WidgetLocalState[]> {
     return out;
   } catch {
     return [];
+  }
+}
+
+/**
+ * Drop a signed-out account's calendars from every widget's Custom selection
+ * (the draw already ignores them; this keeps the stored lists from growing).
+ */
+export async function pruneAccountSelections(accountId: string): Promise<void> {
+  try {
+    const keys = ((await AsyncStorage.getAllKeys()) as string[]).filter((k) => k.startsWith('widgets:local:'));
+    for (const k of keys) {
+      const raw = await AsyncStorage.getItem(k);
+      const local = raw ? (JSON.parse(raw) as WidgetLocalState) : null;
+      const sel = local?.calendars as { mode?: unknown; calendars?: unknown } | undefined;
+      if (!local || sel?.mode !== 'custom' || !Array.isArray(sel.calendars)) continue;
+      const kept = sel.calendars.filter((c) => typeof c === 'string' && accountOfKey(c) !== accountId);
+      if (kept.length === sel.calendars.length) continue;
+      await AsyncStorage.setItem(k, JSON.stringify({ ...local, calendars: { mode: 'custom', calendars: kept } }));
+    }
+  } catch {
+    // a broken entry is skipped; the draw filters unknown keys anyway
   }
 }

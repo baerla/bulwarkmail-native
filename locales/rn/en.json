@@ -1989,6 +1989,14 @@
       "title": "Attachments",
       "unknown_sender": "Unknown sender"
     },
+    "config": {
+      "custom": "Custom",
+      "no_calendars": "No calendars",
+      "offline": "Couldn’t reach this account. Showing the calendars last seen.",
+      "same_as_view": "Same as calendar view",
+      "title": "Calendars for this widget",
+      "view_hint": "Shows the calendars switched on in the calendar view of each account."
+    },
     "birthdays": {
       "empty": "No birthdays coming up",
       "empty_body": "Birthdays come from your contacts.",

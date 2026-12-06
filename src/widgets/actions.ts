@@ -6,6 +6,7 @@
 // is dropped again, which shows the data as the server last described it,
 // and the widget says so with a notice that repeats the tap.
 
+import { NativeModules } from 'react-native';
 import { jmapClient } from '../api/jmap-client';
 import type { JMAPClient } from '../api/jmap-client';
 import { refreshSnapshot, singletonServes } from './build';
@@ -77,6 +78,15 @@ export async function handleWidgetAction(name: string, data: Data, widgetId: num
       await refreshSnapshot({ after: 'change' });
       await redrawAll();
       return;
+
+    case 'configure': {
+      // The event widgets' calendar choice (src/widgets/config). The tap that
+      // reaches here can't start an activity on some Android versions, so the
+      // launcher's own reconfigure action stays the fallback.
+      const native = NativeModules.BulwarkWidgets as { openConfigure?: (id: number) => Promise<boolean> } | undefined;
+      await native?.openConfigure?.(widgetId).catch(() => false);
+      return;
+    }
 
     case 'triageNext': {
       const view = await currentView();

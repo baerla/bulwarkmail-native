@@ -4,6 +4,7 @@
 // renders by that name.
 package com.anonymous.bulwarkmobile.widget
 
+import com.reactnativeandroidwidget.RNWidgetConfigurationActivity
 import com.reactnativeandroidwidget.RNWidgetProvider
 
 class InboxWidget : RNWidgetProvider()
@@ -38,3 +39,6 @@ class RecentFilesWidget : RNWidgetProvider()
 class AttachmentsWidget : RNWidgetProvider()
 class VacationWidget : RNWidgetProvider()
 class StorageWidget : RNWidgetProvider()
+
+// The configure screen (src/widgets/config) runs in this activity's own React root.
+class WidgetConfigurationActivity : RNWidgetConfigurationActivity()
