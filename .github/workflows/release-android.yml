@@ -46,14 +46,14 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -62,12 +62,12 @@ jobs:
       # The action installs the legacy `tools` package by default, which the
       # runner's cmdline-tools 16 no longer carries ("Failed to find package
       # 'tools'"). Gradle fetches the platforms and build-tools it needs.
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
 
       - name: Cache Android NDK / CMake
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -87,7 +87,7 @@ jobs:
           "
 
       - name: Cache native CMake build outputs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             android/app/.cxx
@@ -281,13 +281,13 @@ jobs:
         with:
           subject-path: ${{ steps.artifact.outputs.path }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.artifact.outputs.path }}
           path: ${{ steps.artifact.outputs.path }}
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.artifact.outputs.mapping != ''
         with:
           name: ${{ steps.artifact.outputs.mapping }}
@@ -315,7 +315,7 @@ jobs:
 
       - name: Attach APK and R8 mapping to release
         if: steps.target_tag.outputs.tag != ''
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.target_tag.outputs.tag }}
           files: ${{ steps.artifact.outputs.files }}
