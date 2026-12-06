@@ -16,6 +16,7 @@ import { emailExportFilename } from '../../lib/download-filename';
 import { attachmentKind } from '../../lib/list-attachments';
 import { ATTACHMENT_ICONS, attachmentIconColor } from './attachment-icons';
 import { ActionSheet, type ActionSheetItem } from './ActionSheet';
+import { RenameAttachmentPrompt } from './RenameAttachmentPrompt';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import type { ExtractedAttachment } from './use-body-override';
 import { previewKindOf, useFilePreview, type PreviewSource } from './use-file-preview';
@@ -31,6 +32,12 @@ interface Props {
   tnefUnpacked?: boolean;
   /** Parts extracted client-side (TNEF / embedded message). */
   extracted?: ExtractedAttachment[];
+  /** Server-listed parts to leave out (a decrypted PGP/MIME message's control parts). */
+  hidePart?: (att: Attachment) => boolean;
+  /** The body is shown as plain text: no image is drawn there, so inline images get chips. */
+  plainView?: boolean;
+  /** The message was reported as phishing: a previewed .eml or HTML file has its links off too. */
+  linksOff?: boolean;
 }
 
 type Item =
@@ -45,7 +52,7 @@ const MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
  * save), long-press opens Preview / Open / Save / Share, and "Download all"
  * bundles every part into a zip named by the export template.
  */
-export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tnefUnpacked, extracted }: Props) {
+export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tnefUnpacked, extracted, hidePart, plainView, linksOff }: Props) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
@@ -70,12 +77,15 @@ export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tne
   const [expanded, setExpanded] = React.useState(false);
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const [sheetItem, setSheetItem] = React.useState<Item | null>(null);
+  // "Save as…": the attachment whose copy gets a typed name (webmail #1623).
+  const [renaming, setRenaming] = React.useState<Item | null>(null);
   // The attachment Save to Files picks a folder for.
   const [filesTarget, setFilesTarget] = React.useState<Extract<Item, { kind: 'blob' }> | null>(null);
   const preview = useFilePreview();
 
   const items = React.useMemo<Item[]>(() => {
-    const blobs = visibleAttachments(email, { hideInlineImageAttachments, calendarBannerShown, tnefUnpacked })
+    const blobs = visibleAttachments(email, { hideInlineImageAttachments, calendarBannerShown, tnefUnpacked, plainText: plainView })
+      .filter((att) => !hidePart?.(att))
       .map<Item>((att, i) => ({
         key: att.blobId || `att-${i}`,
         kind: 'blob',
@@ -93,7 +103,7 @@ export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tne
       size: part.size,
     }));
     return [...blobs, ...extra];
-  }, [email, hideInlineImageAttachments, calendarBannerShown, tnefUnpacked, extracted]);
+  }, [email, hideInlineImageAttachments, calendarBannerShown, tnefUnpacked, extracted, hidePart, plainView]);
 
   if (items.length === 0) return null;
 
@@ -117,6 +127,12 @@ export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tne
   const save = (item: Item) => run(item.key, async () => {
     if (item.kind === 'blob') await downloadAttachment(item.att.blobId, item.att.name, item.att.type, email, jmapAccountId);
     else await shareBytes(item.part.bytes, item.name, item.type, { forceSheet: true });
+  }, t('email_viewer.attachment_failed', 'Could not save attachment'));
+
+  // The copy saves under the typed name, without the filename template.
+  const saveAs = (item: Item, name: string) => run(item.key, async () => {
+    if (item.kind === 'blob') await downloadAttachment(item.att.blobId, name, item.att.type, null, jmapAccountId);
+    else await shareBytes(item.part.bytes, name, item.type, { forceSheet: true });
   }, t('email_viewer.attachment_failed', 'Could not save attachment'));
 
   const share = (item: Item) => run(item.key, async () => {
@@ -212,6 +228,12 @@ export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tne
       onPress: () => { const it = sheetItem; setSheetItem(null); void save(it); },
     },
     {
+      key: 'save_as',
+      label: t('email_viewer.attachment_actions.save_as', 'Save as…'),
+      icon: <Save size={18} color={c.textSecondary} />,
+      onPress: () => { const it = sheetItem; setSheetItem(null); setRenaming(it); },
+    },
+    {
       key: 'share',
       label: t('email_viewer.attachment_actions.share', 'Share'),
       icon: <Share2 size={18} color={c.textSecondary} />,
@@ -280,7 +302,13 @@ export function AttachmentChips({ email, jmapAccountId, calendarBannerShown, tne
         onClose={() => setSheetItem(null)}
       />
 
-      <AttachmentPreviewModal {...preview.modalProps} />
+      <RenameAttachmentPrompt
+        name={renaming?.name ?? null}
+        onClose={() => setRenaming(null)}
+        onSubmit={(name) => { const it = renaming; if (it) void saveAs(it, name); }}
+      />
+
+      <AttachmentPreviewModal {...preview.modalProps} linksOff={linksOff} />
 
       <FilesPickerSheet
         visible={!!filesTarget}

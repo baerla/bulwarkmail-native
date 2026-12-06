@@ -10,7 +10,8 @@ import {
   Alert as NativeAlert,
   type LayoutChangeEvent,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {
   X,
@@ -82,8 +83,12 @@ import { SafeAreaModal } from '../SafeAreaModal';
 import { useKeyboardObstruction } from '../../lib/use-keyboard-obstruction';
 import { editorKeyboardInset } from '../../lib/calendar-editor-keyboard';
 import ToggleSwitch from '../ToggleSwitch';
-import { askBeforeDiscard, editorFormChanged, editorFormSnapshot } from '../../lib/calendar-editor-discard';
+import { askBeforeDiscard, editorFormChanged, editorFormSnapshot, editorTimesSnapshot } from '../../lib/calendar-editor-discard';
 import { saveOfferingWithoutInvitations } from '../../lib/calendar-scheduling-denied';
+import { recipientsToConfirm } from '../../lib/outgoing/external-recipients';
+import { confirmExternalRecipientsAlert } from '../../lib/outgoing/confirm-external-alert';
+import { descriptionAsText, descriptionFieldsToSave } from '../../lib/calendar-description';
+import { useCollectionNames } from '../../lib/use-collection-names';
 
 type RecurrenceOption = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'custom';
 
@@ -189,6 +194,7 @@ export function EventModal({
   onClose,
 }: EventModalProps) {
   const c = useColors();
+  const collectionNames = useCollectionNames();
   const paint = useCvdColor();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const { locale, t } = useCalendarLocale();
@@ -269,7 +275,7 @@ export function EventModal({
   // What the form holds against what it opened with: Close and Back ask
   // before they drop changes (webmail 13f9f27c4).
   const formSnapshot = React.useMemo(() => editorFormSnapshot({
-    title, description, allDay, start, end, calendarId, attendees, recurrence, customRule,
+    title, description, times: editorTimesSnapshot({ allDay, start, end }), calendarId, attendees, recurrence, customRule,
     reminders, useDefaults, preserved, sendInvitations, location, videoUrl,
   }), [title, description, allDay, start, end, calendarId, attendees, recurrence, customRule,
     reminders, useDefaults, preserved, sendInvitations, location, videoUrl]);
@@ -296,7 +302,8 @@ export function EventModal({
     setBaseline(null);
     if (event) {
       setTitle(event.title || '');
-      setDescription(event.description || '');
+      // An HTML description is shown and edited as its text.
+      setDescription(descriptionAsText(event));
       // In the calendar's time zone, like the grid and the detail sheet.
       const times = editorTimesFromEvent(event);
       setAllDay(times.allDay);
@@ -409,7 +416,9 @@ export function EventModal({
         .flatMap((cal) => [...Object.keys(cal.defaultAlertsWithTime ?? {}), ...Object.keys(cal.defaultAlertsWithoutTime ?? {})]);
       const data: Partial<CalendarEvent> = {
         title: title.trim(),
-        description: description.trim() || (isEdit && event?.description ? '' : undefined),
+        // An HTML description the user did not touch stays as it was; an
+        // edited one is saved as text, labelled text/plain.
+        ...descriptionFieldsToSave(event, description, isEdit),
         // The times shown are in the calendar's zone; this converts them back
         // into the event's own zone and keeps untouched ones as stored.
         ...eventTimeFieldsToSave({ allDay, start, end }, event),
@@ -449,6 +458,17 @@ export function EventModal({
       // Only the organizer sends: on an invitation someone else sent, a
       // save would reach the organizer as a reply.
       const send = organizes && attendees.length > 0 && sendInvitations;
+      // Invitations are mail too: newly invited people outside the
+      // organisation get the same confirm as a message (webmail
+      // confirmInvitationRecipients). Back keeps the editor open, nothing saved.
+      if (send) {
+        const known = new Set((event ? seedAttendees(event, currentUserEmails) : []).map((a) => a.email.trim().toLowerCase()));
+        const invited = attendees.map((a) => a.email).filter((email) => email && !known.has(email.trim().toLowerCase()));
+        const external = invited.length > 0
+          ? await recipientsToConfirm({ to: invited, cc: [], bcc: [], identityEmail: currentUserEmails[0] }).catch(() => [])
+          : [];
+        if (!(await confirmExternalRecipientsAlert(external, t))) return;
+      }
       // A server that refuses to send the invitations refuses the whole
       // save: offer to keep the event without them.
       const saved = await saveOfferingWithoutInvitations((sendSchedulingMessages) => onSave(data, calendarId, {
@@ -594,7 +614,7 @@ export function EventModal({
                   />
                 )}
                 <Text style={styles.fieldText}>
-                  {selectedCalendar?.name || t('calendar.form.calendar_select', 'Calendar')}
+                  {selectedCalendar ? collectionNames.calendar(selectedCalendar) : t('calendar.form.calendar_select', 'Calendar')}
                 </Text>
               </View>
             </Pressable>
@@ -618,7 +638,7 @@ export function EventModal({
                         { backgroundColor: paint(getCalendarColor(c)) },
                       ]}
                     />
-                    <Text style={styles.popoverRowText}>{c.name}</Text>
+                    <Text style={styles.popoverRowText}>{collectionNames.calendar(c)}</Text>
                   </Pressable>
                 ))}
               </View>

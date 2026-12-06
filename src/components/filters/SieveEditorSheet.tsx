@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, ScrollView, Pressable, TextInput,
   KeyboardAvoidingView, Platform, ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { X, AlertTriangle, CheckCircle } from '../icons';
 import { spacing, radius, typography, componentSizes, type ThemePalette } from '../../theme/tokens';
 import { useColors } from '../../theme/colors';
@@ -176,7 +176,7 @@ export function SieveEditorSheet({ visible, content, onSave, onClose, onValidate
             </Button>
             <Button onPress={handleSave} disabled={!script.trim()}>
               {showSaveWarning
-                ? t('settings.filters.sieve_editor.confirm_save', 'Confirm Save')
+                ? t('settings.filters.sieve_editor.confirm_save', 'Confirm save')
                 : t('settings.filters.sieve_editor.save', 'Save')}
             </Button>
           </View>

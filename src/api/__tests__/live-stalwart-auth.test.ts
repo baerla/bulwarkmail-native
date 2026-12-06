@@ -24,7 +24,9 @@
  * - 1.0 rotates refresh tokens and revokes the whole grant when a superseded
  *   one comes back after its successor was used.
  * - 1.0 has a revocation endpoint; 0.16 has none.
- * - 1.0 refuses every x:* method to a client that isn't first-party.
+ * - 1.0.0 to 1.0.2 refuse every x:* method to a client that isn't
+ *   first-party; 1.0.3 has no first-party clients and gives them to a token
+ *   with the `security`, `settings` or `full` scope.
  *
  * Everything the tests create (API keys, grants) is removed again.
  */
@@ -45,15 +47,17 @@ import {
   changePassword,
   disableTotp,
   fetchAuthInfo,
+  getManagementCapability,
   isLimitedStalwartSignIn,
   isStalwartSupported,
+  serverOffersSecurityScope,
   signedInWithPassword,
 } from '../account-security';
 import {
   DEFAULT_CLIENT_ID,
   MOBILE_CLIENT_ID,
   REGISTERED_REDIRECT_URI,
-  STALWART_LOGIN_SCOPE,
+  STALWART_FULL_SCOPE,
   answerConsent,
   exchangePasswordForTokens,
   generateCodeChallenge,
@@ -62,10 +66,13 @@ import {
   resolveLoginClient,
   resetLoginClients,
   stalwartLoginBody,
+  stalwartLoginScope,
   TotpLoginError,
 } from '../../lib/totp-login';
 import { describeLoginError } from '../../lib/login-errors';
 import { fetchMailQuota, serverSupportsQuota, toMailQuota } from '../quota';
+import { createMaskedEmailManager, loadMaskedAddresses } from '../masked-email';
+import { fetchMailClientConfig } from '../../lib/mail-client-config';
 import { discoverOAuthMetadata, loginWithPkce, pkceScopes, revokeRefreshToken } from '../../lib/oauth-native';
 import {
   HANDOFF_REDIRECT_URI,
@@ -77,6 +84,7 @@ import {
 } from '../../lib/oauth';
 import { freshStoredCredentials } from '../../lib/stored-token-refresh';
 import { generateAccountId } from '../../lib/account-utils';
+import { setManualFetchForTests } from '../../lib/client-cert';
 
 const SERVER = (process.env.BULWARK_LIVE_JMAP ?? '').replace(/\/+$/, '');
 const USER = process.env.BULWARK_LIVE_USER ?? '';
@@ -128,8 +136,21 @@ async function nextTotpCode(): Promise<string> {
 
 // Stalwart 1.0 is the line with RP-initiated logout; 0.16 has none.
 let isV1 = false;
-// A 1.0 where the webmail's admin OAuth setup registered `bulwark-mobile`.
+// A 1.0 where the webmail's admin OAuth setup registered `bulwark-mobile`
+// with what the app asks for.
 let hasMobileClient = false;
+// 1.0.3+: the account's settings come with a scope, to any client allowed it.
+const SECURITY_SCOPE = 'urn:stalwart:oauth:scope:security';
+let hasSecurityScope = false;
+
+/**
+ * A token from the client the app registers reaches no x:* object: so on
+ * 1.0.0 to 1.0.2, where only a first-party client does. From 1.0.3 it is
+ * registered with the security scope and does.
+ */
+function expectsLimitedSignIn(): boolean {
+  return isV1 && !hasMobileClient && !hasSecurityScope;
+}
 
 /** The client a 1.0 sign-in must have used. */
 function expectV1Client(clientId: string | null | undefined): void {
@@ -160,21 +181,15 @@ live('live Stalwart sign-in', () => {
   beforeAll(async () => {
     const metadata = await discoverOAuthMetadata(SERVER);
     isV1 = !!(metadata as { end_session_endpoint?: string } | null)?.end_session_endpoint;
+    hasSecurityScope = !!metadata?.scopes_supported?.includes(SECURITY_SCOPE);
     if (isV1) {
-      const query = new URLSearchParams({
-        response_type: 'code',
-        client_id: MOBILE_CLIENT_ID,
-        redirect_uri: REGISTERED_REDIRECT_URI,
-        state: 's',
-        code_challenge: 'A'.repeat(43),
-        code_challenge_method: 'S256',
-      });
-      const check = (await (await fetch(`${SERVER}/api/auth/client?${query}`)).json()) as { error?: string };
-      hasMobileClient = !check.error;
+      // As the app decides: a bulwark-mobile that doesn't allow the scopes
+      // the app asks for (on 1.0.3+ one left scope-less by a first-party
+      // registration) doesn't count.
+      resetLoginClients();
+      hasMobileClient = (await resolveLoginClient(SERVER)).clientId === MOBILE_CLIENT_ID;
     }
-    // Optional so the suite also runs against older sign-in code, to show
-    // what it does on a server.
-    resetLoginClients?.();
+    resetLoginClients();
   });
 
   describe('client', () => {
@@ -200,15 +215,25 @@ live('live Stalwart sign-in', () => {
       if (isV1) {
         expectV1Client(client.clientId);
         expect(client.redirectUri).toBe(REGISTERED_REDIRECT_URI);
-        // The browser sign-in's authorization request with this client and
-        // the scopes the app asks for passes 1.0's client check.
+        // The browser sign-in's authorization request passes 1.0's client
+        // check: the client it picks, with the scopes it picked them for
+        // (on 1.0.3+ `full` for a bulwark-mobile allowed it, which refuses
+        // `security settings`), as loginWithPkce sends them.
         const metadata = (await discoverOAuthMetadata(SERVER))!;
+        resetLoginClients();
+        const browser = await resolveLoginClient(SERVER, {
+          registrationEndpoint: metadata.registration_endpoint,
+          scope: pkceScopes(metadata),
+          scopesSupported: metadata.scopes_supported ?? null,
+        });
+        resetLoginClients();
+        expectV1Client(browser.clientId);
         const query = new URLSearchParams({
           response_type: 'code',
-          client_id: client.clientId,
-          redirect_uri: client.redirectUri,
+          client_id: browser.clientId,
+          redirect_uri: browser.redirectUri,
           state: 's',
-          scope: pkceScopes(metadata),
+          scope: browser.scope,
           code_challenge: 'A'.repeat(43),
           code_challenge_method: 'S256',
         });
@@ -217,9 +242,43 @@ live('live Stalwart sign-in', () => {
         // A first-party client shows as one scope, "Full access to your account".
         expect(check.scopes?.length).toBeGreaterThan(hasMobileClient ? 0 : 1);
       } else {
-        expect(client).toEqual({ clientId: DEFAULT_CLIENT_ID, redirectUri: HANDOFF_REDIRECT_URI });
+        expect(client).toMatchObject({ clientId: DEFAULT_CLIENT_ID, redirectUri: HANDOFF_REDIRECT_URI });
       }
     });
+
+    it("two-factor sign-in with the app's own client works on 1.0.1 and on 1.1.0", async () => {
+      // The structured sign-in the app uses for password plus code, here
+      // without the code (the test accounts have none); the client and the
+      // scopes are decided the same way. 1.0.0 and 1.0.1 refuse a scope name
+      // they don't know, so it must not ask them for 1.0.3's. The rig may
+      // have a bulwark-mobile; the app is kept from seeing it, so it
+      // registers its own client as it does on a server without one.
+      resetLoginClients();
+      setManualFetchForTests(async (url, init) => {
+        const u = new URL(url);
+        if (u.pathname === '/api/auth/client' && u.searchParams.get('client_id') === MOBILE_CLIENT_ID) {
+          return new Response(JSON.stringify({ error: 'invalid_client', description: 'Unknown client id', redirect: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return fetch(url, init);
+      });
+      let tokens: OAuthTokens;
+      try {
+        tokens = await exchangePasswordForTokens(SERVER, USER, PASS);
+      } finally {
+        setManualFetchForTests(undefined);
+        resetLoginClients();
+      }
+      try {
+        if (isV1) expect(tokens.clientId).toMatch(/^swc1\./);
+        else expect(tokens.clientId).toBe(DEFAULT_CLIENT_ID);
+        expect(await sessionStatus(tokens.accessToken)).toBe(200);
+      } finally {
+        await revokeRefreshToken(SERVER, tokens);
+      }
+    }, 30_000);
   });
 
   describe('password through the structured endpoint', () => {
@@ -270,9 +329,9 @@ live('live Stalwart sign-in', () => {
       expect(await client.forceRefreshToken()).toBe(true);
     }, 30_000);
 
-    it('account security: 1.0 refuses it to the registered client, allows it to bulwark-mobile; 0.16 allows it', async () => {
+    it('account security: 1.0.0-1.0.2 refuse it to the registered client; bulwark-mobile, 1.0.3+ and 0.16 allow it', async () => {
       useSingleton(client);
-      if (isV1 && !hasMobileClient) {
+      if (expectsLimitedSignIn()) {
         // The session hides the extension from this client, and the calls
         // themselves are refused.
         expect(isStalwartSupported()).toBe(false);
@@ -286,10 +345,96 @@ live('live Stalwart sign-in', () => {
     });
   });
 
+  it('with bulwark-mobile allowed full, the app signs in as bulwark-mobile with a full grant; x:ArchivedItem answers or names the Enterprise licence', async (ctx) => {
+    // 1.0.3+ with the webmail's superuser setup (register-mobile-client.py
+    // with `full`); anything else skips.
+    const metadata = await discoverOAuthMetadata(SERVER);
+    if (!metadata?.scopes_supported?.includes(STALWART_FULL_SCOPE)) ctx.skip();
+    resetLoginClients();
+    const chosen = await resolveLoginClient(SERVER);
+    if (chosen.clientId !== MOBILE_CLIENT_ID || !chosen.scope.split(' ').includes(STALWART_FULL_SCOPE)) ctx.skip();
+    const tokens = await exchangePasswordForTokens(SERVER, USER, PASS);
+    try {
+      expect(tokens.clientId).toBe(MOBILE_CLIENT_ID);
+      // The grant carries `full`, not only the request.
+      const introspection = await fetch(`${SERVER}/auth/introspect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Bearer ${tokens.accessToken}` },
+        body: new URLSearchParams({ token: tokens.accessToken, client_id: tokens.clientId }).toString(),
+      });
+      const granted = (await introspection.json()) as { active?: boolean; scope?: string };
+      expect(granted.active).toBe(true);
+      expect(granted.scope?.split(' ')).toContain(STALWART_FULL_SCOPE);
+      const client = new JMAPClient();
+      await client.connectWithOAuth(SERVER, tokens, USER);
+      const res = await client.request(
+        [['x:ArchivedItem/query', { accountId: client.accountId }, '0']],
+        ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
+      );
+      const [name, body] = res.methodResponses[0] as unknown as [string, { type?: string; description?: string }];
+      // x:ArchivedItem is an Enterprise object: Stalwart Community (the rig)
+      // refuses it to every token with this licence notice, a `full` one too.
+      if (name === 'error') {
+        expect(body.type).toBe('forbidden');
+        expect(body.description).toMatch(/only available in the Enterprise edition/i);
+      } else {
+        expect(name).toBe('x:ArchivedItem/query');
+      }
+    } finally {
+      await revokeRefreshToken(SERVER, tokens);
+      resetLoginClients();
+    }
+  }, 30_000);
+
+  it('a token from the own client without security scope reports a limited sign-in; a fresh sign-in on 1.0.3+ does not', async () => {
+    if (!isV1) return;
+    // A grant like one from before 1.0.3: the app's own client, data scopes only.
+    const scope = stalwartLoginScope(null);
+    const reg = await fetch(`${SERVER}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Bulwark Mobile',
+        redirect_uris: [REGISTERED_REDIRECT_URI],
+        token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        scope,
+      }),
+    });
+    const { client_id: clientId } = (await reg.json()) as { client_id: string };
+    const old = await exchangePasswordForTokens(SERVER, USER, PASS, undefined, { clientId, redirectUri: REGISTERED_REDIRECT_URI, scope });
+    try {
+      const client = new JMAPClient();
+      await client.connectWithOAuth(SERVER, old, USER);
+      useSingleton(client);
+      expect(isLimitedStalwartSignIn()).toBe(true);
+      // The settings screen offers a new sign-in only where it helps.
+      expect(await serverOffersSecurityScope()).toBe(hasSecurityScope);
+    } finally {
+      await revokeRefreshToken(SERVER, old);
+    }
+    if (!hasSecurityScope) return;
+    resetLoginClients();
+    const fresh = await exchangePasswordForTokens(SERVER, USER, PASS);
+    try {
+      const client = new JMAPClient();
+      await client.connectWithOAuth(SERVER, fresh, USER);
+      useSingleton(client);
+      expect(isLimitedStalwartSignIn()).toBe(false);
+      expect(isStalwartSupported()).toBe(true);
+    } finally {
+      await revokeRefreshToken(SERVER, fresh);
+    }
+  }, 30_000);
+
   it('1.0.1: a consentRequired answer is met with authConsent and signs in', async () => {
     if (!isV1) return;
     // A client of its own (1.0 ids are sealed, so registering stores
     // nothing) has no grant yet, so leaving `consent` out gets the question.
+    // With the scopes the app asks this server for: 1.0.0 and 1.0.1 refuse
+    // a name they don't list.
+    const scope = stalwartLoginScope((await discoverOAuthMetadata(SERVER))?.scopes_supported);
     const reg = await fetch(`${SERVER}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -299,7 +444,7 @@ live('live Stalwart sign-in', () => {
         token_endpoint_auth_method: 'none',
         grant_types: ['authorization_code', 'refresh_token'],
         response_types: ['code'],
-        scope: STALWART_LOGIN_SCOPE,
+        scope,
       }),
     });
     const { client_id: clientId } = (await reg.json()) as { client_id: string };
@@ -312,6 +457,7 @@ live('live Stalwart sign-in', () => {
       redirectUri: REGISTERED_REDIRECT_URI,
       codeChallenge: generateCodeChallenge(verifier),
       state,
+      scope,
     });
     delete body.consent;
     const first = await fetch(`${SERVER}/api/auth`, {
@@ -416,10 +562,46 @@ live('live Stalwart sign-in', () => {
     const client = new JMAPClient();
     await client.connect(SERVER, USER, PASS);
     useSingleton(client);
+    // Stalwart's extension, not Inbuxa's registry, picks the `using`.
+    expect(getManagementCapability()).toBe('urn:stalwart:jmap');
     const info = await fetchAuthInfo();
     expect(info.otpEnabled).toBe(false);
     expect(Array.isArray(info.appPasswords)).toBe(true);
   });
+
+  it('reads the settings for other mail apps from the server autoconfig, on both (#1633)', async () => {
+    const config = await fetchMailClientConfig(SERVER, USER, (url, init) => fetch(url, init));
+    expect(config?.username).toBe(USER);
+    expect(config?.imap?.port).toBeGreaterThan(0);
+    expect(config?.smtp?.hostname).toBeTruthy();
+    expect(config?.caldav).toMatch(/^https?:\/\//);
+    expect(config?.carddav).toMatch(/^https?:\/\//);
+  });
+
+  it('masked addresses: hidden where the server has none, a full round trip where it has them', async () => {
+    const client = new JMAPClient();
+    await client.connect(SERVER, USER, PASS);
+    useSingleton(client);
+    const manager = createMaskedEmailManager();
+    const loaded = await loadMaskedAddresses(manager);
+    // Stalwart Community (the rig's 1.0 and 0.16) refuses MaskedEmail: the
+    // section stays hidden, nothing throws.
+    if (loaded.status !== 'ready') {
+      expect(loaded.status).toBe('unavailable');
+      return;
+    }
+    const id = await manager!.create({ description: `live ${Date.now()}`, forDomain: '' });
+    try {
+      const listed = (await manager!.list()).find((a) => a.id === id);
+      expect(listed?.enabled).toBe(true);
+      await manager!.update(id, { enabled: false, description: '' });
+      const after = (await manager!.list()).find((a) => a.id === id);
+      expect(after).toMatchObject({ enabled: false, description: null });
+    } finally {
+      await manager!.destroy(id).catch(() => undefined);
+    }
+    expect((await manager!.list()).some((a) => a.id === id)).toBe(false);
+  }, 30_000);
 
   it('sign-out revokes the grant on 1.0; 0.16 has no revocation endpoint', async () => {
     const tokens = await exchangePasswordForTokens(SERVER, USER, PASS);
@@ -429,6 +611,26 @@ live('live Stalwart sign-in', () => {
       await expect(refreshOAuthAccessToken(tokens)).rejects.toBeInstanceOf(HandoffError);
     } else {
       expect(await sessionStatus(tokens.accessToken)).toBe(200);
+    }
+  }, 30_000);
+
+  it('signing in again and revoking the replaced token leaves the new sign-in working (#1571)', async () => {
+    // What the auth store does when an account signs in again: the old
+    // bundle's refresh token is revoked once the new one is stored. Each
+    // sign-in is a grant of its own, so the new one must survive it.
+    resetLoginClients();
+    const old = await exchangePasswordForTokens(SERVER, USER, PASS);
+    const fresh = await exchangePasswordForTokens(SERVER, USER, PASS);
+    try {
+      expect(fresh.refreshToken).not.toBe(old.refreshToken);
+      await revokeRefreshToken(SERVER, old);
+      const renewed = await refreshOAuthAccessToken(fresh);
+      expect(await sessionStatus(renewed.accessToken)).toBe(200);
+      if (isV1) await expect(refreshOAuthAccessToken(old)).rejects.toBeInstanceOf(HandoffError);
+      forgetRefreshRotations(fresh.refreshToken);
+      await revokeRefreshToken(SERVER, renewed);
+    } finally {
+      await revokeRefreshToken(SERVER, fresh);
     }
   }, 30_000);
 
@@ -528,8 +730,8 @@ live('live Stalwart sign-in', () => {
     await client.connectWithOAuth(SERVER, tokens, TOTP_USER);
     useSingleton(client);
     expect(await signedInWithPassword()).toBe(true);
-    if (isV1) {
-      // The client the app registers reaches no x:* object on 1.0.
+    if (expectsLimitedSignIn()) {
+      // The client the app registers reaches no x:* object on 1.0.0-1.0.2.
       await expect(fetchAuthInfo()).rejects.toBeInstanceOf(AccountSecurityForbiddenError);
       await revokeRefreshToken(SERVER, tokens);
       return;

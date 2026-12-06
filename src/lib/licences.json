@@ -174,7 +174,7 @@
     },
     {
       "name": "postal-mime",
-      "version": "4.2.0",
+      "version": "4.2.1",
       "license": "MIT-0",
       "url": "https://postal-mime.postalsys.com"
     },
@@ -203,8 +203,38 @@
       "url": "https://github.com/sAleksovski/react-native-android-widget"
     },
     {
+      "name": "react-native-gesture-handler",
+      "version": "2.33.1",
+      "license": "MIT",
+      "url": "https://docs.swmansion.com/react-native-gesture-handler/"
+    },
+    {
+      "name": "react-native-nitro-modules",
+      "version": "0.37.2",
+      "license": "MIT",
+      "url": "https://nitro.margelo.com"
+    },
+    {
+      "name": "react-native-quick-base64",
+      "version": "3.0.3",
+      "license": "MIT",
+      "url": "https://github.com/craftzdog/react-native-quick-base64"
+    },
+    {
+      "name": "react-native-quick-crypto",
+      "version": "1.1.10",
+      "license": "MIT",
+      "url": "https://github.com/margelo/react-native-quick-crypto"
+    },
+    {
+      "name": "react-native-reanimated",
+      "version": "4.7.1",
+      "license": "MIT",
+      "url": "https://docs.swmansion.com/react-native-reanimated"
+    },
+    {
       "name": "react-native-safe-area-context",
-      "version": "5.10.1",
+      "version": "5.11.1",
       "license": "MIT",
       "url": "https://github.com/AppAndFlow/react-native-safe-area-context"
     },
@@ -231,6 +261,12 @@
       "version": "14.0.1",
       "license": "MIT",
       "url": "https://github.com/react-native-webview/react-native-webview"
+    },
+    {
+      "name": "react-native-worklets",
+      "version": "0.13.0",
+      "license": "MIT",
+      "url": "https://docs.swmansion.com/react-native-worklets"
     },
     {
       "name": "webcrypto-liner",

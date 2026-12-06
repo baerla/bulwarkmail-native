@@ -9,7 +9,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Check, X, Upload, Rss, Shuffle, Star, Plus, Pencil, Share2, Eraser, Trash2, RefreshCw, ArrowUp, ArrowDown,
   type AppIcon,
@@ -24,6 +23,8 @@ import { isWritableCalendar } from '../../lib/calendar-editability';
 import { useLocaleStore } from '../../stores/locale-store';
 import { MODAL_ORIENTATIONS } from '../../lib/modal-orientations';
 import { SafeAreaModal } from '../SafeAreaModal';
+import { useCollectionNames } from '../../lib/use-collection-names';
+import { DrawerPanel } from '../DrawerPanel';
 
 /** A calendar view listed at the top of the drawer. */
 export interface DrawerViewOption {
@@ -39,6 +40,11 @@ interface CalendarSidebarDrawerProps {
   onSelectView?: (key: string) => void;
   onRefresh?: () => void;
   calendars: Calendar[];
+  /**
+   * Task-only lists, listed below the calendars with the same tick, which
+   * also steers their tasks on the grid (webmail calendar-sidebar-panel).
+   */
+  taskLists?: Calendar[];
   hiddenCalendarIds: string[];
   onToggle: (id: string) => void;
   onClose: () => void;
@@ -69,6 +75,7 @@ export function CalendarSidebarDrawer({
   onSelectView,
   onRefresh,
   calendars,
+  taskLists = [],
   hiddenCalendarIds,
   onToggle,
   onClose,
@@ -172,7 +179,7 @@ export function CalendarSidebarDrawer({
       <Animated.View
         style={[styles.drawer, { transform: [{ translateX: slideX }] }]}
       >
-        <SafeAreaView style={styles.drawerSafe} edges={['top', 'bottom', 'left']}>
+        <DrawerPanel style={styles.drawerSafe}>
           <View style={styles.header}>
             <Pressable
               onPress={onClose}
@@ -186,7 +193,7 @@ export function CalendarSidebarDrawer({
             <Text style={styles.headerTitle}>{t('calendar.title', 'Calendar')}</Text>
           </View>
 
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
             {views && views.length > 0 && (
               <View style={styles.viewsSection}>
                 {views.map(({ key, label, Icon }) => {
@@ -237,6 +244,15 @@ export function CalendarSidebarDrawer({
               <Section title={t('calendar.drawer.subscribed', 'Subscribed')} calendars={subscribed} {...sectionProps} />
             )}
 
+            {taskLists.length > 0 && (
+              <Section
+                title={t('ux_pim_calendar.task_lists', 'Task lists')}
+                calendars={taskLists}
+                {...sectionProps}
+                onSetDefault={undefined}
+              />
+            )}
+
             {(onImport || onManageSubscriptions || onCreate) && (
               <View style={styles.actionsSection}>
                 {onCreate && (
@@ -269,7 +285,7 @@ export function CalendarSidebarDrawer({
               </View>
             )}
           </ScrollView>
-        </SafeAreaView>
+        </DrawerPanel>
       </Animated.View>
     </SafeAreaModal>
   );
@@ -309,6 +325,7 @@ function Section({
   isSubscriptionCalendar?: (calendarId: string) => boolean;
 }) {
   const c = useColors();
+  const collectionNames = useCollectionNames();
   const paint = useCvdColor();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
@@ -361,7 +378,7 @@ function Section({
                 {visible && <Check size={12} color={c.textInverse} />}
               </View>
               <Text style={[styles.rowName, !visible && styles.rowNameMuted]} numberOfLines={1}>
-                {cal.name}
+                {collectionNames.calendar(cal)}
               </Text>
               {cal.isDefault && !cal.isShared && (
                 <Star size={14} color={c.textMuted} fill={c.textMuted} />

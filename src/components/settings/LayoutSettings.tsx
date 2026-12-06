@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { ArrowRight, ArrowLeft, MoveVertical, ArrowDownWideNarrow } from '../icons';
+import { ArrowRight, ArrowLeft, MoveVertical, ArrowDownWideNarrow, PanelRight } from '../icons';
 import { SettingsSection, SettingItem, ToggleSwitch, RadioGroup, Select } from './settings-section';
 import { spacing, typography, type ThemePalette } from '../../theme/tokens';
 import { useColors } from '../../theme/colors';
@@ -11,6 +11,7 @@ import {
   ALL_QUICK_ACTIONS,
   type SwipeAction,
   type SwipeMode,
+  type ReadingPane,
   type QuickAction,
 } from '../../stores/settings-store';
 import { useEmailStore } from '../../stores/email-store';
@@ -40,13 +41,18 @@ const swipeModeOptions = (t: Translate): { value: SwipeMode; label: string }[] =
   { value: 'reveal',  label: t('settings.layout.swipe_mode.reveal', 'Reveal (swipe, then tap)') },
 ];
 
+const readingPaneOptions = (t: Translate): { value: ReadingPane; label: string }[] => [
+  { value: 'auto', label: t('settings.layout.reading_pane.auto', 'Next to the list when there is room') },
+  { value: 'off',  label: t('settings.layout.reading_pane.off', 'Off: messages open full screen') },
+];
+
 const quickActionLabels = (t: Translate): Record<QuickAction, string> => ({
   reply: t('email_viewer.reply', 'Reply'),
   replyAll: t('email_viewer.reply_all', 'Reply All'),
   forward: t('email_viewer.forward', 'Forward'),
   delete: t('email_viewer.delete', 'Delete'),
   archive: t('email_viewer.archive', 'Archive'),
-  markUnread: t('settings.layout.quick_actions.mark_unread', 'Mark Read/Unread'),
+  markUnread: t('settings.layout.quick_actions.mark_unread', 'Mark read/unread'),
   star: t('settings.layout.quick_actions.star', 'Star'),
   move: t('settings.email_behavior.swipe_actions.move', 'Move to folder'),
   spam: t('settings.layout.quick_actions.spam', 'Spam'),
@@ -80,6 +86,8 @@ export function LayoutSettings() {
   const archiveEnabled = usePolicyFeature('archiveActionEnabled');
   const SWIPE_OPTIONS = React.useMemo(() => withoutArchive(swipeOptions(t), archiveEnabled), [t, archiveEnabled]);
   const SWIPE_MODE_OPTIONS = React.useMemo(() => swipeModeOptions(t), [t]);
+  const READING_PANE_OPTIONS = React.useMemo(() => readingPaneOptions(t), [t]);
+  const readingPane = useSettingsStore((s) => s.readingPane);
   const QUICK_ACTION_LABELS = React.useMemo(() => quickActionLabels(t), [t]);
   const QUICK_ACTION_OPTIONS = React.useMemo(
     () => withoutArchive(ALL_QUICK_ACTIONS.map((value) => ({ value, label: QUICK_ACTION_LABELS[value] })), archiveEnabled),
@@ -94,6 +102,7 @@ export function LayoutSettings() {
   const messageListOrderScope = useSettingsStore((s) => s.messageListOrderScope);
   const showAvatarsInJunk = useSettingsStore((s) => s.showAvatarsInJunk);
   const showFolderTotalCount = useSettingsStore((s) => s.showFolderTotalCount);
+  const compactSharedMailboxes = useSettingsStore((s) => s.compactSharedMailboxes);
   const unifiedCrossAccount = useSettingsStore((s) => s.unifiedCrossAccount);
   const enableCrossUnreadView = useSettingsStore((s) => s.enableCrossUnreadView);
   const enableCrossStarredView = useSettingsStore((s) => s.enableCrossStarredView);
@@ -178,12 +187,36 @@ export function LayoutSettings() {
         />
       </View>
 
+      <View style={{ gap: spacing.sm, marginTop: spacing.lg }}>
+        <View style={styles.row}>
+          <PanelRight size={14} color={c.mutedForeground} />
+          <Text style={styles.rowLabel}>{t('settings.layout.reading_pane.label', 'Reading pane')}</Text>
+        </View>
+        <Text style={styles.rowDescription}>
+          {t(
+            'settings.layout.reading_pane.description',
+            'On a tablet or an open foldable, show the open message next to the mail list. This device only.',
+          )}
+        </Text>
+        <RadioGroup
+          value={readingPane}
+          onChange={(v) => update('readingPane', v as ReadingPane)}
+          options={READING_PANE_OPTIONS}
+        />
+      </View>
+
       <View style={{ marginTop: spacing.lg }}>
         <SettingItem
           label={t('settings.layout.show_folder_total_count', 'Show total message count on folders')}
           description={t('settings.layout.show_folder_total_count_description', 'Show the total next to the unread count in the folder list.')}
         >
           <ToggleSwitch checked={showFolderTotalCount} onChange={(v) => update('showFolderTotalCount', v)} />
+        </SettingItem>
+        <SettingItem
+          label={t('settings.appearance.compact_shared_mailboxes.label', 'Compact shared mailboxes')}
+          description={t('settings.appearance.compact_shared_mailboxes.description', 'Show each shared mailbox as one row that opens its inbox, with its folders below it. Empty ones such as Drafts or Trash are left out.')}
+        >
+          <ToggleSwitch checked={compactSharedMailboxes} onChange={(v) => update('compactSharedMailboxes', v)} />
         </SettingItem>
         <SettingItem
           label={t('settings.layout.show_avatars_in_junk', 'Show sender avatars in Junk')}

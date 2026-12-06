@@ -2,7 +2,8 @@ import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable, Animated, Easing, TextInput, ActivityIndicator, Alert,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { X, Plus, RefreshCw, Trash2, Rss, AlertTriangle } from '../icons';
 import { formatDistanceToNow } from 'date-fns';
 import Button from '../Button';
@@ -162,7 +163,7 @@ export function ICalSubscriptionSheet({ visible, onClose }: Props) {
             </Pressable>
           </View>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scroll}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
             <Text style={styles.sectionLabel}>
               {editingId
                 ? t('calendar.subscription.edit_title', 'Edit Subscription')

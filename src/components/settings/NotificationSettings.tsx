@@ -53,6 +53,7 @@ import {
 import { canBadgeAppIcon } from '../../lib/app-badge';
 import { isAccountMuted, setAccountMuted } from '../../lib/notification-mutes';
 import { jmapClient } from '../../api/jmap-client';
+import { APP_NAME } from './AboutSettings';
 
 type PushStatus =
   | { kind: 'idle' }
@@ -333,7 +334,7 @@ export function NotificationSettings() {
   };
 
   const statusDescription = !supported
-    ? t('settings.notifications.push.status_android_only', 'Background notifications are available on Android only.')
+    ? t('settings.notifications.push.status_unavailable', 'This build of the app can\'t receive push notifications.')
     : pushStatus.kind === 'enabled'
       ? t('settings.notifications.push.status_active', 'Active on this device')
       : pushStatus.kind === 'busy'
@@ -343,7 +344,7 @@ export function NotificationSettings() {
   return (
     <View style={styles.container}>
       <SettingsSection
-        title={t('settings.notifications.push.title', 'Background Notifications')}
+        title={t('settings.notifications.push.title', 'Notifications when {appName} is closed', { appName: APP_NAME })}
         description={t(
           'settings.notifications.push.description_mobile',
           'Receive system notifications for new mail when the app is closed. Delivered via the Bulwark push relay; the relay never sees mail content.',
@@ -414,7 +415,7 @@ export function NotificationSettings() {
                 label={t('settings.notifications.push.up_distributor_label', 'Distributor')}
                 description={t(
                   'settings.notifications.push.up_distributor_desc',
-                  'Several UnifiedPush distributor apps are installed - pick the one that should deliver notifications.',
+                  'Several UnifiedPush distributor apps are installed. Pick the one that should deliver notifications.',
                 )}
               >
                 <View style={styles.distributorList}>

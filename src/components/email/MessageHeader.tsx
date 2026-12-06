@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import {
-  Star, ChevronDown, ChevronUp, Reply, Forward, ShieldCheck, ShieldAlert, ShieldQuestion, Lock,
+  Star, ChevronDown, ChevronUp, Reply, Forward, ShieldCheck, ShieldAlert, ShieldQuestion,
 } from '../icons';
 import type { Email, EmailAddress, Identity } from '../../api/types';
 import { spacing, radius, typography, typography as tokenTypography, componentSizes, type ThemePalette } from '../../theme/tokens';
@@ -16,17 +16,19 @@ import { useAccountKeywordDefs, useKeywordsStore } from '../../stores/keywords-s
 import { formatKeyword } from '../../lib/keyword-nesting';
 import { emailDisplayDate, formatHeaderDate, formatHeaderTime, formatFullDateTime } from '../../lib/email-date';
 import {
-  deriveHeaderInfo, deliveryDeltaMs, formatDelta, isAuthenticationSpoofed, findReceivingIdentity, viaIdentityNameShown,
+  deriveHeaderInfo, deliveryDeltaMs, formatDelta, isAuthenticationSpoofed, findReceivingIdentity,
   getSenderVerification, describeSenderVerification,
   type AuthenticationResults, type EmailHeaderInfo,
 } from '../../lib/email-headers';
 import { formatSize } from '../../lib/attachment-display';
-import { isSmimeEmail } from '../../lib/smime';
 import { resolveEmailTags } from '../../lib/thread-utils';
 import { findVerificationCode, verificationCodeBodyText } from '../../lib/verification-code';
 import { VerificationCodeChip } from './VerificationCodeChip';
 import { useOwnDomainAddress } from '../../lib/use-own-domain-address';
 import { brandIndicatorDomain } from '../../lib/avatar-bimi';
+import { useInternalMailDomains } from '../../lib/avatar-internal-domains';
+import { ExternalSenderChip } from './ExternalSenderChip';
+import { ReceivedLabelChip } from './ReceivedLabelChip';
 
 interface Props {
   email: Email;
@@ -129,6 +131,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
     [info.auth, from?.email],
   );
   const verificationText = verification ? describeSenderVerification(verification, t) : null;
+  const internalDomains = useInternalMailDomains();
   // The sign-in code of the message, offered for copying. Looked up again
   // only when the message or its loaded body changes, not on a keyword change.
   const verificationCode = React.useMemo(
@@ -141,18 +144,18 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
   const verificationColor = verification?.status === 'failed' ? c.error : c.warning;
   const verificationBg = verification?.status === 'failed' ? c.errorBg : c.warningBg;
 
-  // "via <identity>": the message was sent by one of the user's identities or
-  // received at one of them (incl. +tag); hidden when the From can't be
-  // trusted so a forged From doesn't get a legitimacy badge.
+  // "to <identity>": the message was received at one of the user's other
+  // identities (incl. +tag); hidden when the From can't be trusted so a
+  // forged From doesn't get a legitimacy badge. A message of the user's own
+  // names no identity: "via <identity>" read like a delegation warning, and
+  // the sender line already says which address sent it (webmail
+  // email-identity-badge.tsx, 279a1dd59).
   const viaIdentity = React.useMemo(() => {
     if (spoofed || identities.length === 0) return null;
     const fromEmail = from?.email?.toLowerCase();
-    const sentAs = fromEmail ? identities.find((i) => i.email?.toLowerCase() === fromEmail) : undefined;
-    if (sentAs) return viaIdentityNameShown(sentAs, from) ? { identity: sentAs, direction: 'from' as const } : null;
+    if (fromEmail && identities.some((i) => i.email?.toLowerCase() === fromEmail)) return null;
     const received = findReceivingIdentity(identities, email);
-    if (received && identities.length > 1 && received.id !== identities[0].id) {
-      return { identity: received, direction: 'to' as const };
-    }
+    if (received && identities.length > 1 && received.id !== identities[0].id) return received;
     return null;
   }, [spoofed, identities, from?.email, email]);
 
@@ -166,7 +169,6 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
   const important = !!email.keywords?.$important;
   const answered = !!email.keywords?.$answered;
   const forwarded = !!email.keywords?.$forwarded;
-  const smime = React.useMemo(() => isSmimeEmail(email), [email]);
   const delta = deliveryDeltaMs(email);
 
   const auth: AuthenticationResults | undefined = info.auth;
@@ -193,7 +195,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
             email={from?.email}
             size={compact ? componentSizes.avatarSm : componentSizes.avatarMd}
             senderWarning={verificationText?.label}
-            brandDomain={brandIndicatorDomain(email)}
+            brandDomain={brandIndicatorDomain(email, internalDomains)}
           />
         </Pressable>
         <View style={styles.info}>
@@ -214,6 +216,10 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
               <Text style={[styles.badgeText, { color: verificationColor }]}>{verificationText.label}</Text>
             </View>
           )}
+          {/* The organisation's chips (webmail email-viewer.tsx): "External"
+              for a sender outside it, and a known classification label. */}
+          <ExternalSenderChip from={email.from} />
+          <ReceivedLabelChip headers={email.headers} />
           {!compact && (
             <>
               <AddressList label={t('email_viewer.to', 'To').toLowerCase()} addresses={email.to} onPress={onAddressPress} styles={styles} />
@@ -243,7 +249,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
         </View>
       </View>
 
-      {(tags.length > 0 || important || answered || forwarded || viaIdentity || smime) && (
+      {(tags.length > 0 || important || answered || forwarded || viaIdentity) && (
         <View style={styles.badges}>
           {important && (
             <View style={[styles.badge, { backgroundColor: c.warningBg }]}>
@@ -274,16 +280,8 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
           {viaIdentity && (
             <View style={[styles.badge, { backgroundColor: c.primaryBg }]}>
               <Text style={[styles.badgeText, { color: c.primary }]}>
-                {viaIdentity.direction === 'from'
-                  ? t('identities.badge.identity_short', 'via {name}', { name: viaIdentity.identity.name })
-                  : t('email_viewer.received_via', 'to {name}', { name: viaIdentity.identity.email })}
+                {t('email_viewer.received_via', 'to {name}', { name: viaIdentity.email })}
               </Text>
-            </View>
-          )}
-          {smime && (
-            <View style={styles.badge}>
-              <Lock size={11} color={c.textMuted} />
-              <Text style={styles.badgeText}>{t('email_viewer.smime_unsupported', 'Signed/encrypted with S/MIME - not supported on mobile')}</Text>
             </View>
           )}
         </View>
@@ -340,7 +338,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
               </View>
               {spoofed && (
                 <Text style={[styles.detailValue, { color: c.error }]}>
-                  {t('email_viewer.authentication.spoof_warning', 'The sender address could not be verified - this message may be spoofed.')}
+                  {t('email_viewer.authentication.spoof_warning', 'The sender address could not be verified. This message may be spoofed.')}
                 </Text>
               )}
               <DetailRow label={t('email_viewer.authentication.policy', 'Policy')} value={auth?.dmarc?.policy} styles={styles} />

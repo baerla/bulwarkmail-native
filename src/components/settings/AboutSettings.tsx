@@ -160,13 +160,13 @@ export function AboutSettings({ onOpen }: AboutSettingsProps) {
           </SettingItem>
         )}
         <SettingItem
-          label={t('settings.about.licences', 'Open-source licences')}
-          description={t('settings.about.licences_desc', 'AGPL-3.0 for the app, and the libraries it uses')}
+          label={t('settings.about.licences', 'Open-source licenses')}
+          description={t('settings.about.licences_desc', 'The app\'s license (AGPL-3.0) and the licenses of the libraries it uses')}
           onPress={() => onOpen?.('licences')}
         />
         <SettingItem
           label={t('settings.about.privacy', 'Privacy')}
-          description={t('settings.about.privacy_desc', 'What stays on this phone and what goes to your server')}
+          description={t('settings.about.privacy_desc', 'What stays on this device and what goes to your server')}
           onPress={() => onOpen?.('privacy')}
         />
         {/* The operator's accessibility and help links, from the account's webmail. */}

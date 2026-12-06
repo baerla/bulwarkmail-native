@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import {
   Calendar as CalendarIcon,
@@ -47,6 +47,7 @@ import { useSheetDrag } from '../../lib/use-sheet-drag';
 import { MODAL_ORIENTATIONS } from '../../lib/modal-orientations';
 import { useSheetInsets } from '../../lib/use-layout';
 import { SafeAreaModal } from '../SafeAreaModal';
+import { useCollectionNames } from '../../lib/use-collection-names';
 
 type TaskFilter = 'all' | 'pending' | 'completed' | 'overdue';
 
@@ -109,6 +110,7 @@ export function TasksSheet({
   onDelete,
 }: TasksSheetProps) {
   const c = useColors();
+  const collectionNames = useCollectionNames();
   const paint = useCvdColor();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const { locale, t } = useCalendarLocale();
@@ -367,7 +369,7 @@ export function TasksSheet({
                 })}
               </View>
               {writableCalendars.length > 1 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.calChips}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.calChips} keyboardShouldPersistTaps="handled">
                   {writableCalendars.map((cal) => (
                     <Pressable
                       key={cal.id}
@@ -375,7 +377,7 @@ export function TasksSheet({
                       style={[styles.calChip, cal.id === editor.calendarId && styles.calChipActive]}
                     >
                       <View style={[styles.calSwatch, { backgroundColor: paint(getCalendarColor(cal)) }]} />
-                      <Text style={styles.calChipText} numberOfLines={1}>{cal.name}</Text>
+                      <Text style={styles.calChipText} numberOfLines={1}>{collectionNames.calendar(cal)}</Text>
                     </Pressable>
                   ))}
                 </ScrollView>
@@ -388,7 +390,7 @@ export function TasksSheet({
             </View>
           )}
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters} keyboardShouldPersistTaps="handled">
             {FILTERS.map((f) => {
               const active = filter === f.value;
               return (
@@ -405,7 +407,7 @@ export function TasksSheet({
             })}
           </ScrollView>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
+          <ScrollView style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
             {filtered.length === 0 ? (
               <View style={styles.empty}>
                 <ListChecks size={32} color={c.surfaceActive} />

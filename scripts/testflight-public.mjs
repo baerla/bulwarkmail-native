@@ -99,7 +99,7 @@ if (!group) {
 // ── Wait for the build ─────────────────────────────────────────
 const query =
   `/v1/builds?filter[app]=${app.id}&filter[version]=${encodeURIComponent(buildNumber)}` +
-  `&filter[preReleaseVersion.version]=${encodeURIComponent(version)}&fields[builds]=version,processingState`;
+  `&filter[preReleaseVersion.version]=${encodeURIComponent(version)}&fields[builds]=version,processingState,usesNonExemptEncryption`;
 const started = Date.now();
 let build;
 for (;;) {
@@ -120,6 +120,24 @@ for (;;) {
   await sleep(POLL_MS);
 }
 console.log(`Build ${version} (${buildNumber}) is processed.`);
+
+// ── Export compliance ──────────────────────────────────────────
+// Info.plist answers this (usesNonExemptEncryption in app.config.js). A build
+// uploaded without the key gets the same answer here: standard algorithms
+// only and not on the French store, so no documentation is needed. "true"
+// would need an encryption declaration, which Apple refuses for this app;
+// the API accepts it and leaves the build without an answer.
+if (build.attributes.usesNonExemptEncryption == null) {
+  const answer = await api('PATCH', `/v1/builds/${build.id}`, {
+    data: { type: 'builds', id: build.id, attributes: { usesNonExemptEncryption: false } },
+  });
+  if (!answer.ok) fail('Answering export compliance', answer);
+  if (answer.json?.data?.attributes?.usesNonExemptEncryption !== false) {
+    console.error('App Store Connect did not keep the export compliance answer; answer it in App Store Connect > TestFlight.');
+    process.exit(1);
+  }
+  console.log('Export compliance answered: no documentation needed.');
+}
 
 // ── Add it to the group ────────────────────────────────────────
 const add = await api('POST', `/v1/betaGroups/${group.id}/relationships/builds`, {
@@ -150,7 +168,7 @@ const detail = await api('GET', `/v1/builds/${build.id}/buildBetaDetail`);
 if (!detail.ok) fail('Reading the build state', detail);
 const external = detail.json.data.attributes.externalBuildState;
 if (external === 'MISSING_EXPORT_COMPLIANCE') {
-  console.error('The build has no export compliance answer; set usesNonExemptEncryption in app.config.js.');
+  console.error('The build still has no export compliance answer; answer it in App Store Connect > TestFlight.');
   process.exit(1);
 }
 if (external === 'READY_FOR_BETA_SUBMISSION') {

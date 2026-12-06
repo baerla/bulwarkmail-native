@@ -6,6 +6,8 @@
 // Errors are matched by `name` and message text rather than `instanceof` so
 // this module stays free of the api/ and expo dependency graph.
 import { MAX_ACCOUNTS } from './account-utils';
+import { stripBidiControls } from './bidi';
+import { singleLine } from './single-line';
 
 export interface LoginErrorCopy {
   title: string;
@@ -81,7 +83,7 @@ function describePairingError(reason: string | undefined, host: string, t: Trans
     case 'network':
       return {
         title: t('login.mobile.err_unreachable_title', "Can't reach {host}", { host }),
-        detail: t('login.mobile.err_pair_network_detail', 'Check your connection and that your phone can reach the webmail, then try again.'),
+        detail: t('login.mobile.err_pair_network_detail', 'Check your connection and that this device can reach the webmail, then try again.'),
       };
     case 'rate_limited':
       return {
@@ -147,6 +149,14 @@ export function describeLoginError(err: unknown, context: LoginErrorContext = {}
     return {
       title: t('login.mobile.err_token_exchange_title', "{host} didn't start a session", { host }),
       detail: t('login.error.token_exchange_failed', 'Your password and code were accepted, but the mail server refused to start a session for this app. Ask your administrator to check its OAuth client settings.'),
+    };
+  }
+
+  // The password was right but has expired (Stalwart's `expired` answer).
+  if (name === 'TotpLoginError' && (err as { code?: string }).code === 'password_expired') {
+    return {
+      title: t('login.mobile.err_password_expired_title', 'Your password has expired'),
+      detail: t('login.mobile.err_password_expired_detail', "Change it in the server's web interface, then sign in with the new one."),
     };
   }
 
@@ -264,9 +274,20 @@ export function describeLoginError(err: unknown, context: LoginErrorContext = {}
     };
   }
 
-  // Unrecognised: show what we were told rather than inventing a cause.
+  // Unrecognised: show what we were told rather than inventing a cause, as
+  // one line of text.
   return {
     title: t('login.mobile.err_generic_title', 'Sign-in failed'),
-    detail: message || t('login.mobile.err_generic_detail', 'Something went wrong. Try again.'),
+    detail: displayLine(message) || t('login.mobile.err_generic_detail', 'Something went wrong. Try again.'),
   };
+}
+
+/** The most of an unrecognised message the sign-in screen shows. */
+const UNRECOGNISED_DETAIL_MAX = 300;
+
+/** One line, without control or directional formatting characters, cut to UNRECOGNISED_DETAIL_MAX. */
+function displayLine(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  const line = singleLine(stripBidiControls(text).replace(/[\x00-\x1f\x7f-\x9f]+/g, ' '));
+  return line.length > UNRECOGNISED_DETAIL_MAX ? `${line.slice(0, UNRECOGNISED_DETAIL_MAX - 1).trimEnd()}…` : line;
 }

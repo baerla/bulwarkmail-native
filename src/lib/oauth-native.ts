@@ -12,15 +12,18 @@
 
 import * as WebBrowser from 'expo-web-browser';
 import { fetchWithoutForeignRedirect, followedOnlyAllowedRedirects, mayFollowRedirect, secureFetch } from './client-cert';
-import { HANDOFF_REDIRECT_URI, HandoffError, HandoffCancelledError, type OAuthTokens } from './oauth';
+import { HANDOFF_REDIRECT_URI, HandoffError, HandoffCancelledError, providerErrorLine, type OAuthTokens } from './oauth';
 import {
+  forgetLoginClient,
   generateCodeChallenge,
   generateCodeVerifier,
   resolveLoginClient,
+  STALWART_ACCOUNT_SCOPES,
   DEFAULT_CLIENT_ID,
   MOBILE_CLIENT_ID,
   REGISTERED_LOGOUT_REDIRECT_URI,
   REGISTERED_REDIRECT_URI,
+  type LoginClient,
 } from './totp-login';
 import { randomHex } from './random';
 import { NetworkError } from '../api/jmap-client';
@@ -142,7 +145,8 @@ const DATA_SCOPE_PREFIX = 'urn:ietf:params:oauth:scope:';
  * advertises OAuth data scopes is Stalwart: 1.0 gives a client it doesn't
  * treat as first-party only what these name, and refuses a scope it doesn't
  * list (`email`, `profile`) with `invalid_scope`. For such a provider the
- * scopes it doesn't list are dropped and every data scope it lists is added;
+ * scopes it doesn't list are dropped and every data scope it lists is added,
+ * with the account-settings scopes 1.0.3 lists (STALWART_ACCOUNT_SCOPES);
  * any other provider gets the usual OIDC set.
  */
 export function pkceScopes(metadata: OAuthMetadata): string {
@@ -151,7 +155,8 @@ export function pkceScopes(metadata: OAuthMetadata): string {
   if (!supported?.length) return wanted.join(' ');
   const kept = wanted.filter((s) => supported.includes(s));
   const data = supported.filter((s) => typeof s === 'string' && s.startsWith(DATA_SCOPE_PREFIX));
-  if (data.length) return [...new Set([...kept, ...data])].join(' ');
+  const account = STALWART_ACCOUNT_SCOPES.filter((s) => supported.includes(s));
+  if (data.length) return [...new Set([...kept, ...data, ...account])].join(' ');
   return kept.join(' ') || supported.join(' ');
 }
 
@@ -165,12 +170,16 @@ export function pkceScopes(metadata: OAuthMetadata): string {
  * registered where its metadata says. An external identity provider keeps
  * the webmail's client id.
  */
-async function pkceClient(serverUrl: string, metadata: OAuthMetadata): Promise<{ clientId: string; redirectUri: string }> {
+async function pkceClient(serverUrl: string, metadata: OAuthMetadata): Promise<LoginClient> {
   const onServer = sameHost(metadata.authorization_endpoint, serverUrl) && sameHost(metadata.token_endpoint, serverUrl);
   const stalwart = !!metadata.scopes_supported?.some((s) => typeof s === 'string' && s.startsWith(DATA_SCOPE_PREFIX));
   if (onServer || stalwart) {
     try {
-      return await resolveLoginClient(serverUrl, { registrationEndpoint: registrationEndpoint(metadata) });
+      return await resolveLoginClient(serverUrl, {
+        registrationEndpoint: registrationEndpoint(metadata),
+        scope: pkceScopes(metadata),
+        scopesSupported: metadata.scopes_supported ?? null,
+      });
     } catch (err) {
       // Unreachable: say so, rather than let the browser show the server
       // refusing a client it doesn't know.
@@ -179,7 +188,7 @@ async function pkceClient(serverUrl: string, metadata: OAuthMetadata): Promise<{
       // the server says about the default client.
     }
   }
-  return { clientId: DEFAULT_CLIENT_ID, redirectUri: HANDOFF_REDIRECT_URI };
+  return { clientId: DEFAULT_CLIENT_ID, redirectUri: HANDOFF_REDIRECT_URI, scope: pkceScopes(metadata) };
 }
 
 function registrationEndpoint(metadata: OAuthMetadata): string | undefined {
@@ -201,14 +210,17 @@ export async function loginWithPkce(
   metadata: OAuthMetadata,
   opts?: { clientId?: string; scopes?: string; redirectUri?: string; addAccount?: boolean },
 ): Promise<OAuthTokens> {
-  const client = opts?.clientId
-    ? { clientId: opts.clientId, redirectUri: opts.redirectUri ?? HANDOFF_REDIRECT_URI }
+  const client: LoginClient = opts?.clientId
+    ? { clientId: opts.clientId, redirectUri: opts.redirectUri ?? HANDOFF_REDIRECT_URI, scope: pkceScopes(metadata) }
     : await pkceClient(serverUrl, metadata);
   const { clientId, redirectUri } = client;
   const verifier = generateCodeVerifier();
   const challenge = generateCodeChallenge(verifier);
   const state = randomHex(16);
-  const scope = opts?.scopes ?? pkceScopes(metadata);
+  // What the client check asked for, so a client that allows only some
+  // scopes isn't asked for more. The webmail's client is the default for
+  // any provider (0.16 doesn't check scopes), so it gets the provider's.
+  const scope = opts?.scopes ?? (clientId === DEFAULT_CLIENT_ID ? pkceScopes(metadata) : client.scope);
 
   const params = new URLSearchParams({
     response_type: 'code',
@@ -231,9 +243,14 @@ export async function loginWithPkce(
   if (result.type !== 'success' || !result.url) throw new HandoffError(`Sign-in failed: ${result.type}`);
 
   const cb = parseCallbackParams(result.url);
-  const err = cb.get('error');
-  if (err) throw new HandoffError(cb.get('error_description') || err);
+  // Only a callback with this sign-in's state counts, an error too.
   if (cb.get('state') !== state) throw new HandoffError('State mismatch');
+  const err = cb.get('error');
+  if (err) {
+    // A remembered client the server no longer takes: the next try asks again.
+    if (!opts?.clientId && (err === 'invalid_client' || err === 'invalid_scope')) forgetLoginClient(serverUrl);
+    throw new HandoffError(providerErrorLine(cb.get('error_description') || err));
+  }
   const code = cb.get('code');
   if (!code) throw new HandoffError('Sign-in response missing authorization code');
 

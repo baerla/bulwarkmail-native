@@ -1,4 +1,5 @@
 import { jmapClient } from './jmap-client';
+import { accountListsMetadata } from './bulwark-metadata';
 import { CAPABILITIES } from './types';
 import type { Alert, Calendar, CalendarEvent, CalendarRights } from './types';
 import { JMAPSetError, assertSetResult, batched, jmapErrorType, requireMethodResult } from './jmap-result';
@@ -205,7 +206,7 @@ function buildInCalendarFilter(calendarIds: string[]): Record<string, unknown> {
 // for them together with `utcStart` or `utcEnd` (invalidArguments, before any
 // id is read). getEvents reads them with a get of their own.
 const CALENDAR_EVENT_PROPERTIES = [
-  'id', '@type', 'uid', 'calendarIds', 'title', 'description',
+  'id', '@type', 'uid', 'calendarIds', 'title', 'description', 'descriptionContentType',
   'start', 'duration', 'timeZone', 'showWithoutTime',
   'utcStart', 'utcEnd', 'status', 'freeBusyStatus',
   'participants', 'alerts', 'useDefaultAlerts', 'recurrenceRule',
@@ -213,7 +214,7 @@ const CALENDAR_EVENT_PROPERTIES = [
   'replyTo', 'organizerCalendarAddress', 'isOrigin', 'sequence',
   'locations', 'virtualLocations',
   'progress', 'due', 'priority', 'percentComplete',
-  'links', 'created', 'updated',
+  'links', 'created', 'updated', 'color',
 ];
 
 /** The second get of getEvents: the overrides, by id. */
@@ -1150,6 +1151,42 @@ export async function updateEvent(
   // Keep the SetError type: the store retries some refusals differently
   // (isOverrideSeriesKeyRejection).
   if (err) throw new JMAPSetError(err.type ?? 'setError', err.description || err.type || 'Failed to update event', err.properties);
+}
+
+/**
+ * Several patches to one event in one request, applied in the order given.
+ * Throws on the first one the server refused; the ones before it are saved.
+ */
+export async function updateEventInSteps(
+  id: string,
+  steps: Array<Partial<CalendarEvent> | Record<string, unknown>>,
+  sendSchedulingMessages?: boolean,
+  targetAccountId?: string,
+): Promise<void> {
+  const accountId = targetAccountId || jmapClient.accountId;
+  const calls: [string, Record<string, unknown>, string][] = steps.map((changes, i) => {
+    const patch: Record<string, unknown> = { ...changes };
+    stripClientOnlyFields(patch);
+    cleanRecurrenceRules(patch);
+    return ['CalendarEvent/set', setArgs(accountId, { update: { [id]: patch } }, sendSchedulingMessages), `step${i}`];
+  });
+  const res = await jmapClient.request(calls, USING);
+  for (let i = 0; i < steps.length; i++) {
+    const result = methodResult<{ notUpdated?: Record<string, { description?: string; type?: string; properties?: string[] }> }>(res, `step${i}`);
+    const err = result.notUpdated?.[id];
+    if (err) throw new JMAPSetError(err.type ?? 'setError', err.description || err.type || 'Failed to update event', err.properties);
+  }
+}
+
+/**
+ * Stalwart 0.16 stores an override of a floating all-day series under a
+ * date-valued RECURRENCE-ID and then reads that override back as the whole
+ * object: title, dates, rule and description are gone from every JMAP read
+ * (the iCalendar still has them). 1.0 reads it fine. 0.16 has no JMAP
+ * Metadata, which came with 1.0, so its absence stands for 0.16.
+ */
+export function misreadsAllDayOverrides(accountId?: string): boolean {
+  return !accountListsMetadata(accountId);
 }
 
 export async function deleteEvents(

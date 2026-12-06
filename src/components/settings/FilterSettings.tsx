@@ -17,12 +17,19 @@ import { getMailboxes } from '../../api/email';
 import type { Mailbox } from '../../api/types';
 import { ownMailboxes } from '../../lib/mailbox-tree';
 import { useLocaleStore } from '../../stores/locale-store';
-import { FilterRuleModal } from '../filters/FilterRuleModal';
+import { RuleEditorSheet } from '../filters/RuleEditorSheet';
 import { SieveEditorSheet } from '../filters/SieveEditorSheet';
 import type { FilterRule } from '../../lib/sieve/types';
 import { formatConditionValue, summarizeRule } from '../../lib/sieve/condition-value';
 import { periodStatus, supportsPeriods } from '../../lib/sieve/period';
-import { rulesForwardLimit } from '../../lib/sieve/forward-limit';
+import { supportsRegex } from '../../lib/sieve/regex';
+import { previewRule } from '../../lib/sieve/rule-preview';
+import { applyRuleToScope, type ApplyScope } from '../../lib/sieve/rule-scope';
+import { ownMailTarget } from '../../api/email-fields';
+import { jmapClient } from '../../api/jmap-client';
+import { localizeMailboxName } from '../../lib/mailbox-label';
+import { toast } from '../../stores/toast-store';
+import { forwardsOfEditedRule, rulesForwardLimit } from '../../lib/sieve/forward-limit';
 import { deleteFilterRuleWithUndo } from '../../lib/settings-undo';
 import Badge from '../Badge';
 
@@ -164,6 +171,7 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
     setOpaqueScript, resetToVisualBuilder, validateScript,
   } = useFilterStore();
   const periodsSupported = useFilterStore((s) => supportsPeriods(s.sieveCapabilities?.sieveExtensions));
+  const regexSupported = useFilterStore((s) => supportsRegex(s.sieveCapabilities?.sieveExtensions));
 
   const [editingRule, setEditingRule] = useState<FilterRule | undefined>();
   const [showRuleModal, setShowRuleModal] = useState(false);
@@ -189,14 +197,27 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
     [rules],
   );
 
-  const persist = useCallback(async (rollback: () => void) => {
+  const persist = useCallback(async (rollback: () => void): Promise<boolean> => {
     try {
       await saveFilters();
+      return true;
     } catch {
       rollback();
       Alert.alert(t('settings.filters.save_failed', 'Failed to save filters'));
+      return false;
     }
   }, [saveFilters, t]);
+
+  const inboxOffer = useMemo(() => {
+    if (managedAccountId) return null;
+    const inbox = allMailboxes.find((m) => m.role === 'inbox' && !m.isShared);
+    if (!inbox) return null;
+    return { inbox, target: ownMailTarget(jmapClient, ownMailboxes(allMailboxes)), folder: localizeMailboxName(inbox.role, inbox.name, t) };
+  }, [managedAccountId, allMailboxes, t]);
+  const forwardsAroundEdited = useMemo(
+    () => forwardsOfEditedRule(rules, vacationForward, editingRule?.id),
+    [rules, vacationForward, editingRule?.id],
+  );
 
   const handleToggle = useCallback((ruleId: string) => {
     toggleRule(ruleId);
@@ -216,14 +237,27 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
     [rules, vacationForward, sieveCapabilities],
   );
 
-  const handleSaveRule = useCallback((rule: FilterRule) => {
+  const handleSaveRule = useCallback((rule: FilterRule, options?: { applyTo: ApplyScope }) => {
     const previous = useFilterStore.getState().rules;
     if (editingRule) updateRule(rule.id, rule);
     else addRule(rule);
     setShowRuleModal(false);
     setEditingRule(undefined);
-    void persist(() => useFilterStore.setState({ rules: previous }));
-  }, [editingRule, updateRule, addRule, persist]);
+    void persist(() => useFilterStore.setState({ rules: previous })).then(async (saved) => {
+      const scope = options?.applyTo ?? 'new';
+      if (!saved || scope === 'new' || !inboxOffer) return;
+      const progress = toast.info(t('settings.filters.editor.applying', undefined, { name: rule.name }));
+      try {
+        const count = await applyRuleToScope(inboxOffer.target, rule, scope, inboxOffer.inbox.id);
+        toast.dismiss(progress);
+        toast.success(t('notifications.rule_applied', '{count, plural, =0 {No messages needed changes} one {Rule applied to # message} other {Rule applied to # messages}}', { count }), rule.name);
+        void useEmailStore.getState().refreshEmails();
+      } catch (err) {
+        toast.dismiss(progress);
+        toast.error(t('notifications.rule_apply_failed', 'Could not apply the rule to existing messages'), err instanceof Error ? err.message : undefined);
+      }
+    });
+  }, [editingRule, updateRule, addRule, persist, inboxOffer, t]);
 
   const handleSaveSieve = useCallback((content: string) => {
     const previous = useFilterStore.getState();
@@ -341,7 +375,7 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
               <Palmtree size={16} color={c.success} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.vacationTitle}>{t('settings.filters.vacation_active', 'Vacation Responder is active')}</Text>
+              <Text style={styles.vacationTitle}>{t('settings.filters.vacation_active', 'Out of office is on')}</Text>
               <Text style={styles.vacationDesc}>{t('settings.filters.vacation_active_description', 'Auto-reply is enabled for incoming messages')}</Text>
             </View>
             {onOpenVacation && (
@@ -510,12 +544,27 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
         </View>
       </View>
 
-      <FilterRuleModal
+      <RuleEditorSheet
         visible={showRuleModal}
         rule={editingRule}
         mailboxes={mailboxes}
+        maxRedirects={sieveCapabilities?.maxNumberRedirects}
+        forwardsBefore={forwardsAroundEdited.before}
+        forwardsAfter={forwardsAroundEdited.after}
         periodsSupported={periodsSupported}
+        regexSupported={regexSupported}
+        previewMatches={inboxOffer
+          ? (rule, options) => previewRule(inboxOffer.target, rule, { ...options, folderId: inboxOffer.inbox.id })
+          : undefined}
+        offerApplyToExisting={!!inboxOffer}
+        applyExistingFolder={inboxOffer?.folder}
         onSave={handleSaveRule}
+        onDelete={editingRule ? () => {
+          const rule = editingRule;
+          setShowRuleModal(false);
+          setEditingRule(undefined);
+          handleDelete(rule);
+        } : undefined}
         onClose={() => { setShowRuleModal(false); setEditingRule(undefined); }}
       />
 

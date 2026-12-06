@@ -1,8 +1,10 @@
 import { create } from 'zustand';
+import { BUILTIN_THEMES } from '../theme/builtin-themes';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Identity } from '../api/types';
 import { getIdentities as fetchIdentities } from '../api/identity';
 import { jmapClient } from '../api/jmap-client';
+import { sortIdentities } from '../lib/identity-order';
 import type { SortLevel, MessageListOrderScope } from '../lib/message-list-order';
 import { EMPTY_NOTIFICATION_MUTES, normalizeNotificationMutes, type NotificationMutes } from '../lib/notification-mutes';
 import {
@@ -41,6 +43,9 @@ export type SwipeAction =
   | 'pin'
   | 'move';
 export type SwipeMode = 'instant' | 'reveal';
+// The open message next to the list on a wide window (#93): 'auto' when the
+// window has room for both, 'off' keeps the phone's single pane at any width.
+export type ReadingPane = 'auto' | 'off';
 export type SignaturePosition = 'above_quote' | 'below_quote';
 // With autoSelectReplyIdentity on: 'exact' = configured identities only,
 // 'domain' = also same-domain catch-all addresses (rewrites From), #1000.
@@ -163,6 +168,9 @@ export interface PersistedSettings {
   // Sort (and group) the contact list by surname instead of given name so
   // family members sit together (#963).
   sortContactsByLastName: boolean;
+  // The Directory entry in Contacts (webmail #1457). Recipient suggestions,
+  // sharing and free/busy use the directory either way.
+  showContactsDirectory: boolean;
 
   // Appearance
   theme: ThemeMode;
@@ -201,6 +209,10 @@ export interface PersistedSettings {
   // Signature placement in replies/forwards and the RFC 3676 "-- " separator.
   signaturePosition: SignaturePosition;
   signatureSeparatorEnabled: boolean;
+  // Insert the signature automatically in new messages / in replies,
+  // forwards and quick replies (webmail #1493).
+  signatureNewMailEnabled: boolean;
+  signatureReplyForwardEnabled: boolean;
   // Pre-check "request read receipt" in the composer.
   requestReadReceiptDefault: boolean;
   // Confirm before sending a message without a subject (#684).
@@ -222,6 +234,9 @@ export interface PersistedSettings {
   // Offer the one-time code of a sign-in mail as a copy chip in the list
   // (for a day) and in the reader.
   showVerificationCodes: boolean;
+  // The attached files under each list row (webmail showAttachmentChips,
+  // #1604). The paperclip and the verification code chip show either way.
+  showAttachmentChips: boolean;
   emailsPerPage: number;
   // Mail list sort order: oldest-first when true. Applies to every mailbox
   // (the JMAP Email/query sorts by receivedAt).
@@ -236,9 +251,15 @@ export interface PersistedSettings {
   showAvatarsInJunk: boolean;
   // Show the "/ total" part of the folder counts in the drawer (#498).
   showFolderTotalCount: boolean;
+  // A shared account with an Inbox as one row in the drawer (webmail
+  // compactSharedMailboxes, #1483).
+  compactSharedMailboxes: boolean;
   // Opening a folder drops an active search and filters and browses it,
   // instead of re-running the search there (#553, the default).
   clearSearchOnFolderChange: boolean;
+  // "Search in": where a new search looks, all folders (but Spam and Trash)
+  // or only the open one (webmail searchDefaultScope, #1485).
+  searchDefaultScope: 'all' | 'folder';
   // Unified views span every logged-in account instead of just the active
   // one (own + its shared/group folders). Off by default like the webmail.
   unifiedCrossAccount: boolean;
@@ -263,6 +284,8 @@ export interface PersistedSettings {
   swipeLeftAction: SwipeAction;
   swipeRightAction: SwipeAction;
   swipeMode: SwipeMode;
+  // Mail list and reading pane side by side on a wide window (#93).
+  readingPane: ReadingPane;
 
   // Email reader's bottom quick-action bar (3 slots). Defaults to the reply
   // family; reply-family actions removed from here move to the top toolbar.
@@ -277,6 +300,8 @@ export interface PersistedSettings {
   calendarTimeFormat: TimeFormat;
   calendarShowTimeInMonth: boolean;
   calendarShowWeekNumbers: boolean;
+  // How the month view draws events with a start time (#1449). Same key as the webmail's.
+  calendarMonthTimedEvents: 'bar' | 'text' | 'dot';
   // Scroll continuously through months, weeks and days (#759) instead of
   // one period at a time. Same key as the webmail's setting.
   calendarFreeScroll: boolean;
@@ -344,6 +369,13 @@ export interface PersistedSettings {
   // cache past this, the oldest messages are evicted to fit.
   offlineCacheMaxMB: number;
 
+  // Settings sync (#117): the settings are kept in an account's mailbox, so
+  // the user's other devices and this one have the same (lib/settings-sync).
+  // Which account, with several signed in: null until the first one is
+  // taken (stores/settings-sync-store).
+  settingsSyncEnabled: boolean;
+  settingsSyncAccountId: string | null;
+
   // calendar: the colour of the virtual Birthdays calendar (webmail
   // birthdayCalendarColor).
   birthdayCalendarColor: string;
@@ -372,7 +404,7 @@ export interface PersistedSettings {
   explicitSettings: string[];
 }
 
-const DEFAULT_PERSISTED: PersistedSettings = {
+export const DEFAULT_PERSISTED: PersistedSettings = {
   dateFormat: 'smart',
   timeFormat: '24h',
   includeGroupInUnified: true,
@@ -385,6 +417,7 @@ const DEFAULT_PERSISTED: PersistedSettings = {
 
   groupContactsByLetter: true,
   sortContactsByLastName: false,
+  showContactsDirectory: true,
 
   theme: 'system',
   fontSize: 'medium',
@@ -435,9 +468,12 @@ const DEFAULT_PERSISTED: PersistedSettings = {
   sendConfirmation: false,
   confirmDelete: false,
   confirmArchive: false,
-  sendDelaySeconds: 0,
+  // Undo send is on by default with 5 seconds (webmail 1.21).
+  sendDelaySeconds: 5,
   signaturePosition: 'below_quote',
   signatureSeparatorEnabled: true,
+  signatureNewMailEnabled: true,
+  signatureReplyForwardEnabled: true,
   requestReadReceiptDefault: false,
   emptySubjectWarningEnabled: true,
   placeholderWarningEnabled: true,
@@ -450,6 +486,7 @@ const DEFAULT_PERSISTED: PersistedSettings = {
   permanentlyDeleteJunk: false,
   showPreview: true,
   showVerificationCodes: true,
+  showAttachmentChips: true,
   emailsPerPage: 25,
   mailSortAscending: false,
   disableThreading: false,
@@ -457,7 +494,9 @@ const DEFAULT_PERSISTED: PersistedSettings = {
   messageListOrderScope: 'inbox',
   showAvatarsInJunk: false,
   showFolderTotalCount: true,
+  compactSharedMailboxes: false,
   clearSearchOnFolderChange: false,
+  searchDefaultScope: 'all',
   unifiedCrossAccount: false,
   enableCrossUnreadView: false,
   enableCrossStarredView: false,
@@ -472,6 +511,7 @@ const DEFAULT_PERSISTED: PersistedSettings = {
   swipeLeftAction: 'archive',
   swipeRightAction: 'read',
   swipeMode: 'instant',
+  readingPane: 'auto',
 
   bottomQuickActions: ['reply', 'replyAll', 'forward'],
 
@@ -482,11 +522,14 @@ const DEFAULT_PERSISTED: PersistedSettings = {
   calendarTimeFormat: '24h',
   calendarShowTimeInMonth: true,
   calendarShowWeekNumbers: false,
+  calendarMonthTimedEvents: 'bar',
   calendarFreeScroll: true,
   calendarHoverPreview: 'delay-500ms',
   calendarTimeZone: 'auto',
   showBirthdayCalendar: false,
-  enableCalendarTasks: false,
+  // On for new installs, as in the webmail 1.21: tasks show where the server
+  // has calendars (Stalwart keeps them as CalendarEvent objects of @type Task).
+  enableCalendarTasks: true,
   showTasksOnCalendar: true,
   sharedCalendarColors: {},
 
@@ -531,6 +574,9 @@ const DEFAULT_PERSISTED: PersistedSettings = {
   offlineCacheEnabled: false,
   offlineCacheDays: 7,
   offlineCacheMaxMB: 50,
+
+  settingsSyncEnabled: true,
+  settingsSyncAccountId: null,
 
   // calendar:
   birthdayCalendarColor: '#eab308',
@@ -610,6 +656,14 @@ export interface SettingsState extends PersistedSettings {
   reorderSidebarApps: (apps: SidebarApp[]) => void;
 
   /**
+   * Take settings another device changed (stores/settings-sync-store):
+   * `values` by key, already checked with acceptSyncedValue, and the keys
+   * another device put back to their default. They count as chosen or not
+   * as they did there, and the organisation's locks hold over them.
+   */
+  applySyncedSettings: (values: Partial<PersistedSettings>, resets: (keyof PersistedSettings)[]) => void;
+
+  /**
    * Apply what the active account's organisation policy does to the
    * settings (lib/org-policy). Values the previous rules imposed and these
    * don't go back to the default.
@@ -671,7 +725,7 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   density: oneOf(['extra-compact', 'compact', 'regular', 'comfortable']),
   attachmentReminderKeywords: stringArray,
   // Same set the webmail accepts (stores/settings-store.ts importSettings).
-  sendDelaySeconds: oneOf([0, 10, 30, 60]),
+  sendDelaySeconds: oneOf([0, 5, 10, 30, 60]),
   signaturePosition: oneOf(['above_quote', 'below_quote']),
   replyIdentityMatch: oneOf(['exact', 'domain']),
   autoSaveDraftInterval: intBetween(1000, 3600000),
@@ -691,11 +745,13 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   swipeLeftAction: oneOf(SWIPE_ACTIONS),
   swipeRightAction: oneOf(SWIPE_ACTIONS),
   swipeMode: oneOf(['instant', 'reveal']),
+  readingPane: oneOf(['auto', 'off']),
   archiveMode: oneOf(['single', 'year', 'month']),
   calendarDefaultView: oneOf(['month', 'week', 'day', 'agenda']),
   calendarFirstDayOfWeek: oneOf([0, 1, 6]),
   calendarTimeFormat: oneOf(['12h', '24h']),
   calendarHoverPreview: oneOf(['instant', 'delay-500ms', 'delay-1s', 'delay-2s', 'off']),
+  calendarMonthTimedEvents: oneOf(['bar', 'text', 'dot']),
   filesFolderLayout: oneOf(['inline', 'sidebar']),
   filesDefaultViewMode: oneOf(['list', 'grid']),
   filesDefaultSortKey: oneOf(['name', 'size', 'modified']),
@@ -708,6 +764,11 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   // mentions:
   mentionAddsRecipientTo: oneOf(['to', 'cc', 'off']),
   explicitSettings: stringArray,
+  // The two settings whose default is null: nothing but these says what a
+  // chosen value looks like.
+  activeThemeId: (v) => typeof v === 'string' && v.length > 0,
+  trustedSendersAddressBook: (v) => typeof v === 'boolean',
+  settingsSyncAccountId: (v) => typeof v === 'string' && v.length > 0,
   sidebarApps: (v) => Array.isArray(v) && v.every((a) =>
     a && typeof a === 'object'
     && typeof (a as SidebarApp).id === 'string'
@@ -715,35 +776,40 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
     && typeof (a as SidebarApp).url === 'string'),
 };
 
+/**
+ * A stored or imported value of `k` as the store keeps it, or undefined when
+ * it isn't one: only a value whose basic shape matches the default and that
+ * the per-key validator (when there is one) accepts.
+ */
+function adoptValue(k: keyof PersistedSettings, v: unknown): unknown {
+  if (v === undefined || v === null) return undefined;
+  const def = DEFAULT_PERSISTED[k];
+  const validator = VALIDATORS[k];
+  if (validator && !validator(v)) return undefined;
+  if (k === 'bottomQuickActions') return normalizeBottomQuickActions(v);
+  if (k === 'notificationMutes') return normalizeNotificationMutes(v);
+  // No default to compare the shape with: the validator has decided.
+  if (def === null) return validator ? v : undefined;
+  if (Array.isArray(def)) return Array.isArray(v) ? v : undefined;
+  if (typeof def === 'object') {
+    return typeof v === 'object' && !Array.isArray(v) ? { ...(def as object), ...(v as object) } : undefined;
+  }
+  return typeof def === typeof v ? v : undefined;
+}
+
 export function mergeWithDefaults(parsed: Partial<PersistedSettings>): PersistedSettings {
   const out: Record<string, unknown> = { ...DEFAULT_PERSISTED };
   for (const k of PERSIST_KEYS) {
-    const v = parsed[k];
-    if (v === undefined || v === null) continue;
-    const def = DEFAULT_PERSISTED[k];
-    // Type-tolerant merge: only adopt when the basic shape matches the default
-    // and the per-key validator (when there is one) accepts the value.
-    const validator = VALIDATORS[k];
-    if (validator && !validator(v)) continue;
-    if (k === 'bottomQuickActions') {
-      out[k] = normalizeBottomQuickActions(v);
-    } else if (k === 'notificationMutes') {
-      out[k] = normalizeNotificationMutes(v);
-    } else if (Array.isArray(def)) {
-      if (Array.isArray(v)) out[k] = v;
-    } else if (typeof def === 'object') {
-      if (typeof v === 'object' && !Array.isArray(v)) out[k] = { ...(def as object), ...(v as object) };
-    } else if (typeof def === typeof v) {
-      out[k] = v;
-    }
+    const v = adoptValue(k, parsed[k]);
+    if (v !== undefined) out[k] = v;
   }
   return out as unknown as PersistedSettings;
 }
 
 // RN key → webmail key for the keys whose names differ. Everything else is
 // exported under its own name. Device-local keys (DEVICE_LOCAL_KEYS) are
-// never exported or imported. This is also the mapping a future settings
-// sync would use (see docs/parity/08-settings-push-i18n-ui.md).
+// never exported or imported. Settings sync stores the settings under the
+// same webmail names (docs/settings-sync.md).
 export const SETTINGS_KEY_MAP: Partial<Record<keyof PersistedSettings, string>> = {
   calendarFirstDayOfWeek: 'firstDayOfWeek',
   calendarTimeZone: 'timeZone',
@@ -761,6 +827,7 @@ export const SETTINGS_KEY_MAP: Partial<Record<keyof PersistedSettings, string>> 
 // Keys that describe this device rather than the user's preferences.
 export const DEVICE_LOCAL_KEYS: ReadonlySet<keyof PersistedSettings> = new Set<keyof PersistedSettings>([
   'swipeMode',
+  'readingPane',
   'bottomQuickActions',
   'offlineCacheEnabled',
   'offlineCacheDays',
@@ -775,7 +842,63 @@ export const DEVICE_LOCAL_KEYS: ReadonlySet<keyof PersistedSettings> = new Set<k
   'filesShowThumbnails',
   'filesShowHiddenFiles',
   'calendarDefaultView',
+  'settingsSyncEnabled',
+  'settingsSyncAccountId',
 ]);
+
+/**
+ * Settings an export carries that still don't sync between devices
+ * (lib/settings-sync), because another device can't simply take them over:
+ * - notifications depend on this device's permission and its push
+ *   registration, which switching them off takes down;
+ * - the maps are keyed by the JMAP ids of the accounts signed in here, and
+ *   the app fills some of them in by itself;
+ * - trusted senders grow with every reply and would need merging sender by
+ *   sender; "Sync trusted senders with contacts" already shares them;
+ * - the list order goes with the direction, which is a device setting
+ *   (mailSortAscending), and a change of it has to re-read the lists;
+ * - debug logging is for the device being looked at.
+ */
+export const UNSYNCED_SETTING_KEYS: ReadonlySet<keyof PersistedSettings> = new Set<keyof PersistedSettings>([
+  'emailNotificationsEnabled',
+  'calendarNotificationsEnabled',
+  'pushNotifyInboxOnly',
+  'appIconUnreadBadge',
+  'notificationMutes',
+  'preferredIdentityIds',
+  'sharedCalendarColors',
+  'trustedSenders',
+  'messageListOrder',
+  'messageListOrderScope',
+  'debugMode',
+  'debugCategories',
+]);
+
+/** The settings that sync between devices. */
+export const SYNCED_SETTING_KEYS: readonly (keyof PersistedSettings)[] = PERSIST_KEYS.filter(
+  (k) => !DEVICE_LOCAL_KEYS.has(k) && !UNSYNCED_SETTING_KEYS.has(k) && k !== 'explicitSettings',
+);
+
+/**
+ * A change the user made to the settings, as opposed to one the organisation
+ * policy, a restart or another device made. `reset` is "Reset settings":
+ * every key went back to its default.
+ */
+export interface SettingsUserChange {
+  keys: (keyof PersistedSettings)[];
+  reset: boolean;
+}
+
+let userChangeListener: ((change: SettingsUserChange) => void) | null = null;
+
+/** Called after each change the user makes (the sync store stamps and sends it). */
+export function setSettingsUserChangeListener(listener: ((change: SettingsUserChange) => void) | null): void {
+  userChangeListener = listener;
+}
+
+function userChanged(keys: (keyof PersistedSettings)[], reset = false): void {
+  userChangeListener?.({ keys, reset });
+}
 
 export function toExportShape(state: PersistedSettings): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -854,14 +977,51 @@ function policyContext(explicit: readonly string[]): PolicyPatchContext {
 }
 
 /**
+ * Defaults an earlier version had, for the settings whose default changed
+ * since. Versions before explicitSettings saved the whole snapshot, defaults
+ * included, so a value equal to the old default was most likely never
+ * picked: senderFavicons was on until sender domains stopped going to the
+ * favicon service by default; the other three changed when the defaults were
+ * aligned with the webmail (0.1.59).
+ */
+const LEGACY_DEFAULTS: Readonly<Partial<Record<keyof PersistedSettings, unknown>>> = {
+  senderFavicons: true,
+  includeGroupInUnified: false,
+  autoSelectReplyIdentity: true,
+  showBirthdayCalendar: true,
+};
+
+function isLegacyDefault(source: Record<string, unknown>, key: string): boolean {
+  return key in LEGACY_DEFAULTS && source[key] === LEGACY_DEFAULTS[key as keyof PersistedSettings];
+}
+
+/**
  * Settings from before explicitSettings existed: a value other than the
  * build default can only have come from the user, so it counts as chosen
- * (webmail legacyExplicitSettings).
+ * (webmail legacyExplicitSettings). A value equal to that setting's old
+ * default doesn't (webmail migrateNotificationSoundDefault).
  */
 export function legacyExplicitSettings(source: Record<string, unknown>): string[] {
   return Object.keys(source).filter(
-    (key) => isPolicySettingKey(key) && source[key] !== undefined && source[key] !== POLICY_BUILT_IN[key],
+    (key) =>
+      isPolicySettingKey(key) &&
+      source[key] !== undefined &&
+      source[key] !== POLICY_BUILT_IN[key] &&
+      !isLegacyDefault(source, key),
   );
+}
+
+/**
+ * Moves a setting still at its old default, in settings from before
+ * explicitSettings existed, to the current default: the user never picked
+ * it (webmail migrateNotificationSoundDefault, migrateTintListRowsDefault).
+ */
+export function migrateLegacyDefaults<T extends Record<string, unknown>>(source: T): T {
+  const out: Record<string, unknown> = { ...source };
+  for (const key of Object.keys(LEGACY_DEFAULTS)) {
+    if (isLegacyDefault(out, key)) out[key] = DEFAULT_PERSISTED[key as keyof PersistedSettings];
+  }
+  return out as T;
 }
 
 /** Whether the organisation policy pins `key`, so the user can't change it. */
@@ -889,6 +1049,41 @@ function currentPolicyPatch(state: PersistedSettings): Partial<PersistedSettings
   ) as Partial<PersistedSettings>;
 }
 
+/**
+ * A value another device stored for `key`, as this one would keep it, or
+ * undefined when it can't: a value this version doesn't know, or one the
+ * organisation doesn't allow here. Null stands for "none" where that is
+ * what the setting starts as (no theme picked).
+ */
+export function acceptSyncedValue(key: keyof PersistedSettings, value: unknown): unknown {
+  if (value === null) return DEFAULT_PERSISTED[key] === null ? null : undefined;
+  const check = SYNCED_VALUE_CHECKS[key];
+  if (check && !check(value)) return undefined;
+  const adopted = adoptValue(key, value);
+  if (adopted === undefined || !policyAllowsValue(key, adopted, policyRules)) return undefined;
+  return adopted;
+}
+
+const isWebLink = (url: unknown): boolean => {
+  if (typeof url !== 'string') return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Checks on top of VALIDATORS for values that arrive from another device
+ * without the user picking them here: a sidebar app opens its link in the
+ * system browser, so only web links; a theme this build has; a colour.
+ */
+const SYNCED_VALUE_CHECKS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolean>> = {
+  sidebarApps: (v) => Array.isArray(v) && v.every((app) => !!app && typeof app === 'object' && isWebLink((app as SidebarApp).url)),
+  activeThemeId: (v) => BUILTIN_THEMES.some((theme) => theme.id === v),
+  birthdayCalendarColor: (v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v),
+};
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   ...DEFAULT_PERSISTED,
   identities: [],
@@ -904,7 +1099,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     promise = (async () => {
       set({ loading: true, error: null });
       try {
-        const identities = await fetchIdentities();
+        // The login's own identity first, so every "first identity" default
+        // (quick reply, read receipts, unsubscribe) is the user's own address,
+        // not the group's that Stalwart 1.x lists ahead of it.
+        const identities = sortIdentities(await fetchIdentities(), jmapClient.username ?? '');
         // Signed in to another account meanwhile: these are not its identities.
         if (identityScope() !== scope) {
           set({ loading: false });
@@ -937,9 +1135,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
-        const merged = mergeWithDefaults(parsed);
+        let merged = mergeWithDefaults(parsed);
         if (!Array.isArray(parsed.explicitSettings)) {
           merged.explicitSettings = legacyExplicitSettings(merged as unknown as Record<string, unknown>);
+          merged = migrateLegacyDefaults(merged as unknown as Record<string, unknown>) as unknown as PersistedSettings;
         }
         // The policy may have arrived (from its cache) before the settings.
         const patch = currentPolicyPatch(merged);
@@ -965,6 +1164,25 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const explicit = get().explicitSettings;
     const mark = isPolicySettingKey(key) && !explicit.includes(key);
     set({ [key]: value, ...(mark ? { explicitSettings: [...explicit, key] } : {}) } as Partial<SettingsState>);
+    persist(snapshot(get()));
+    if (value !== current || mark) userChanged([key]);
+  },
+
+  applySyncedSettings: (values, resets) => {
+    const state = snapshot(get());
+    const explicit = new Set(state.explicitSettings);
+    const next: Record<string, unknown> = { ...state };
+    for (const [key, value] of Object.entries(values)) {
+      next[key] = value;
+      if (isPolicySettingKey(key)) explicit.add(key);
+    }
+    for (const key of resets) {
+      next[key] = DEFAULT_PERSISTED[key];
+      explicit.delete(key);
+    }
+    next.explicitSettings = [...explicit];
+    const merged = next as unknown as PersistedSettings;
+    set({ ...merged, ...currentPolicyPatch(merged) });
     persist(snapshot(get()));
   },
 
@@ -1048,6 +1266,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const id = `app-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     set({ sidebarApps: [...get().sidebarApps, { ...app, id }] });
     persist(snapshot(get()));
+    userChanged(['sidebarApps']);
   },
 
   updateSidebarApp: (id, updates) => {
@@ -1055,23 +1274,30 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       sidebarApps: get().sidebarApps.map((a) => (a.id === id ? { ...a, ...updates } : a)),
     });
     persist(snapshot(get()));
+    userChanged(['sidebarApps']);
   },
 
   removeSidebarApp: (id) => {
     set({ sidebarApps: get().sidebarApps.filter((a) => a.id !== id) });
     persist(snapshot(get()));
+    userChanged(['sidebarApps']);
   },
 
   reorderSidebarApps: (apps) => {
     set({ sidebarApps: apps });
     persist(snapshot(get()));
+    userChanged(['sidebarApps']);
   },
 
   resetToDefaults: () => {
-    set({ ...DEFAULT_PERSISTED, explicitSettings: [] });
+    // Whether and where the settings sync stays as it is: a reset on a
+    // device that keeps its settings to itself must not start sending them.
+    const { settingsSyncEnabled, settingsSyncAccountId } = get();
+    set({ ...DEFAULT_PERSISTED, explicitSettings: [], settingsSyncEnabled, settingsSyncAccountId });
     // The defaults here are the organisation's, then the build's.
     set(currentPolicyPatch(snapshot(get())) as Partial<SettingsState>);
     persist(snapshot(get()));
+    userChanged([...PERSIST_KEYS], true);
   },
 
   exportSettings: () => JSON.stringify(toExportShape(snapshot(get())), null, 2),
@@ -1084,12 +1310,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return false;
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    const incoming = fromExportShape(parsed as Record<string, unknown>);
+    let incoming = fromExportShape(parsed as Record<string, unknown>);
     // A file without explicitSettings (older clients): what it sets to
-    // something other than the default was chosen.
-    const chosen = Array.isArray(incoming.explicitSettings)
-      ? incoming.explicitSettings.filter((key): key is string => typeof key === 'string')
+    // something other than the default was chosen, and what is still at an
+    // old default moves to the current one.
+    const legacy = !Array.isArray(incoming.explicitSettings);
+    const chosen = !legacy
+      ? (incoming.explicitSettings as unknown[]).filter((key): key is string => typeof key === 'string')
       : legacyExplicitSettings(incoming as Record<string, unknown>);
+    if (legacy) incoming = migrateLegacyDefaults(incoming as Record<string, unknown>) as typeof incoming;
     // Validate against the current state so keys absent from the file keep
     // their value instead of snapping back to the default.
     const merged = mergeWithDefaults({
@@ -1100,6 +1329,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     // Locks hold over an imported file too.
     set({ ...merged, ...currentPolicyPatch(merged) });
     persist(snapshot(get()));
+    userChanged(Object.keys(incoming).filter((key) => key !== 'explicitSettings') as (keyof PersistedSettings)[]);
     return true;
   },
 

@@ -29,6 +29,7 @@ export const SUPPORTED_LOCALES = [
   { code: 'sk', label: 'Slovenčina' },
   { code: 'da', label: 'Dansk' },
   { code: 'de', label: 'Deutsch' },
+  { code: 'el', label: 'Ελληνικά' },
   { code: 'en', label: 'English' },
   { code: 'et', label: 'Eesti' },
   { code: 'fa', label: 'فارسی' },
@@ -40,6 +41,7 @@ export const SUPPORTED_LOCALES = [
   { code: 'lv', label: 'Latviešu' },
   { code: 'nl', label: 'Nederlands' },
   { code: 'nb', label: 'Norsk bokmål' },
+  { code: 'nn', label: 'Norsk nynorsk' },
   { code: 'pl', label: 'Polski' },
   { code: 'pt', label: 'Português' },
   { code: 'ro', label: 'Română' },
@@ -47,6 +49,7 @@ export const SUPPORTED_LOCALES = [
   { code: 'tr', label: 'Türkçe' },
   { code: 'ru', label: 'Русский' },
   { code: 'uk', label: 'Українська' },
+  { code: 'vi', label: 'Tiếng Việt' },
   { code: 'ko', label: '한국어' },
   { code: 'ja', label: '日本語' },
   { code: 'mn', label: 'Монгол' },
@@ -76,7 +79,7 @@ function deepMerge(base: Dictionary, overlay: Dictionary): Dictionary {
 
 // A catalog is a few hundred KB of JSON. Metro only evaluates a module when it
 // is first required, so keeping each require inside its loader means startup
-// builds English plus the active language instead of all 29, and switching
+// builds English plus the active language instead of all 32, and switching
 // language loads the new catalog synchronously on the next t() call. The
 // require paths must stay string literals for Metro to bundle them.
 const CATALOG_LOADERS: Record<LocaleCode, () => Dictionary> = {
@@ -85,6 +88,7 @@ const CATALOG_LOADERS: Record<LocaleCode, () => Dictionary> = {
   cs: () => require('../../locales/cs/common.json'),
   da: () => require('../../locales/da/common.json'),
   de: () => require('../../locales/de/common.json'),
+  el: () => require('../../locales/el/common.json'),
   en: () => en as Dictionary,
   et: () => require('../../locales/et/common.json'),
   es: () => require('../../locales/es/common.json'),
@@ -98,6 +102,7 @@ const CATALOG_LOADERS: Record<LocaleCode, () => Dictionary> = {
   lv: () => require('../../locales/lv/common.json'),
   mn: () => require('../../locales/mn/common.json'),
   nb: () => require('../../locales/nb/common.json'),
+  nn: () => require('../../locales/nn/common.json'),
   nl: () => require('../../locales/nl/common.json'),
   pl: () => require('../../locales/pl/common.json'),
   pt: () => require('../../locales/pt/common.json'),
@@ -107,6 +112,7 @@ const CATALOG_LOADERS: Record<LocaleCode, () => Dictionary> = {
   sk: () => require('../../locales/sk/common.json'),
   tr: () => require('../../locales/tr/common.json'),
   uk: () => require('../../locales/uk/common.json'),
+  vi: () => require('../../locales/vi/common.json'),
   zh: () => require('../../locales/zh/common.json'),
   'zh-TW': () => require('../../locales/zh-TW/common.json'),
 };
@@ -118,6 +124,7 @@ const OVERLAY_LOADERS: Record<LocaleCode, () => Dictionary> = {
   cs: () => require('../../locales/rn/cs.json'),
   da: () => require('../../locales/rn/da.json'),
   de: () => require('../../locales/rn/de.json'),
+  el: () => require('../../locales/rn/el.json'),
   en: () => rnEn as Dictionary,
   et: () => require('../../locales/rn/et.json'),
   es: () => require('../../locales/rn/es.json'),
@@ -131,6 +138,7 @@ const OVERLAY_LOADERS: Record<LocaleCode, () => Dictionary> = {
   lv: () => require('../../locales/rn/lv.json'),
   mn: () => require('../../locales/rn/mn.json'),
   nb: () => require('../../locales/rn/nb.json'),
+  nn: () => require('../../locales/rn/nn.json'),
   nl: () => require('../../locales/rn/nl.json'),
   pl: () => require('../../locales/rn/pl.json'),
   pt: () => require('../../locales/rn/pt.json'),
@@ -140,19 +148,21 @@ const OVERLAY_LOADERS: Record<LocaleCode, () => Dictionary> = {
   sk: () => require('../../locales/rn/sk.json'),
   tr: () => require('../../locales/rn/tr.json'),
   uk: () => require('../../locales/rn/uk.json'),
+  vi: () => require('../../locales/rn/vi.json'),
   zh: () => require('../../locales/rn/zh.json'),
   'zh-TW': () => require('../../locales/rn/zh-TW.json'),
 };
 
 // Plain language (Settings > Accessibility, webmail i18n/plain-language.ts):
-// simpler wording for settings and error messages. Only English and German
-// have it; ../../locales/<code>/plain.json holds just the keys that get a
+// simpler wording for settings and error messages. Only English, German and
+// Vietnamese have it; ../../locales/<code>/plain.json holds just the keys that get a
 // simpler version, under the same paths as common.json, and anything it
 // leaves out keeps the normal string. Every other language is unchanged
 // when the setting is on.
 const PLAIN_LOADERS: Partial<Record<LocaleCode, () => Dictionary>> = {
   en: () => require('../../locales/en/plain.json'),
   de: () => require('../../locales/de/plain.json'),
+  vi: () => require('../../locales/vi/plain.json'),
 };
 
 /** Whether a language has plain-language strings. */
@@ -234,8 +244,9 @@ export function resolveLocaleTag(input: {
       || region === 'TW' || region === 'HK' || region === 'MO';
     return traditional ? 'zh-TW' : 'zh';
   }
-  // Norwegian devices report `no`/`nn` as often as `nb`.
-  if (lang === 'no' || lang === 'nn') return 'nb';
+  // Norwegian devices report the macrolanguage `no` as often as `nb`;
+  // Nynorsk (`nn`) has its own catalog.
+  if (lang === 'no') return 'nb';
   return isSupportedLocale(lang) ? lang : null;
 }
 

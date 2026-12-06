@@ -10,12 +10,14 @@ import {
   ActivityIndicator,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useHeaderBesideWindowControls } from '../lib/window-controls';
 import { useFocusEffect } from '@react-navigation/native';
 import { monthButtonAccessibilityLabel } from '../lib/calendar-a11y';
+import { useBackWhileFocused } from '../lib/use-back-while-focused';
 import { TASK_CHIP_ID_PREFIX, multiDayCount } from '../lib/calendar-time-grid';
+import { taskChips, visibleTasks } from '../lib/calendar-tasks';
 import {
-  Calendar as CalendarIcon,
+  ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -23,11 +25,11 @@ import {
   Columns4,
   Grid3x3,
   ListChecks,
-  Menu,
   Rows2,
   Search,
   Square,
 } from '../components/icons';
+import { HeaderMenuButton, headerLeadingButton, screenHeaderRow } from '../components/ScreenHeader';
 import {
   addDays,
   subDays,
@@ -44,6 +46,7 @@ import { CalendarAccountChangedError, calendarOperationScope, useCalendarStore }
 import { useSettingsStore } from '../stores/settings-store';
 import { appendEventNote } from '../lib/calendar-event-note';
 import { toast } from '../stores/toast-store';
+import { CalendarFrame } from '../components/calendar/calendar-frame-icon';
 import { MonthView } from '../components/calendar/MonthView';
 import { MonthScrollView } from '../components/calendar/MonthScrollView';
 import { WeekView } from '../components/calendar/WeekView';
@@ -75,11 +78,13 @@ import {
   scrollWindowLoadRange,
   windowStateForJump,
   type CalendarFocus,
+  type DayRange,
   type ScrollViewMode,
   type ScrollWindowOptions,
   type ScrollWindowState,
 } from '../lib/calendar-scroll-window';
 import { coversRange, createRangeLoader } from '../lib/calendar-range-cache';
+import { newEventStart, shownDays } from '../lib/calendar-new-event';
 import {
   addDaysToLocalDateTime,
   applySharedCalendarColors,
@@ -88,7 +93,6 @@ import {
   dayKey,
   getEventStartDate,
   getPrimaryCalendarId,
-  getTaskDueDate,
   autoAssignSharedCalendarColors,
   sharedCalendarColorKey,
   reopenedEdit,
@@ -115,6 +119,7 @@ import {
 import { shareEventICS } from '../lib/calendar-ics-export';
 import * as Clipboard from 'expo-clipboard';
 import type { Calendar, CalendarEvent } from '../api/types';
+import { OrgAnnouncementBanner } from '../components/OrgAnnouncementBanner';
 
 type ViewMode = 'month' | 'week' | '3day' | 'day' | 'agenda';
 
@@ -159,6 +164,7 @@ export function headerTitle(date: Date, locale: Locale, system: CalendarSystem):
 }
 
 export default function CalendarScreen() {
+  const besideControls = useHeaderBesideWindowControls();
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
@@ -340,31 +346,14 @@ export default function CalendarScreen() {
     [displayCalendars, showBirthdayCalendar, birthdayCalendarColor],
   );
   // Tasks with a due date are overlaid on the grid as chips (webmail's
-  // showTasksOnCalendar); tapping one opens the tasks sheet on that task.
-  const taskEvents = React.useMemo<CalendarEvent[]>(() => {
-    if (!enableCalendarTasks || !showTasksOnCalendar) return [];
-    const out: CalendarEvent[] = [];
-    for (const task of tasks) {
-      if (!task.due || task.progress === 'completed' || task.progress === 'cancelled') continue;
-      const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(task.due);
-      const allDay = !!task.showWithoutTime || dateOnly;
-      out.push({
-        ...task,
-        id: `${TASK_CHIP_ID_PREFIX}${task.id}`,
-        start: dateOnly ? `${task.due}T00:00:00` : task.due,
-        showWithoutTime: allDay,
-        duration: allDay ? 'P1D' : 'PT30M',
-        // The due is wall time in the task's zone; place the chip at the
-        // instant, like events.
-        utcStart: allDay ? undefined : getTaskDueDate(task)?.toISOString(),
-        utcEnd: undefined,
-        title: `☐ ${task.title || ''}`.trim(),
-        recurrenceRules: undefined,
-        recurrenceId: undefined,
-      });
-    }
-    return out;
-  }, [tasks, enableCalendarTasks, showTasksOnCalendar]);
+  // showTasksOnCalendar), a repeating one on every day it is due; tapping one
+  // opens the tasks sheet on that task, or offers to tick that one day.
+  const taskChipSet = React.useMemo(() => {
+    if (!enableCalendarTasks || !showTasksOnCalendar) return { events: [] as CalendarEvent[], targets: new Map() };
+    // Only tasks in a calendar or task list the drawer has ticked (#1589).
+    return taskChips(visibleTasks(tasks, hiddenCalendarIds), new Date(loadRange.after), new Date(loadRange.before));
+  }, [tasks, enableCalendarTasks, showTasksOnCalendar, loadRange, hiddenCalendarIds]);
+  const taskEvents = taskChipSet.events;
   const allEvents = React.useMemo(
     () => (birthdayEvents.length > 0 || taskEvents.length > 0
       ? [...storeEvents, ...birthdayEvents, ...taskEvents]
@@ -382,6 +371,14 @@ export default function CalendarScreen() {
     const taskOnly = new Set(taskOnlyCalendarIds);
     return allCalendars.filter((cal) => !taskOnly.has(cal.id));
   }, [allCalendars, taskOnlyCalendarIds]);
+
+  // Task lists go below the calendars in the drawer while their tasks are on
+  // the grid; the agenda draws no tasks, so it lists none (#1589).
+  const drawerTaskLists = React.useMemo(() => {
+    if (!enableCalendarTasks || !showTasksOnCalendar || viewMode === 'agenda' || taskOnlyCalendarIds.length === 0) return [];
+    const taskOnly = new Set(taskOnlyCalendarIds);
+    return allCalendars.filter((cal) => taskOnly.has(cal.id));
+  }, [allCalendars, taskOnlyCalendarIds, enableCalendarTasks, showTasksOnCalendar, viewMode]);
 
   // The Tasks sheet keeps the full list but with task lists sorted first, so
   // its create-picker (which defaults to the first writable calendar) targets
@@ -518,9 +515,14 @@ export default function CalendarScreen() {
     jumpTo(displayNow());
   }, [jumpTo]);
 
+  // Set when a day is opened from the month grid: the header then offers the
+  // way back to the month in the menu's place, as the webmail does on a phone.
+  const [returnToMonth, setReturnToMonth] = React.useState(false);
+
   // Switching views keeps the period on screen in view.
   const changeViewMode = React.useCallback(
     (mode: ViewMode) => {
+      setReturnToMonth(false);
       if (mode === viewMode) return;
       const date = visibleDate ?? focus.date;
       setViewMode(mode);
@@ -549,6 +551,7 @@ export default function CalendarScreen() {
         return;
       }
       setSelectedDate(date);
+      setReturnToMonth(false);
       setVisibleDate(null);
       setFocus((prev) => ({ date, nonce: prev.nonce + 1 }));
       setWindowState((prev) =>
@@ -576,7 +579,7 @@ export default function CalendarScreen() {
         key: '3day',
         label: multiDays === 3
           ? t('calendar.views.three_days', '3 days')
-          : t('calendar.views.n_days', '{count} days', { count: multiDays }),
+          : t('calendar.views.n_days', '{count, plural, one {# day} other {# days}}', { count: multiDays }),
         Icon: Columns3,
       },
       { key: 'week', label: t('calendar.views.week', 'Week'), Icon: Columns4 },
@@ -618,12 +621,18 @@ export default function CalendarScreen() {
   // A day in the month grid or a day header in the week grids opens that
   // day, as in Google Calendar.
   const openDay = React.useCallback((date: Date) => {
+    setReturnToMonth(viewMode === 'month');
     setSelectedDate(date);
     setViewMode('day');
     setVisibleDate(null);
     setFocus((prev) => ({ date, nonce: prev.nonce + 1 }));
     setWindowState(freshScrollWindowState('day', date));
-  }, []);
+  }, [viewMode]);
+
+  // Back to the month of the day on screen; Android's back does the same.
+  const showBackToMonth = returnToMonth && viewMode === 'day';
+  const backToMonth = React.useCallback(() => changeViewMode('month'), [changeViewMode]);
+  useBackWhileFocused(showBackToMonth, backToMonth);
 
   const openCreate = React.useCallback((date?: Date) => {
     setModalEvent(null);
@@ -631,15 +640,70 @@ export default function CalendarScreen() {
     setModalVisible(true);
   }, []);
 
-  // Task chips route to the tasks sheet; everything else opens the detail sheet.
+  // The store flips the checkbox optimistically and reverts it when the
+  // server refuses; say so instead of leaving the user guessing.
+  const handleToggleTask = React.useCallback(
+    (id: string, recurrenceId?: string) => {
+      toggleTaskComplete(id, recurrenceId).catch((err: unknown) => {
+        Alert.alert(
+          t('calendar.tasks.update_error', 'Failed to update task'),
+          err instanceof Error ? err.message : undefined,
+        );
+      });
+    },
+    [toggleTaskComplete, t],
+  );
+
+  // Task chips route to the tasks sheet; a repeating task's day offers to
+  // tick just that day first. Everything else opens the detail sheet.
   const handleSelectEvent = React.useCallback((event: CalendarEvent) => {
     if (event.id.startsWith(TASK_CHIP_ID_PREFIX)) {
-      setTasksInitialId(event.id.slice(TASK_CHIP_ID_PREFIX.length));
-      setTasksVisible(true);
+      const target = taskChipSet.targets.get(event.id);
+      const openTask = () => {
+        setTasksInitialId(target?.taskId ?? event.id.slice(TASK_CHIP_ID_PREFIX.length));
+        setTasksVisible(true);
+      };
+      if (!target?.recurrenceId) {
+        openTask();
+        return;
+      }
+      const occurrence = target.recurrenceId;
+      Alert.alert(event.title.replace(/^[☐☑]\s*/, '') || t('calendar.tasks.no_title', '(No title)'), undefined, [
+        { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+        { text: t('calendar.tasks.open_task', 'Open task'), onPress: openTask },
+        {
+          text: target.completed
+            ? t('calendar.tasks.mark_occurrence_open', 'Mark this day as not done')
+            : t('calendar.tasks.mark_occurrence_done', 'Mark this day as done'),
+          onPress: () => handleToggleTask(target.taskId, occurrence),
+        },
+      ]);
       return;
     }
     setDetailEvent(event);
+  }, [taskChipSet, t, handleToggleTask]);
+
+  // The "+" button starts on a day the view shows (#139): swiping the grid
+  // moves what is on screen, not the selection.
+  const monthRowsRef = React.useRef<DayRange | null>(null);
+  const handleMonthRows = React.useCallback((rows: DayRange) => {
+    monthRowsRef.current = rows;
   }, []);
+  const openCreateOnShownDay = React.useCallback(() => {
+    // Only the scrolling views report a day; one left over from before
+    // free scrolling was turned off is not on screen.
+    const scrolledTo = freeScroll ? visibleDate : null;
+    const shown = shownDays(viewMode, scrolledTo ?? focus.date, scrolledTo !== null, {
+      multiDays,
+      weekStartsOn: calendarFirstDayOfWeek,
+      calendarSystem: system,
+      monthRows: freeScroll ? monthRowsRef.current : null,
+    });
+    openCreate(newEventStart(selectedDate, shown, displayNow()));
+  }, [
+    viewMode, freeScroll, visibleDate, focus.date, multiDays, calendarFirstDayOfWeek, system, selectedDate,
+    openCreate,
+  ]);
 
   const openEditDirect = React.useCallback((event: CalendarEvent) => {
     setModalEvent(event);
@@ -842,20 +906,6 @@ export default function CalendarScreen() {
 
   const onRefresh = React.useCallback(() => refresh(), [refresh]);
 
-  // The store flips the checkbox optimistically and reverts it when the
-  // server refuses; say so instead of leaving the user guessing.
-  const handleToggleTask = React.useCallback(
-    (id: string) => {
-      toggleTaskComplete(id).catch((err: unknown) => {
-        Alert.alert(
-          t('calendar.tasks.update_error', 'Failed to update task'),
-          err instanceof Error ? err.message : undefined,
-        );
-      });
-    },
-    [toggleTaskComplete, t],
-  );
-
   const handleDeleteTask = React.useCallback(
     (id: string) => {
       const run = () => deleteTask(id).catch((err: unknown) => {
@@ -876,10 +926,11 @@ export default function CalendarScreen() {
   // time stamp (webmail's handleSaveNoteFromDetail).
   const handleSaveNoteFromDetail = React.useCallback(
     async (event: CalendarEvent, note: string) => {
-      const description = appendEventNote(event.description, note, displayNow());
+      // An HTML description gets the note as HTML and stays text/html.
+      const fields = appendEventNote(event, note, displayNow());
       try {
-        await updateEvent(event.id, { description });
-        setDetailEvent((current) => (current?.id === event.id ? { ...current, description } : current));
+        await updateEvent(event.id, fields);
+        setDetailEvent((current) => (current?.id === event.id ? { ...current, ...fields } : current));
         toast.success(t('calendar.detail.note_saved', 'Note saved'));
       } catch (err) {
         reportError(err);
@@ -896,6 +947,8 @@ export default function CalendarScreen() {
       const data: Partial<CalendarEvent> = {
         title: event.title,
         description: event.description,
+        // A copy keeps the formatted description it was made from.
+        ...(event.descriptionContentType ? { descriptionContentType: event.descriptionContentType } : {}),
         // A day later at the same wall clock in the event's own zone.
         start: addDaysToLocalDateTime(event.start, 1),
         duration: event.duration,
@@ -1022,22 +1075,30 @@ export default function CalendarScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={() => setSidebarVisible(true)}
-          hitSlop={8}
-          style={styles.headerBtn}
-          accessibilityRole="button"
-          accessibilityLabel={t('calendar.nav_open_menu', 'Open menu')}
-        >
-          <Menu size={20} color={c.text} />
-        </Pressable>
+      <View style={besideControls(styles.header)}>
+        {showBackToMonth ? (
+          <Pressable
+            onPress={backToMonth}
+            hitSlop={8}
+            style={headerLeadingButton}
+            accessibilityRole="button"
+            accessibilityLabel={t('calendar.back_to_month', 'Back to month')}
+          >
+            <ArrowLeft size={22} color={c.text} />
+          </Pressable>
+        ) : (
+          <HeaderMenuButton
+            onPress={() => setSidebarVisible(true)}
+            hitSlop={8}
+            accessibilityLabel={t('calendar.nav_open_menu', 'Open menu')}
+          />
+        )}
         <Pressable
           onPress={toggleMonthPanel}
           style={styles.titleBtn}
           hitSlop={6}
           accessibilityRole="button"
-          accessibilityLabel={monthButtonAccessibilityLabel(headerTitle(titleDate, locale, system), t)}
+          accessibilityLabel={monthButtonAccessibilityLabel(titleDate, system, locale, t)}
           accessibilityState={{ expanded: monthPanelOpen }}
         >
           <Text style={styles.headerTitle} numberOfLines={1}>
@@ -1093,8 +1154,10 @@ export default function CalendarScreen() {
             accessibilityRole="button"
             accessibilityLabel={t('calendar.events.go_to_today', 'Go to today')}
           >
-            <CalendarIcon size={26} color={c.text} strokeWidth={1.75} />
-            <Text style={styles.todayIconText}>{dayNumberLabel(displayNow(), system)}</Text>
+            <CalendarFrame size={26} color={c.text} strokeWidth={1.75} />
+            <Text style={styles.todayIconText} allowFontScaling={false}>
+              {dayNumberLabel(displayNow(), system)}
+            </Text>
           </Pressable>
           {enableCalendarTasks && (
             <Pressable
@@ -1109,6 +1172,7 @@ export default function CalendarScreen() {
           )}
         </View>
       </View>
+      <OrgAnnouncementBanner />
 
       {monthPanelOpen && (
         <MonthDropdown
@@ -1137,6 +1201,7 @@ export default function CalendarScreen() {
             onExtendStart={scrollWindow.canExtendStart ? extendWindowStart : undefined}
             onExtendEnd={scrollWindow.canExtendEnd ? extendWindowEnd : undefined}
             onVisibleDateChange={setVisibleDate}
+            onVisibleRowsChange={handleMonthRows}
             selectedDate={selectedDate}
             events={events}
             eventsByDay={eventsByDay}
@@ -1235,7 +1300,7 @@ export default function CalendarScreen() {
       </View>
 
       <CalendarFab
-        onNewEvent={() => openCreate(selectedDate)}
+        onNewEvent={openCreateOnShownDay}
         onNewTask={enableCalendarTasks ? openNewTask : undefined}
       />
 
@@ -1304,6 +1369,7 @@ export default function CalendarScreen() {
           void onRefresh();
         }}
         calendars={eventCalendars}
+        taskLists={drawerTaskLists}
         hiddenCalendarIds={hiddenCalendarIds}
         onToggle={toggleCalendarVisibility}
         onClose={() => setSidebarVisible(false)}
@@ -1386,10 +1452,7 @@ function makeStyles(c: ThemePalette) {
   container: { flex: 1, backgroundColor: c.background },
 
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
+    ...screenHeaderRow,
     gap: spacing.sm,
   },
   headerBtn: {
@@ -1412,7 +1475,7 @@ function makeStyles(c: ThemePalette) {
   // Today's date inside the calendar icon, below its rings.
   todayIconText: {
     position: 'absolute',
-    top: 15,
+    top: 18,
     left: 0,
     right: 0,
     textAlign: 'center',

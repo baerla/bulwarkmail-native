@@ -150,6 +150,24 @@ describe('contacts-store', () => {
       expect(useContactsStore.getState().contacts).toHaveLength(2);
     });
 
+    it('loads the address books with the cards when it has none, as after an account switch', async () => {
+      const order: string[] = [];
+      useContactsStore.setState({ addressBooks: [{ id: 'old', name: 'Other account' } as AddressBook] });
+      useContactsStore.getState().reset();
+      mockGetAllAddressBooks.mockImplementation(async () => { order.push('books'); return [{ id: 'ab-1', name: 'Personal' }]; });
+      mockGetAllContacts.mockImplementation(async () => { order.push('contacts'); return [card('c1')]; });
+
+      await useContactsStore.getState().fetchContacts();
+
+      expect(useContactsStore.getState().addressBooks).toEqual([{ id: 'ab-1', name: 'Personal' }]);
+      // Books first: AddressBook/get makes Stalwart mint the default book.
+      expect(order).toEqual(['books', 'contacts']);
+
+      // With books loaded, a reload of the cards leaves them alone.
+      await useContactsStore.getState().fetchContacts();
+      expect(mockGetAllAddressBooks).toHaveBeenCalledTimes(1);
+    });
+
     it('waits for an in-flight address book load before querying', async () => {
       const order: string[] = [];
       let resolveBooks: (v: unknown) => void = () => {};
@@ -224,6 +242,20 @@ describe('contacts-store', () => {
       expect(useContactsStore.getState().contacts).toHaveLength(2);
     });
 
+    // The group made through Add to group showed twice until a restart.
+    it('keeps one copy when the reload after the push brought the card in first', async () => {
+      useContactsStore.setState({ contacts: [card('c1')], addressBooks: [{ id: 'ab-1', name: 'P' }] });
+      const created = { id: 'g-new', kind: 'group', addressBookIds: { 'ab-1': true } };
+      mockCreateContact.mockImplementation(async () => {
+        useContactsStore.setState({ contacts: [card('c1'), { ...created } as any] });
+        return created;
+      });
+
+      await useContactsStore.getState().createContact({ kind: 'group' }, 'ab-1');
+
+      expect(useContactsStore.getState().contacts.map((c) => c.id)).toEqual(['c1', 'g-new']);
+    });
+
     it('routes a shared book to its account and namespaces the result', async () => {
       useContactsStore.setState({
         addressBooks: [
@@ -258,6 +290,27 @@ describe('contacts-store', () => {
       mockUpdateContact.mockResolvedValue(undefined);
       await useContactsStore.getState().updateContact('c1', { phones: null } as never);
       expect(useContactsStore.getState().contacts[0].phones).toBeUndefined();
+    });
+
+    // What the contact form sends after the first calendar link is emptied:
+    // the entries that are left, and the link now read from them (#110).
+    it('keeps the calendar entries and the links read from them in step', async () => {
+      useContactsStore.setState({ contacts: [card('c1', {
+        calendars: { a: { kind: 'calendar', uri: 'https://a' }, b: { kind: 'calendar', uri: 'https://b' } },
+        schedulingAddresses: { s: { uri: 'mailto:s@x' } },
+        calendarUri: 'https://a',
+        schedulingUri: 'mailto:s@x',
+      })] });
+      mockUpdateContact.mockResolvedValue(undefined);
+      await useContactsStore.getState().updateContact('c1', {
+        calendars: { b: { kind: 'calendar', uri: 'https://b' } }, calendarUri: 'https://b',
+        schedulingAddresses: null, schedulingUri: null,
+      } as never);
+      const stored = useContactsStore.getState().contacts[0];
+      expect(stored.calendars).toEqual({ b: { kind: 'calendar', uri: 'https://b' } });
+      expect(stored.calendarUri).toBe('https://b');
+      expect(stored).not.toHaveProperty('schedulingAddresses');
+      expect(stored).not.toHaveProperty('schedulingUri');
     });
 
     it('does not apply changes the server refused', async () => {
@@ -787,6 +840,8 @@ describe('an account switch while contacts load or save', () => {
   it('drops the previous account\'s cards that arrive after the switch', async () => {
     const old = deferred<ContactCard[]>();
     mockGetAllContacts.mockReturnValueOnce(old.promise);
+    // The old account has its books, so its card load starts at once.
+    useContactsStore.setState({ addressBooks: [{ id: 'ab-1', name: 'Personal' } as AddressBook] });
     const oldLoad = useContactsStore.getState().fetchContacts();
 
     useContactsStore.getState().reset();

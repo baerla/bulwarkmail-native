@@ -19,11 +19,13 @@ import {
   handleNotificationAction,
   matchAccountsForPush,
   parseRelayPushData,
+  PUSH_REQUEST_TIMEOUT_MS,
   pushBackgroundTask,
   selectNotifiableEmails,
   senderFaviconsAllowed,
 } from '../push-background-task';
 import type { Email } from '../../api/types';
+import { showNotificationOnce } from './native-notified-ids';
 
 describe('parseRelayPushData', () => {
   it('decodes the relay FCM data payload (all values are strings)', () => {
@@ -125,7 +127,7 @@ describe('matchAccountsForPush', () => {
 
 describe('pushBackgroundTask notifications', () => {
   const LOCAL = 'alice@mail.example.com';
-  const showNotification = vi.fn(async () => undefined);
+  const showNotification = vi.fn(showNotificationOnce);
   let emailGetAccount: string | null = null;
 
   beforeEach(async () => {
@@ -182,6 +184,24 @@ describe('pushBackgroundTask notifications', () => {
     expect(showNotification).toHaveBeenCalledWith(
       expect.objectContaining({ emailId: 'm1', accountId: LOCAL, jmapAccountId: 'team' }),
     );
+  });
+
+  it('leaves recording the notified message to the native side, which posts it once', async () => {
+    // A native side that records nothing: whatever is in the ring after the
+    // push, the push task wrote it.
+    showNotification.mockImplementationOnce(async () => true);
+
+    await pushBackgroundTask({
+      kind: 'jmap-email-push',
+      accountLabel: 'alice',
+      accountId: 'jmap-primary',
+      emailIds: JSON.stringify(['m1']),
+    });
+
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification).toHaveBeenCalledWith(expect.objectContaining({ emailId: 'm1', accountId: LOCAL }));
+    expect(await AsyncStorage.getItem(`push:notifiedIds:v1:${LOCAL}`)).toBeNull();
+    expect(await AsyncStorage.getItem(`push:lastNotifiedEmailId:v2:${LOCAL}`)).toBeNull();
   });
 
   it("shows a plain notification, not another server's message, when two logins fit the push", async () => {
@@ -268,6 +288,30 @@ describe('pushBackgroundTask notifications', () => {
     });
   });
 
+  it('shows the generic notification when a request never answers, as on a dead connection (#94)', async () => {
+    vi.useFakeTimers();
+    try {
+      (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise(() => undefined));
+      let settled = false;
+      const task = pushBackgroundTask({ kind: 'jmap-email-push', accountLabel: 'alice', accountId: 'jmap-primary', emailIds: '["m1"]' })
+        .then(() => { settled = true; });
+
+      await vi.advanceTimersByTimeAsync(PUSH_REQUEST_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      expect(showNotification).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      await task;
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      expect((showNotification.mock.calls[0] as unknown[])[0]).toMatchObject({ title: 'New email', body: 'alice', emailId: '' });
+      // The request was told to stop, so it doesn't hold the connection.
+      const init = (secureFetch as ReturnType<typeof vi.fn>).mock.calls[0][1] as { signal: AbortSignal };
+      expect(init.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('takes a method error for a failed lookup, not for "nothing new" (#1041)', async () => {
     (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => {
       if (url.endsWith('/.well-known/jmap')) {
@@ -279,6 +323,97 @@ describe('pushBackgroundTask notifications', () => {
 
     expect(showNotification).toHaveBeenCalledTimes(1);
     expect((showNotification.mock.calls[0] as unknown[])[0]).toMatchObject({ title: 'New email', emailId: '' });
+  });
+
+  describe('a push that names no message', () => {
+    const RECEIVED: Record<string, string> = { before: '2026-11-12T16:00:00Z', after: '2026-11-12T16:30:00Z' };
+    // The newest unread Inbox mail, newest first.
+    let unread: string[] = [];
+
+    beforeEach(() => {
+      unread = ['after', 'before'];
+      (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init?: { body?: string }) => {
+        if (url.endsWith('/.well-known/jmap')) {
+          return { ok: true, json: async () => ({ apiUrl: 'https://mail.example.com/jmap/', primaryAccounts: { 'urn:ietf:params:jmap:mail': 'jmap-primary' } }) };
+        }
+        const [[method, args]] = JSON.parse(init?.body ?? '{}').methodCalls;
+        const answer = method === 'Mailbox/get'
+          ? { list: [{ id: 'inbox', role: 'inbox' }] }
+          : method === 'Email/query'
+            ? { ids: unread.slice(0, args.limit) }
+            : { list: (args.ids as string[]).map((id) => ({ id, keywords: {}, subject: id, receivedAt: RECEIVED[id], from: [{ email: 'bob@example.com' }] })) };
+        return { ok: true, json: async () => ({ methodResponses: [[method, answer, '0']] }) };
+      });
+    });
+    const shown = () => showNotification.mock.calls.map((call) => ((call as unknown[])[0] as { emailId: string }).emailId);
+
+    it('notifies new mail once when two pushes for it come together', async () => {
+      const push = { kind: 'jmap-state-change', accountLabel: 'alice', changed: '{"jmap-primary":{"EmailDelivery":"s"}}' };
+
+      await Promise.all([pushBackgroundTask(push), pushBackgroundTask(push)]);
+
+      expect(shown()).toEqual(['before', 'after']);
+    });
+
+    it("does not hold one account's push behind another account's slow lookup", async () => {
+      const BOB = 'bob@other.example.com';
+      await AsyncStorage.setItem('push:accountIds:v1', JSON.stringify([LOCAL, BOB]));
+      // Both servers answer the same; Bob's login is told apart by its label.
+      await AsyncStorage.setItem('push:jmapAccountIds:v1', JSON.stringify({ [LOCAL]: 'jmap-primary', [BOB]: 'jmap-primary' }));
+      (jmapClient.getStoredCredentials as ReturnType<typeof vi.fn>).mockImplementation(async (accountId: string) => (
+        accountId === BOB
+          ? { serverUrl: 'https://other.example.com', username: 'bob', password: 'secret' }
+          : { serverUrl: 'https://mail.example.com', username: 'alice', password: 'secret' }
+      ));
+      const lookup = vi.mocked(secureFetch).getMockImplementation()!;
+      let answerAlice!: () => void;
+      const aliceAnswered = new Promise<void>((resolve) => { answerAlice = resolve; });
+      let aliceAsked!: () => void;
+      const aliceWaiting = new Promise<void>((resolve) => { aliceAsked = resolve; });
+      (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init?: { body?: string }) => {
+        const [[method] = []] = JSON.parse(init?.body ?? '{}').methodCalls ?? [];
+        if (url.startsWith('https://mail.example.com') && method === 'Email/query') {
+          aliceAsked();
+          await aliceAnswered;
+        }
+        return lookup(url, init);
+      });
+
+      const alice = pushBackgroundTask({ kind: 'jmap-state-change', accountLabel: 'alice', changed: '{"jmap-primary":{"EmailDelivery":"s"}}' });
+      await aliceWaiting;
+      const bob = pushBackgroundTask({ kind: 'jmap-state-change', accountLabel: 'bob', changed: '{"jmap-primary":{"EmailDelivery":"s"}}' });
+      // Bob's task ends while Alice's server has not answered yet; held
+      // behind Alice, it would still be waiting a second later.
+      const bobFirst = await Promise.race([
+        bob.then(() => 'bob done'),
+        new Promise<string>((resolve) => { setTimeout(() => resolve('bob still waiting'), 1000); }),
+      ]);
+      answerAlice();
+      await Promise.all([alice, bob]);
+
+      expect(bobFirst).toBe('bob done');
+      const accounts = showNotification.mock.calls.map((call) => ((call as unknown[])[0] as { accountId: string }).accountId);
+      expect(accounts).toEqual([BOB, BOB, LOCAL, LOCAL]);
+    });
+
+    it('a push whose lookup fails does not hold up the next one', async () => {
+      const lookup = vi.mocked(secureFetch).getMockImplementation()!;
+      let queries = 0;
+      (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init?: { body?: string }) => {
+        const [[method] = []] = JSON.parse(init?.body ?? '{}').methodCalls ?? [];
+        if (method === 'Email/query' && queries++ === 0) {
+          return { ok: true, json: async () => ({ methodResponses: [['error', { type: 'serverFail' }, '0']] }) };
+        }
+        return lookup(url, init);
+      });
+      const push = { kind: 'jmap-state-change', accountLabel: 'alice', changed: '{"jmap-primary":{"EmailDelivery":"s"}}' };
+
+      await Promise.all([pushBackgroundTask(push), pushBackgroundTask(push)]);
+
+      // The first says that something came; the second names it.
+      const ids = showNotification.mock.calls.map((call) => ((call as unknown[])[0] as { notificationId: string }).notificationId);
+      expect(ids).toEqual([`mail-unknown:${LOCAL}`, 'mail:before', 'mail:after']);
+    });
   });
 
   it('stays quiet when the lookup worked and found nothing new', async () => {
@@ -513,6 +648,133 @@ describe('pushBackgroundTask notifications', () => {
     expect(postCalls[0].methodCalls[0][0]).toBe('Mailbox/get');
     expect(postCalls[0].methodCalls[0][1].accountId).toBe('shared');
   });
+  describe('Archive and Copy code', () => {
+    const WEBMAIL = 'https://webmail.example.com';
+    const session = {
+      apiUrl: 'https://mail.example.com/jmap/',
+      primaryAccounts: { 'urn:ietf:params:jmap:mail': 'jmap-primary' },
+      accounts: { 'jmap-primary': {} },
+    };
+
+    async function turnArchivingOff() {
+      await AsyncStorage.setItem('account-registry', JSON.stringify({
+        state: { accounts: [{ id: LOCAL, username: 'alice', serverUrl: 'https://mail.example.com', webmailUrl: WEBMAIL }] },
+      }));
+      await AsyncStorage.setItem('org-policy-cache', JSON.stringify({
+        state: {
+          byAccount: {
+            [LOCAL]: {
+              policy: { restrictions: {}, features: { archiveActionEnabled: false }, defaults: {}, themePolicy: {}, scopes: [] },
+              partial: false,
+              fetchedAt: 1,
+              webmailUrl: WEBMAIL,
+            },
+          },
+        },
+        version: 0,
+      }));
+    }
+
+    function serveEmail(email: Record<string, unknown>) {
+      (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) => ({
+        ok: true,
+        json: async () => (url.endsWith('/.well-known/jmap')
+          ? session
+          : { methodResponses: [['Email/get', { list: [{ id: 'm1', threadId: 't1', keywords: {}, from: [{ email: 'bob@example.com' }], ...email }] }, '0']] }),
+      }));
+    }
+
+    const push = { kind: 'jmap-email-push', accountLabel: 'alice', accountId: 'jmap-primary', emailIds: JSON.stringify(['m1']) };
+
+    it('offers Archive unless the organisation turned archiving off', async () => {
+      serveEmail({ subject: 'Hello' });
+      await pushBackgroundTask(push);
+      expect(showNotification).toHaveBeenLastCalledWith(expect.objectContaining({ emailId: 'm1', archiveLabel: 'Archive' }));
+
+      await turnArchivingOff();
+      await AsyncStorage.removeItem('push:notifiedIds:v1:' + LOCAL);
+      await AsyncStorage.removeItem('push:lastNotifiedEmailId:v2:' + LOCAL);
+      await pushBackgroundTask(push);
+      expect(showNotification).toHaveBeenCalledTimes(2);
+      expect((showNotification.mock.calls[1] as unknown[])[0]).not.toHaveProperty('archiveLabel', 'Archive');
+    });
+
+    it('offers to copy the code of a fresh sign-in mail, unless verification codes are hidden', async () => {
+      serveEmail({ subject: 'Your verification code is 482913', receivedAt: new Date().toISOString() });
+      await pushBackgroundTask(push);
+      expect(showNotification).toHaveBeenLastCalledWith(expect.objectContaining({
+        verificationCode: '482913',
+        copyCodeLabel: 'Copy code 482913',
+        codeCopiedLabel: 'Code copied',
+      }));
+
+      await AsyncStorage.setItem('webmail:settings:v1', JSON.stringify({ showVerificationCodes: false }));
+      await AsyncStorage.removeItem('push:notifiedIds:v1:' + LOCAL);
+      await AsyncStorage.removeItem('push:lastNotifiedEmailId:v2:' + LOCAL);
+      await pushBackgroundTask(push);
+      expect((showNotification.mock.calls[1] as unknown[])[0]).not.toHaveProperty('verificationCode');
+    });
+
+    it('offers no code for mail without one', async () => {
+      serveEmail({ subject: 'Lunch on Friday?', preview: 'Room 4821 at noon', receivedAt: new Date().toISOString() });
+      await pushBackgroundTask(push);
+      expect((showNotification.mock.calls[0] as unknown[])[0]).not.toHaveProperty('verificationCode');
+    });
+
+    function serveArchive(mailboxes: unknown[], postCalls: any[]) {
+      (secureFetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, opts?: any) => {
+        const body = opts?.body ? JSON.parse(opts.body) : null;
+        if (body) postCalls.push(body);
+        const methods = (body?.methodCalls ?? []).map((c: unknown[]) => c[0]);
+        return {
+          ok: true,
+          json: async () => (url.endsWith('/.well-known/jmap')
+            ? session
+            : methods[0] === 'Mailbox/get'
+              ? {
+                methodResponses: [
+                  ['Mailbox/get', { list: mailboxes }, 'm'],
+                  ['Email/get', { list: [{ id: 'm1', mailboxIds: { inbox: true }, receivedAt: '2026-11-03T10:00:00Z' }] }, 'e'],
+                ],
+              }
+              : {
+                methodResponses: [
+                  ...(methods[0] === 'Mailbox/set' ? [['Mailbox/set', { created: { archive: { id: 'new-archive' } } }, 'folders']] : []),
+                  ['Email/set', { updated: { m1: null } }, 'write'],
+                ],
+              }),
+        };
+      });
+    }
+
+    it('handles the archive action by moving the message to the Archive folder', async () => {
+      const postCalls: any[] = [];
+      serveArchive([{ id: 'inbox', name: 'Inbox', role: 'inbox' }, { id: 'arch', name: 'Archive', role: 'archive' }], postCalls);
+      await handleNotificationAction({ action: 'archive', emailId: 'm1', accountId: LOCAL });
+      expect(postCalls).toHaveLength(2);
+      expect(postCalls[1].methodCalls).toEqual([
+        ['Email/set', { accountId: 'jmap-primary', update: { m1: { mailboxIds: { arch: true } } } }, 'write'],
+      ]);
+    });
+
+    it('makes the Archive folder for the archive action where the account has none', async () => {
+      const postCalls: any[] = [];
+      serveArchive([{ id: 'inbox', name: 'Inbox', role: 'inbox' }], postCalls);
+      await handleNotificationAction({ action: 'archive', emailId: 'm1', accountId: LOCAL });
+      expect(postCalls[1].methodCalls).toEqual([
+        ['Mailbox/set', { accountId: 'jmap-primary', create: { archive: { name: 'Archive', parentId: null, role: 'archive' } } }, 'folders'],
+        ['Email/set', { accountId: 'jmap-primary', update: { m1: { mailboxIds: { '#archive': true } } } }, 'write'],
+      ]);
+    });
+
+    it('does not archive once the organisation turned archiving off', async () => {
+      await turnArchivingOff();
+      const postCalls: any[] = [];
+      serveArchive([{ id: 'arch', name: 'Archive', role: 'archive' }], postCalls);
+      await handleNotificationAction({ action: 'archive', emailId: 'm1', accountId: LOCAL });
+      expect(postCalls).toHaveLength(0);
+    });
+  });
 });
 
 describe('pushes for device sync (#34)', () => {
@@ -588,8 +850,9 @@ describe('pushes for device sync (#34)', () => {
     [STATE, '{"c":5}', true],
     // Mail types anywhere in the map.
     [STATE, '{"c":{"EmailDelivery":"s"}}', true],
-    [STATE, '{"c":{"Email":"s"}}', true],
+    [STATE, '{"c":{"Email":"s","EmailDelivery":"d"}}', true],
     [STATE, '{"c":{"Mailbox":"s"}}', true],
+    [STATE, '{"c":{"Email":"s"},"team":{"EmailDelivery":"d"}}', true],
     [STATE, '{"c":{"ContactCard":"s1"},"team":{"EmailDelivery":"s2"}}', true],
     // Only a StateChange can say it carries no mail.
     [undefined, '{"c":{"ContactCard":"s"}}', true],
@@ -601,6 +864,10 @@ describe('pushes for device sync (#34)', () => {
     [STATE, '{"c":{"ContactCard":"s"},"team":{}}', false],
     [STATE, '{"elsewhere":{"ContactCard":"s"}}', false],
     [STATE, '{"c":{"Thread":"t1","ContactCard":"s1"}}', false],
+    // Email without EmailDelivery: mail read, moved or deleted (#96).
+    [STATE, '{"c":{"Email":"s"}}', false],
+    [STATE, '{"c":{"Email":"s1","Mailbox":"s2","Thread":"t1"}}', false],
+    [STATE, '{"c":{"ContactCard":"s1"},"team":{"Email":"s2"}}', false],
   ];
 
   it('reads a push the same way as the native router', () => {
@@ -623,11 +890,12 @@ describe('pushes for device sync (#34)', () => {
     }
   });
 
-  it('takes an Email or Mailbox change for possible mail, as a subscription from an older build sends it', () => {
-    expect(carriesNoMail(parseRelayPushData(stateChange({ a: { Email: 's1', Mailbox: 's2' } })))).toBe(false);
-    expect(carriesNoMail(parseRelayPushData(stateChange({ a: { Email: 's1' } })))).toBe(false);
+  it('takes a Mailbox change for possible mail, as a subscription from an older build sends it', () => {
     expect(carriesNoMail(parseRelayPushData(stateChange({ a: { Mailbox: 's1' } })))).toBe(false);
-    expect(carriesNoMail(parseRelayPushData(stateChange({ a: { CalendarEvent: 'e1' }, b: { Email: 's1' } })))).toBe(false);
+    expect(carriesNoMail(parseRelayPushData(stateChange({ a: { Email: 's1', EmailDelivery: 'd1', Mailbox: 's2' } })))).toBe(false);
+    // Email without EmailDelivery is a change to mail already there (#96).
+    expect(carriesNoMail(parseRelayPushData(stateChange({ a: { Email: 's1', Mailbox: 's2' } })))).toBe(true);
+    expect(carriesNoMail(parseRelayPushData(stateChange({ a: { CalendarEvent: 'e1' }, b: { Email: 's1' } })))).toBe(true);
     // Types that are neither mail nor device sync say nothing about mail.
     expect(carriesNoMail(parseRelayPushData(stateChange({ a: { Thread: 't1', ContactCard: 's1' } })))).toBe(true);
   });
@@ -654,7 +922,7 @@ describe('pushes for device sync (#34)', () => {
       return { ok: true, json: async () => ({ methodResponses: [[name, body, '0']] }) };
     });
 
-    await pushBackgroundTask(stateChange({ 'jmap-primary': { Email: 's1', Mailbox: 's2' } }));
+    await pushBackgroundTask(stateChange({ 'jmap-primary': { Email: 's1', EmailDelivery: 'd1', Mailbox: 's2' } }));
 
     expect(showNotification).toHaveBeenCalledWith(expect.objectContaining({ emailId: 'm1', accountId: LOCAL }));
   });

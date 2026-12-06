@@ -6,14 +6,33 @@
 // holds its own credentials, so it calls the JMAP endpoint directly with the
 // `urn:stalwart:jmap` capability in `using`.
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { jmapClient } from './jmap-client';
 import { CAPABILITIES } from './types';
 import { generateAccountId } from '../lib/account-utils';
 
-const STALWART_CAPABILITY = 'urn:stalwart:jmap';
-const STALWART_USING = [CAPABILITIES.CORE, STALWART_CAPABILITY];
+// The account-management extension: Stalwart's, or Inbuxa's registry, which
+// takes the same x:* methods (webmail lib/stalwart/management-capability.ts).
+const MANAGEMENT_CAPABILITIES = ['urn:stalwart:jmap', 'urn:inbuxa:jmap:registry'] as const;
+export type ManagementCapability = typeof MANAGEMENT_CAPABILITIES[number];
 
-export type EncryptionType = 'Disabled' | 'Aes128' | 'Aes256';
+/** The management capability the signed-in account lists, or null. */
+export function getManagementCapability(): ManagementCapability | null {
+  return MANAGEMENT_CAPABILITIES.find((capability) => jmapClient.hasAccountCapability(capability)) ?? null;
+}
+
+/**
+ * Encryption at rest as the server names it. 0.16, 1.0.0 and 1.0.1 have a
+ * cipher per account (`Aes128`, `Aes256`); 1.0.2 has none and calls it
+ * `Enabled` (and switched every account to `Disabled` on the upgrade).
+ */
+export type EncryptionType = 'Disabled' | 'Aes128' | 'Aes256' | 'Enabled';
+
+/**
+ * Which of the two forms the server takes: `cipher` (0.16 to 1.0.1),
+ * `enabled` (1.0.2+), or null while nothing has told yet.
+ */
+export type EncryptionDialect = 'cipher' | 'enabled' | null;
 
 export interface AppCredentialInfo {
   id: string;
@@ -40,9 +59,21 @@ export interface AuthInfo {
 
 export interface CryptoInfo {
   type: EncryptionType;
+  /**
+   * Told by the setting's own form, or while it is off by the discovery
+   * document's Stalwart scopes (1.0.3+); null when neither tells.
+   */
+  dialect: EncryptionDialect;
   publicKeyId: string | null;
   encryptOnAppend: boolean;
   allowSpamTraining: boolean;
+  /** 1.0.2's `headerProtection`, kept as read so a save doesn't reset it. */
+  headerProtection?: unknown;
+  /**
+   * It was on when this phone last read it and is off now, and not by a
+   * change made here: a server update to 1.0.2 does that.
+   */
+  turnedOffOnServer?: boolean;
 }
 
 export interface PublicKeyInfo {
@@ -53,6 +84,8 @@ export interface PublicKeyInfo {
   expiresAt: string | null;
   // Key material (PEM / armored). Only returned by some server versions.
   key?: string;
+  /** Stalwart 1.0.2+ reads the key's options back (`authenticatedEncryption`). */
+  hasKeyOptions?: boolean;
 }
 
 export interface PublicKeyInput {
@@ -71,23 +104,26 @@ export interface PrincipalInfo {
 
 type MethodResponse = [string, Record<string, any>, string];
 
-// True once a live session advertises Stalwart's JMAP extension. Without it
-// none of the x:* methods exist, so the screen shows a "not available" notice.
-// Stalwart lists `urn:stalwart:jmap` only under the account's
-// `accountCapabilities` (verified on 0.16.19), never at session level, so the
-// account-level map is what has to be checked (native #47).
+// True once a live session advertises Stalwart's JMAP extension (or Inbuxa's
+// registry). Without it none of the x:* methods exist, so the screen shows a
+// "not available" notice. Stalwart lists `urn:stalwart:jmap` only under the
+// account's `accountCapabilities` (verified on 0.16.19), never at session
+// level, so the account-level map is what has to be checked (native #47).
 export function isStalwartSupported(): boolean {
   const session = jmapClient.currentSession;
   if (!session || !jmapClient.isConnected) return false;
-  return jmapClient.hasAccountCapability(STALWART_CAPABILITY);
+  return getManagementCapability() !== null;
 }
 
 /**
- * The server refused an x:* method to this sign-in. Stalwart 1.0 gives the
- * account's own settings (password, two-factor, app passwords, API keys,
- * encryption) only to first-party clients; a token from the client the app
- * registers itself reaches mail, contacts, calendars and files, and every
- * x:* call answers `forbidden`. Basic auth and 0.16 tokens are not limited.
+ * The server refused an x:* method to this sign-in. Stalwart 1.0.0 to 1.0.2
+ * give the account's own settings (password, two-factor, app passwords, API
+ * keys, encryption) only to first-party clients. 1.0.3 has none and gives
+ * them by scope: `security` (password, two-factor, app passwords, API keys,
+ * grants), `settings` (account settings, public keys, masked addresses) or
+ * `full` (everything). A token without them reaches mail, contacts,
+ * calendars and files, and every x:* call answers `forbidden`. Basic auth
+ * and 0.16 tokens are not limited.
  */
 export class AccountSecurityForbiddenError extends Error {
   constructor(message: string) {
@@ -98,13 +134,58 @@ export class AccountSecurityForbiddenError extends Error {
 
 /**
  * Signed in to Stalwart 1.0 through the client the app registered itself,
- * whose tokens reach no x:* object: the session then lists no Stalwart
- * extension either (checked on 1.0.0), which is not the same as a server
- * without it. Stalwart's registered client ids are `swc1.` sealed ids.
+ * with a token that reaches no x:* object: on 1.0.0 to 1.0.2 any such
+ * token, on 1.0.3+ one without the `security`, `settings` or `full` scope
+ * (a grant from before the upgrade). The session then lists no Stalwart
+ * extension either (checked on 1.0.0; 1.0.3 lists it only to tokens with
+ * one of those scopes), which is not the same as a server without it.
+ * Stalwart's registered client ids are `swc1.` sealed ids.
  */
 export function isLimitedStalwartSignIn(): boolean {
   const clientId = jmapClient.oauthClientId;
   return !!clientId && clientId.startsWith('swc1.') && !isStalwartSupported() && !!jmapClient.currentSession;
+}
+
+const STALWART_SECURITY_SCOPE = 'urn:stalwart:oauth:scope:security';
+
+/**
+ * Does the server give these settings to a sign-in that asks for them?
+ * Stalwart 1.0.3+ does, through the `security` scope it lists in its
+ * discovery document; a grant from before the upgrade keeps its data-only
+ * scopes, and signing in again gets a new one.
+ */
+export async function serverOffersSecurityScope(): Promise<boolean> {
+  const serverUrl = jmapClient.serverUrl;
+  if (!serverUrl) return false;
+  try {
+    const { discoverOAuthMetadata } = await import('../lib/oauth-native');
+    const metadata = await discoverOAuthMetadata(serverUrl);
+    return !!metadata?.scopes_supported?.includes(STALWART_SECURITY_SCOPE);
+  } catch {
+    return false;
+  }
+}
+
+const STALWART_SCOPE_PREFIX = 'urn:stalwart:oauth:scope:';
+
+/**
+ * Is the server Stalwart 1.0.3 or later? Its discovery document lists
+ * Stalwart's own scopes (`urn:stalwart:oauth:scope:security` and the
+ * like), which 0.16 and 1.0.0 to 1.0.2 don't. Encryption at rest reads back
+ * `Disabled` the same on all of them, so this is what tells 1.0.3+ (no
+ * cipher, only `Enabled`) apart while it is off and no key says so. 1.0.2
+ * stays unknown here; a save there finds out (updateEncryptionAtRest).
+ */
+async function serverListsStalwartScopes(): Promise<boolean> {
+  const serverUrl = jmapClient.serverUrl;
+  if (!serverUrl) return false;
+  try {
+    const { discoverOAuthMetadata } = await import('../lib/oauth-native');
+    const metadata = await discoverOAuthMetadata(serverUrl);
+    return !!metadata?.scopes_supported?.some((s) => typeof s === 'string' && s.startsWith(STALWART_SCOPE_PREFIX));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -137,8 +218,9 @@ function resultFor<T = Record<string, any>>(responses: MethodResponse[], callId:
   return match[1] as T;
 }
 
-async function send(methodCalls: [string, Record<string, unknown>, string][]): Promise<MethodResponse[]> {
-  const res = await jmapClient.request(methodCalls, STALWART_USING);
+/** An x:* request with the account's management capability (also masked-email.ts). */
+export async function send(methodCalls: [string, Record<string, unknown>, string][]): Promise<MethodResponse[]> {
+  const res = await jmapClient.request(methodCalls, [CAPABILITIES.CORE, getManagementCapability() ?? 'urn:stalwart:jmap']);
   return res.methodResponses as MethodResponse[];
 }
 
@@ -172,8 +254,39 @@ function buildCreateBody(input: AppCredentialInput): Record<string, unknown> {
 function extractEncryptionType(raw: unknown): EncryptionType {
   if (!raw || typeof raw !== 'object') return 'Disabled';
   const type = (raw as { ['@type']?: string })['@type'];
-  if (type === 'Aes128' || type === 'Aes256') return type;
+  if (type === 'Aes128' || type === 'Aes256' || type === 'Enabled') return type;
   return 'Disabled';
+}
+
+/**
+ * The form a save must use: what the setting says, else what the public
+ * keys say (1.0.2 reads back `authenticatedEncryption` on every key), else
+ * null, and the save finds out (updateEncryptionAtRest).
+ */
+export function encryptionDialect(info: Pick<CryptoInfo, 'dialect'>, keys: PublicKeyInfo[]): EncryptionDialect {
+  if (info.dialect) return info.dialect;
+  return keys.some((k) => k.hasKeyOptions) ? 'enabled' : null;
+}
+
+// Per account: encryption at rest was on when last read here, so that an
+// upgrade switching it off can be told (CryptoInfo.turnedOffOnServer).
+const ENCRYPTION_ON_KEY = 'bulwark.encryptionAtRest.wasOn:';
+
+function encryptionMemoryKey(): string | null {
+  const username = jmapClient.username;
+  const serverUrl = jmapClient.serverUrl;
+  return username && serverUrl ? `${ENCRYPTION_ON_KEY}${generateAccountId(username, serverUrl)}` : null;
+}
+
+async function rememberEncryptionOn(on: boolean): Promise<void> {
+  const key = encryptionMemoryKey();
+  if (!key) return;
+  try {
+    if (on) await AsyncStorage.setItem(key, '1');
+    else await AsyncStorage.removeItem(key);
+  } catch {
+    // only a hint
+  }
 }
 
 // ── Reads ─────────────────────────────────────────────────
@@ -237,50 +350,92 @@ export async function fetchCryptoInfo(): Promise<CryptoInfo> {
     publicKey?: string | null;
     encryptOnAppend?: boolean;
     allowSpamTraining?: boolean;
+    headerProtection?: unknown;
   };
+  const type = extractEncryptionType(result.list?.[0]?.encryptionAtRest);
+  let turnedOffOnServer = false;
+  const memoryKey = encryptionMemoryKey();
+  if (type === 'Disabled') {
+    if (memoryKey) turnedOffOnServer = (await AsyncStorage.getItem(memoryKey).catch(() => null)) === '1';
+  } else {
+    await rememberEncryptionOn(true);
+  }
+  let dialect: EncryptionDialect = type === 'Enabled' ? 'enabled' : type === 'Disabled' ? null : 'cipher';
+  if (dialect === null && (await serverListsStalwartScopes())) dialect = 'enabled';
   return {
-    type: extractEncryptionType(result.list?.[0]?.encryptionAtRest),
+    type,
+    dialect,
     publicKeyId: typeof raw.publicKey === 'string' ? raw.publicKey : null,
     encryptOnAppend: raw.encryptOnAppend === true,
     allowSpamTraining: raw.allowSpamTraining === true,
+    ...(raw.headerProtection !== undefined ? { headerProtection: raw.headerProtection } : {}),
+    ...(turnedOffOnServer ? { turnedOffOnServer } : {}),
   };
 }
 
-/**
- * Configure Stalwart's encryption at rest (`x:AccountSettings/set`
- * `encryptionAtRest`). `Aes128`/`Aes256` need a public key id from
- * {@link fetchPublicKeys}; `encryptOnAppend` also encrypts mail the user
- * files (imported or appended over IMAP), `allowSpamTraining` lets the
- * classifier read a message before it is encrypted. Since Stalwart 1.0.1
- * JMAP drafts (`$draft`) and the Sent copy of a JMAP submission are stored
- * unencrypted, so they stay editable and go out readable; 0.16 and 1.0.0
- * encrypted those too.
- */
-export async function updateEncryptionAtRest(input: {
-  type: EncryptionType;
-  publicKeyId?: string | null;
-  encryptOnAppend?: boolean;
-  allowSpamTraining?: boolean;
-}): Promise<void> {
+async function setEncryptionAtRest(payload: Record<string, unknown>): Promise<void> {
   const accountId = jmapClient.accountId;
-  let payload: Record<string, unknown>;
-  if (input.type === 'Disabled') {
-    payload = { '@type': 'Disabled' };
-  } else {
-    if (!input.publicKeyId) throw new Error('A public key is required to enable encryption');
-    payload = {
-      '@type': input.type,
-      publicKey: input.publicKeyId,
-      encryptOnAppend: input.encryptOnAppend ?? false,
-      allowSpamTraining: input.allowSpamTraining ?? false,
-    };
-  }
   const responses = await send([
     ['x:AccountSettings/set', { accountId, update: { singleton: { encryptionAtRest: payload } } }, '0'],
   ]);
   const result = resultFor<{ notUpdated?: Record<string, { description?: string; type?: string }> }>(responses, '0');
   const failure = result.notUpdated?.singleton;
   if (failure) throw new Error(failure.description || failure.type || 'Failed to update encryption settings');
+}
+
+/**
+ * Configure Stalwart's encryption at rest (`x:AccountSettings/set`
+ * `encryptionAtRest`). Turning it on needs a public key id from
+ * {@link fetchPublicKeys}; `encryptOnAppend` also encrypts mail the user
+ * files (imported or appended over IMAP), `allowSpamTraining` lets the
+ * classifier read a message before it is encrypted. Since Stalwart 1.0.1
+ * JMAP drafts (`$draft`) and the Sent copy of a JMAP submission are stored
+ * unencrypted, so they stay editable and go out readable; 0.16 and 1.0.0
+ * encrypted those too.
+ *
+ * `Aes128`/`Aes256` is the form of 0.16 to 1.0.1, `Enabled` that of 1.0.2+.
+ * Where the form isn't known (`dialect` null), a refused cipher is tried
+ * again as `Enabled`, and the first refusal is reported if that fails too.
+ */
+export async function updateEncryptionAtRest(input: {
+  type: EncryptionType;
+  publicKeyId?: string | null;
+  encryptOnAppend?: boolean;
+  allowSpamTraining?: boolean;
+  headerProtection?: unknown;
+  dialect?: EncryptionDialect;
+}): Promise<void> {
+  if (input.type === 'Disabled') {
+    await setEncryptionAtRest({ '@type': 'Disabled' });
+    await rememberEncryptionOn(false);
+    return;
+  }
+  if (!input.publicKeyId) throw new Error('A public key is required to enable encryption');
+  const settings = {
+    publicKey: input.publicKeyId,
+    encryptOnAppend: input.encryptOnAppend ?? false,
+    allowSpamTraining: input.allowSpamTraining ?? false,
+  };
+  const enabled = {
+    '@type': 'Enabled',
+    ...settings,
+    ...(input.headerProtection !== undefined ? { headerProtection: input.headerProtection } : {}),
+  };
+  if (input.type === 'Enabled' || input.dialect === 'enabled') {
+    await setEncryptionAtRest(enabled);
+  } else {
+    try {
+      await setEncryptionAtRest({ '@type': input.type, ...settings });
+    } catch (err) {
+      if (input.dialect === 'cipher' || err instanceof AccountSecurityForbiddenError) throw err;
+      try {
+        await setEncryptionAtRest(enabled);
+      } catch {
+        throw err;
+      }
+    }
+  }
+  await rememberEncryptionOn(true);
 }
 
 function publicKeyFromResult(raw: Record<string, unknown>): PublicKeyInfo {
@@ -295,6 +450,9 @@ function publicKeyFromResult(raw: Record<string, unknown>): PublicKeyInfo {
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : null,
     expiresAt: typeof raw.expiresAt === 'string' ? raw.expiresAt : null,
     key: typeof raw.key === 'string' ? raw.key : undefined,
+    ...(typeof raw.authenticatedEncryption === 'boolean' || typeof raw.strictKeyWrapEncoding === 'boolean'
+      ? { hasKeyOptions: true }
+      : {}),
   };
 }
 
@@ -309,20 +467,34 @@ export async function fetchPublicKeys(): Promise<PublicKeyInfo[]> {
   return (got.list ?? []).map(publicKeyFromResult);
 }
 
+/**
+ * Adds an S/MIME certificate or PGP key. Stalwart 1.0.2+ reads the
+ * addresses and the expiry from the key itself and refuses a create that
+ * sets them ("Cannot modify server set property"); 0.16 and 1.0.1 take them
+ * and default to none. So they go along only when the caller has them, and
+ * a create the server refuses for them is sent again without them.
+ */
 export async function createPublicKey(input: PublicKeyInput): Promise<string> {
   const accountId = jmapClient.accountId;
   const tmpId = 'new';
-  const payload: Record<string, unknown> = {
-    description: input.description,
-    key: input.key,
-    emailAddresses: ipsToMap(input.emailAddresses) ?? {},
+  const base: Record<string, unknown> = { description: input.description, key: input.key };
+  const extra: Record<string, unknown> = {};
+  const addresses = ipsToMap(input.emailAddresses);
+  if (addresses) extra.emailAddresses = addresses;
+  if (input.expiresAt) extra.expiresAt = input.expiresAt;
+
+  const attempt = async (payload: Record<string, unknown>) => {
+    const responses = await send([['x:PublicKey/set', { accountId, create: { [tmpId]: payload } }, '0']]);
+    return resultFor<{
+      created?: Record<string, { id: string }>;
+      notCreated?: Record<string, { type?: string; description?: string }>;
+    }>(responses, '0');
   };
-  if (input.expiresAt) payload.expiresAt = input.expiresAt;
-  const responses = await send([['x:PublicKey/set', { accountId, create: { [tmpId]: payload } }, '0']]);
-  const result = resultFor<{
-    created?: Record<string, { id: string }>;
-    notCreated?: Record<string, { type?: string; description?: string }>;
-  }>(responses, '0');
+  let result = await attempt({ ...base, ...extra });
+  const refused = result.notCreated?.[tmpId];
+  if (refused && Object.keys(extra).length && /server set property/i.test(refused.description ?? '')) {
+    result = await attempt(base);
+  }
   const notCreated = result.notCreated?.[tmpId];
   if (notCreated) throw new Error(notCreated.description || notCreated.type || 'Failed to add public key');
   const created = result.created?.[tmpId];

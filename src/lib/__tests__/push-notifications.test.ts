@@ -16,6 +16,7 @@ vi.mock('react-native', () => {
       BulwarkFcm: {
         getToken: vi.fn(async () => 'fcm-token-xyz'),
         deleteToken: vi.fn(async () => undefined),
+        forgetNotifiedIds: vi.fn(async () => undefined),
       },
       BulwarkUnifiedPush: {
         getDistributors: vi.fn(async () => ['io.heckel.ntfy']),
@@ -61,13 +62,13 @@ const { DETACHED, SYNC_SESSION } = vi.hoisted(() => {
     SYNC_SESSION,
     DETACHED: {
       loaded: true,
-      types: ['EmailDelivery'] as string[],
+      types: ['EmailDelivery', 'Email'] as string[],
       deviceClientId: null as string | null,
       // The subscription's expiry, and what an update of it settles on.
       expires: null as string | null,
       settles: null as string | null,
-      // Every subscription of the account, for a listing with ids: null, and
-      // whether that listing fails.
+      // Every subscription of the account, for a listing through its own
+      // client (listingOwnAccount), and whether that listing fails.
       all: [] as Array<{ id: string; deviceClientId?: string }>,
       listFails: false,
       log: [] as unknown[],
@@ -101,10 +102,6 @@ vi.mock('../../api/jmap-client', () => ({
     async request(calls: Array<[string, Record<string, any>, string]>) {
       const methodResponses = calls.map(([name, args, id]) => {
         DETACHED.log.push([name, args]);
-        if (name === 'PushSubscription/get' && args.ids === null) {
-          if (DETACHED.listFails) throw new Error('network down');
-          return [name, { list: DETACHED.all }, id];
-        }
         if (args.destroy) return [name, { destroyed: args.destroy }, id];
         if (name === 'PushSubscription/get') {
           const listed = {
@@ -144,6 +141,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   setupPushNotifications,
   deviceClientIdKey,
+  getStoredPushTransport,
+  setStoredPushTransport,
   disablePushForAccount,
   enablePushFromSettings,
   forgetPushServerState,
@@ -210,6 +209,9 @@ const listMock = listPushSubscriptions as ReturnType<typeof vi.fn>;
 const createMock = createPushSubscription as ReturnType<typeof vi.fn>;
 const updateMock = updatePushSubscription as ReturnType<typeof vi.fn>;
 const SUB_KEY = 'push:subscriptionId:v2:' + ACCOUNT_ID;
+// Set where the empty push types were tried before (#169), so a subscription
+// that has EmailDelivery is one a server before 1.0.3 filled in, and is kept.
+const EMPTY_TYPES_TRIED_KEY = 'push:emptyTypesTried:v1:' + ACCOUNT_ID;
 
 function sub(id: string, deviceClientId: string) {
   return { id, deviceClientId, expires: new Date(Date.now() + 86400000).toISOString(), types: ['Email'] };
@@ -295,10 +297,10 @@ describe('setupPushNotifications subscription shape', () => {
     installFetch({});
   });
 
-  it('subscribes to EmailDelivery only', async () => {
+  it('subscribes to EmailDelivery and Email on Android', async () => {
     await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(createMock).toHaveBeenCalledTimes(1);
-    expect(createMock.mock.calls[0][0].types).toEqual(['EmailDelivery']);
+    expect(createMock.mock.calls[0][0].types).toEqual(['EmailDelivery', 'Email']);
     expect(createMock.mock.calls[0][0].emailPush).toBeUndefined();
   });
 
@@ -332,13 +334,13 @@ describe('setupPushNotifications subscription shape', () => {
     expect(result.subscriptionId).toBe('existing');
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock).toHaveBeenCalledTimes(1);
-    expect(updateMock.mock.calls[0][1].types).toEqual(['EmailDelivery']);
+    expect(updateMock.mock.calls[0][1].types).toEqual(['EmailDelivery', 'Email']);
   });
 
   it('leaves a healthy subscription alone', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
     listMock.mockResolvedValue([
-      { id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 80 * 86400000).toISOString(), types: ['EmailDelivery'] },
+      { id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 80 * 86400000).toISOString(), types: ['EmailDelivery', 'Email'] },
     ]);
     await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(updateMock).not.toHaveBeenCalled();
@@ -350,12 +352,13 @@ describe('setupPushNotifications subscription shape', () => {
       capabilities: { 'urn:ietf:params:jmap:emailpush': {} },
     };
     await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
     listMock.mockResolvedValue([
       {
         id: 'existing',
         deviceClientId: OUR_DCID,
         expires: new Date(Date.now() + 80 * 86400000).toISOString(),
-        types: ['EmailDelivery'],
+        types: ['EmailDelivery', 'Email'],
         // As the server echoes it back: same content, its own key order.
         emailPush: {
           'jmap-primary': {
@@ -376,12 +379,13 @@ describe('setupPushNotifications subscription shape', () => {
       capabilities: { 'urn:ietf:params:jmap:emailpush': {} },
     };
     await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
     listMock.mockResolvedValue([
       {
         id: 'existing',
         deviceClientId: OUR_DCID,
         expires: new Date(Date.now() + 80 * 86400000).toISOString(),
-        types: ['EmailDelivery'],
+        types: ['EmailDelivery', 'Email'],
         emailPush: {
           'jmap-primary': {
             filter: { operator: 'AND', conditions: [{ notKeyword: '$junk' }, { inMailboxOtherThan: ['old-junk'] }] },
@@ -401,7 +405,7 @@ describe('setupPushNotifications subscription shape', () => {
   it('forceRecreate destroys the recorded subscription and creates a new one', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
     listMock.mockResolvedValue([
-      { id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 80 * 86400000).toISOString(), types: ['EmailDelivery'] },
+      { id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 80 * 86400000).toISOString(), types: ['EmailDelivery', 'Email'] },
     ]);
     const result = await setupPushNotifications({ relayBaseUrl: RELAY, forceRecreate: true });
     expect(destroyMock.mock.calls.map((c) => c[0])).toContain('existing');
@@ -427,7 +431,7 @@ describe('setupPushNotifications subscription shape', () => {
   it('keeps the relay a working registration goes through when the server refuses the new one', async () => {
     await AsyncStorage.setItem('push:relayBaseUrl:v1', RELAY);
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([{ id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 5 * 86400000).toISOString(), types: ['EmailDelivery'] }]);
+    listMock.mockResolvedValue([{ id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 5 * 86400000).toISOString(), types: ['EmailDelivery', 'Email'] }]);
     createMock.mockRejectedValueOnce(new JMAPSetError('invalidProperties', 'Host is not a public domain name', ['url']));
     const fetchMock = global.fetch as ReturnType<typeof vi.fn>;
 
@@ -461,7 +465,7 @@ describe('setupPushNotifications subscription shape', () => {
   it('hands the settings the relay in use back after the server refused a new one', async () => {
     await AsyncStorage.setItem('push:relayBaseUrl:v1', RELAY);
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([{ id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 5 * 86400000).toISOString(), types: ['EmailDelivery'] }]);
+    listMock.mockResolvedValue([{ id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 5 * 86400000).toISOString(), types: ['EmailDelivery', 'Email'] }]);
     createMock.mockRejectedValueOnce(new JMAPSetError('invalidProperties', 'Host is not a public domain name', ['url']));
 
     const outcome = await enablePushFromSettings({ relayBaseUrl: 'https://relay.home.lan/', forceRecreate: true });
@@ -501,11 +505,44 @@ describe('setupPushNotifications subscription shape', () => {
   });
 
   it('tags a Firebase token failure with the token phase', async () => {
+    // Picked in the settings: a failure doesn't switch to UnifiedPush.
+    await setStoredPushTransport('fcm');
     const native = (NativeModules as { BulwarkFcm: { getToken: ReturnType<typeof vi.fn> } }).BulwarkFcm;
     native.getToken.mockRejectedValueOnce(new Error('SERVICE_NOT_AVAILABLE'));
     const err = await setupPushNotifications({ relayBaseUrl: RELAY }).catch((e) => e);
     expect(err.phase).toBe('token');
     expect(err.message).toContain('SERVICE_NOT_AVAILABLE');
+    expect(await getStoredPushTransport()).toBe('fcm');
+  });
+
+  // #186: a phone without Google Play services, with ntfy installed, got
+  // "Push over FCM needs Google Play services" from the push prompt.
+  it('goes through UnifiedPush when Firebase has no token and nobody picked a method', async () => {
+    const native = (NativeModules as { BulwarkFcm: { getToken: ReturnType<typeof vi.fn> } }).BulwarkFcm;
+    native.getToken.mockRejectedValueOnce(new Error('SERVICE_NOT_AVAILABLE'));
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+    const urls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.map(([u]) => String(u));
+    expect(urls).toContain(`${RELAY}/api/push/register/unifiedpush`);
+    expect(urls).not.toContain(`${RELAY}/api/push/register`);
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(await getStoredPushTransport()).toBe('unifiedpush');
+  });
+
+  it('keeps the Firebase error when no UnifiedPush distributor is installed', async () => {
+    const modules = NativeModules as {
+      BulwarkFcm: { getToken: ReturnType<typeof vi.fn> };
+      BulwarkUnifiedPush: { getDistributors: ReturnType<typeof vi.fn> };
+    };
+    modules.BulwarkFcm.getToken.mockRejectedValueOnce(new Error('SERVICE_NOT_AVAILABLE'));
+    modules.BulwarkUnifiedPush.getDistributors.mockResolvedValue([]);
+    try {
+      const err = await setupPushNotifications({ relayBaseUrl: RELAY }).catch((e) => e);
+      expect(err.phase).toBe('token');
+      expect(err.message).toContain('SERVICE_NOT_AVAILABLE');
+      expect(await getStoredPushTransport()).toBeNull();
+    } finally {
+      modules.BulwarkUnifiedPush.getDistributors.mockImplementation(async () => ['io.heckel.ntfy']);
+    }
   });
 });
 
@@ -529,7 +566,7 @@ describe('push types for device sync (#34)', () => {
 
   // A server that does not know a type refuses the whole write.
   const refuseUnknownTypes = (types: string[] | undefined) => {
-    const unknown = (types ?? []).filter((type) => type !== 'EmailDelivery');
+    const unknown = (types ?? []).filter((type) => type !== 'EmailDelivery' && type !== 'Email');
     if (unknown.length > 0) throw new JMAPMethodError('invalidProperties', `Unknown types: ${unknown.join(', ')}`);
   };
 
@@ -554,22 +591,22 @@ describe('push types for device sync (#34)', () => {
   });
 
   it('adds the contact and calendar types of what the account syncs to the device', async () => {
-    expect(await pushTypesFor(ACCOUNT_ID, SYNC_SESSION as unknown as JMAPSession)).toEqual(['EmailDelivery']);
+    expect(await pushTypesFor(ACCOUNT_ID, SYNC_SESSION as unknown as JMAPSession)).toEqual(['EmailDelivery', 'Email']);
     await syncing({ [CONTACTS]: true, [CALENDAR]: false });
     expect(await pushTypesFor(ACCOUNT_ID, SYNC_SESSION as unknown as JMAPSession))
-      .toEqual(['EmailDelivery', 'ContactCard', 'AddressBook']);
-    expect(await pushTypesFor('someone@else.example', SYNC_SESSION as unknown as JMAPSession)).toEqual(['EmailDelivery']);
+      .toEqual(['EmailDelivery', 'Email', 'ContactCard', 'AddressBook']);
+    expect(await pushTypesFor('someone@else.example', SYNC_SESSION as unknown as JMAPSession)).toEqual(['EmailDelivery', 'Email']);
     // Removed in Android Settings: nothing to route any more.
     await syncing({ [CONTACTS]: true }, { removedInAndroidSettings: true });
-    expect(await pushTypesFor(ACCOUNT_ID, SYNC_SESSION as unknown as JMAPSession)).toEqual(['EmailDelivery']);
+    expect(await pushTypesFor(ACCOUNT_ID, SYNC_SESSION as unknown as JMAPSession)).toEqual(['EmailDelivery', 'Email']);
   });
 
   it('adds only the types of what the server offers', async () => {
     await syncing({ [CONTACTS]: true, [CALENDAR]: true });
     const calendarsOnly = { capabilities: { 'urn:ietf:params:jmap:core': {}, 'urn:ietf:params:jmap:calendars': {} } };
     expect(await pushTypesFor(ACCOUNT_ID, calendarsOnly as unknown as JMAPSession))
-      .toEqual(['EmailDelivery', 'CalendarEvent', 'Calendar']);
-    expect(await pushTypesFor(ACCOUNT_ID, null)).toEqual(['EmailDelivery']);
+      .toEqual(['EmailDelivery', 'Email', 'CalendarEvent', 'Calendar']);
+    expect(await pushTypesFor(ACCOUNT_ID, null)).toEqual(['EmailDelivery', 'Email']);
 
     // Sync was turned on while another account's server was served; this one
     // has neither: its subscription stays mail-only.
@@ -582,7 +619,7 @@ describe('push types for device sync (#34)', () => {
     });
     const result = await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(result.subscriptionId).toBe('new-server-id');
-    expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([['EmailDelivery']]);
+    expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([['EmailDelivery', 'Email']]);
   });
 
   it("does not add types another account's server does not offer", async () => {
@@ -594,7 +631,7 @@ describe('push types for device sync (#34)', () => {
     }));
     DETACHED.session = { capabilities: { 'urn:ietf:params:jmap:core': {}, 'urn:ietf:params:jmap:calendars': {} } };
     DETACHED.log = [];
-    DETACHED.types = ['EmailDelivery'];
+    DETACHED.types = ['EmailDelivery', 'Email'];
     await refreshPushSubscriptionTypes(OTHER);
     expect(DETACHED.log.map((entry) => (entry as unknown[])[0])).toEqual(['load', 'PushSubscription/get']);
   });
@@ -611,16 +648,16 @@ describe('push types for device sync (#34)', () => {
     const created = await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(created).toEqual({ subscriptionId: 'new-server-id', verified: true });
     expect(createMock.mock.calls.map((c) => c[0].types))
-      .toEqual([['EmailDelivery', 'ContactCard', 'AddressBook'], ['EmailDelivery']]);
+      .toEqual([['EmailDelivery', 'Email', 'ContactCard', 'AddressBook'], ['EmailDelivery', 'Email']]);
 
     // The working subscription is kept and its expiry pushed forward, never
     // replaced by one the server refuses as well.
     vi.clearAllMocks();
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([healthy(['EmailDelivery'])]);
+    listMock.mockResolvedValue([healthy(['EmailDelivery', 'Email'])]);
     const refreshed = await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(refreshed.subscriptionId).toBe('existing');
-    expect(updateMock.mock.calls.map((c) => c[1].types)).toEqual([['EmailDelivery', 'ContactCard', 'AddressBook'], undefined]);
+    expect(updateMock.mock.calls.map((c) => c[1].types)).toEqual([['EmailDelivery', 'Email', 'ContactCard', 'AddressBook'], undefined]);
     expect(updateMock.mock.calls[1][1].expires).toBeDefined();
     expect(createMock).not.toHaveBeenCalled();
     expect(destroyMock).not.toHaveBeenCalled();
@@ -632,7 +669,7 @@ describe('push types for device sync (#34)', () => {
     createMock.mockRejectedValueOnce(new JMAPSetError('invalidProperties', 'Invalid data type.', ['types']));
     await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(createMock.mock.calls.map((c) => c[0].types))
-      .toEqual([['EmailDelivery', 'ContactCard', 'AddressBook'], ['EmailDelivery']]);
+      .toEqual([['EmailDelivery', 'Email', 'ContactCard', 'AddressBook'], ['EmailDelivery', 'Email']]);
   });
 
   it('does not drop the device sync types over a failure that is not about them', async () => {
@@ -646,37 +683,37 @@ describe('push types for device sync (#34)', () => {
       createMock.mockRejectedValueOnce(failure);
       const err = await setupPushNotifications({ relayBaseUrl: RELAY }).catch((e) => e);
       expect(err).toBeInstanceOf(PushSetupError);
-      expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([['EmailDelivery', 'ContactCard', 'AddressBook']]);
+      expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([['EmailDelivery', 'Email', 'ContactCard', 'AddressBook']]);
     }
 
     // The next attempt (the next launch) subscribes with them.
     createMock.mockClear();
     await setupPushNotifications({ relayBaseUrl: RELAY });
-    expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([['EmailDelivery', 'ContactCard', 'AddressBook']]);
+    expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([['EmailDelivery', 'Email', 'ContactCard', 'AddressBook']]);
   });
 
   it('subscribes with them', async () => {
     await syncing({ [CALENDAR]: true });
     await setupPushNotifications({ relayBaseUrl: RELAY });
-    expect(createMock.mock.calls[0][0].types).toEqual(['EmailDelivery', 'CalendarEvent', 'Calendar']);
+    expect(createMock.mock.calls[0][0].types).toEqual(['EmailDelivery', 'Email', 'CalendarEvent', 'Calendar']);
   });
 
   it('patches a subscription made before sync was turned on', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([healthy(['EmailDelivery'])]);
+    listMock.mockResolvedValue([healthy(['EmailDelivery', 'Email'])]);
     await syncing({ [CONTACTS]: true, [CALENDAR]: true });
     await setupPushNotifications({ relayBaseUrl: RELAY });
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock.mock.calls[0][1].types)
-      .toEqual(['EmailDelivery', 'ContactCard', 'AddressBook', 'CalendarEvent', 'Calendar']);
+      .toEqual(['EmailDelivery', 'Email', 'ContactCard', 'AddressBook', 'CalendarEvent', 'Calendar']);
   });
 
   it('re-applies the types after a toggle', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([healthy(['EmailDelivery'])]);
+    listMock.mockResolvedValue([healthy(['EmailDelivery', 'Email'])]);
     await syncing({ [CONTACTS]: true });
     await refreshPushSubscriptionTypes(ACCOUNT_ID);
-    expect(updateMock).toHaveBeenCalledWith('existing', { types: ['EmailDelivery', 'ContactCard', 'AddressBook'] });
+    expect(updateMock).toHaveBeenCalledWith('existing', { types: ['EmailDelivery', 'Email', 'ContactCard', 'AddressBook'] });
 
     // An account without a push subscription has nothing to patch.
     updateMock.mockClear();
@@ -686,7 +723,7 @@ describe('push types for device sync (#34)', () => {
     expect(DETACHED.log).toEqual([]);
 
     // Already what it should be, in another order: nothing to send.
-    listMock.mockResolvedValue([healthy(['AddressBook', 'EmailDelivery', 'ContactCard'])]);
+    listMock.mockResolvedValue([healthy(['AddressBook', 'Email', 'EmailDelivery', 'ContactCard'])]);
     await refreshPushSubscriptionTypes(ACCOUNT_ID);
     expect(updateMock).not.toHaveBeenCalled();
   });
@@ -699,19 +736,19 @@ describe('push types for device sync (#34)', () => {
       version: 0,
     }));
     DETACHED.log = [];
-    DETACHED.types = ['EmailDelivery'];
+    DETACHED.types = ['EmailDelivery', 'Email'];
     await refreshPushSubscriptionTypes(OTHER);
     expect(DETACHED.log).toEqual([
       ['load', OTHER],
       ['PushSubscription/get', { ids: ['bob-sub'], properties: ['id', 'deviceClientId', 'types'] }],
-      ['PushSubscription/set', { update: { 'bob-sub': { types: ['EmailDelivery', 'CalendarEvent', 'Calendar'] } } }],
+      ['PushSubscription/set', { update: { 'bob-sub': { types: ['EmailDelivery', 'Email', 'CalendarEvent', 'Calendar'] } } }],
     ]);
     // The singleton's subscriptions were not touched.
     expect(updateMock).not.toHaveBeenCalled();
 
     // Already right: read, nothing written.
     DETACHED.log = [];
-    DETACHED.types = ['Calendar', 'CalendarEvent', 'EmailDelivery'];
+    DETACHED.types = ['Calendar', 'CalendarEvent', 'Email', 'EmailDelivery'];
     await refreshPushSubscriptionTypes(OTHER);
     expect(DETACHED.log.map((entry) => (entry as unknown[])[0])).toEqual(['load', 'PushSubscription/get']);
   });
@@ -720,7 +757,7 @@ describe('push types for device sync (#34)', () => {
     // Stalwart gives a destroyed subscription's id to the next one, such as
     // the webmail's on the same account.
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([{ ...healthy(['EmailDelivery']), deviceClientId: 'webmailwebmailwebmailwebmailwebm' }]);
+    listMock.mockResolvedValue([{ ...healthy(['EmailDelivery', 'Email']), deviceClientId: 'webmailwebmailwebmailwebmailwebm' }]);
     await syncing({ [CONTACTS]: true });
     await refreshPushSubscriptionTypes(ACCOUNT_ID);
     expect(updateMock).not.toHaveBeenCalled();
@@ -734,7 +771,7 @@ describe('push types for device sync (#34)', () => {
       version: 0,
     }));
     DETACHED.log = [];
-    DETACHED.types = ['EmailDelivery'];
+    DETACHED.types = ['EmailDelivery', 'Email'];
     DETACHED.deviceClientId = 'webmailwebmailwebmailwebmailwebm';
     try {
       await refreshPushSubscriptionTypes(OTHER);
@@ -753,12 +790,176 @@ describe('push types for device sync (#34)', () => {
   it('leaves the subscription of an account that turned push off alone', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
     await AsyncStorage.setItem(`push:optedOut:v1:${ACCOUNT_ID}`, '1');
-    listMock.mockResolvedValue([healthy(['EmailDelivery'])]);
+    listMock.mockResolvedValue([healthy(['EmailDelivery', 'Email'])]);
     await syncing({ [CONTACTS]: true });
     await refreshPushSubscriptionTypes(ACCOUNT_ID);
     expect(updateMock).not.toHaveBeenCalled();
   });
 });
+
+describe('push types with a delivery filter (#169)', () => {
+  const DEVICE_SYNC_KEY = 'device-sync:v1';
+  const SESSION = {
+    capabilities: {
+      'urn:ietf:params:jmap:core': {},
+      'urn:ietf:params:jmap:emailpush': {},
+      'urn:ietf:params:jmap:contacts': {},
+    },
+  };
+  const subscription = (id: string, types: string[], daysLeft = 80) => ({
+    id,
+    deviceClientId: OUR_DCID,
+    expires: new Date(Date.now() + daysLeft * 86400000).toISOString(),
+    types,
+  });
+  // Before 1.0.3, Stalwart fills an empty list in with every type on create.
+  const EVERY_TYPE = ['Email', 'EmailDelivery', 'Mailbox', 'Thread', 'ContactCard', 'AddressBook'];
+  const syncContacts = () => AsyncStorage.setItem(DEVICE_SYNC_KEY, JSON.stringify({
+    state: { accounts: { [ACCOUNT_ID]: { enabled: { 'com.android.contacts': true } } } },
+    version: 0,
+  }));
+  const typesWritten = () => updateMock.mock.calls.filter((c) => c[1].types).map((c) => [c[0], c[1].types]);
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await AsyncStorage.clear();
+    await AsyncStorage.setItem(deviceClientIdKey(ACCOUNT_ID), OUR_DCID);
+    (jmapClient as { currentSession: unknown }).currentSession = SESSION;
+    listMock.mockResolvedValue([]);
+    updateMock.mockResolvedValue(true);
+    installFetch({});
+  });
+
+  afterEach(() => {
+    (jmapClient as { currentSession: unknown }).currentSession = {
+      capabilities: { 'urn:ietf:params:jmap:core': {} },
+    };
+    listMock.mockResolvedValue([]);
+  });
+
+  it('subscribes without EmailDelivery where the server keeps the list empty (1.0.3 and later)', async () => {
+    listMock.mockResolvedValueOnce([]).mockResolvedValue([subscription('new-server-id', [])]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(createMock.mock.calls[0][0].types).toEqual([]);
+    expect(createMock.mock.calls[0][0].emailPush).toBeDefined();
+    // Android keeps Email, for the changes that clear notifications (#96).
+    expect(typesWritten()).toEqual([['new-server-id', ['Email']]]);
+  });
+
+  it('never adds EmailDelivery back to a subscription it wrote Email into', async () => {
+    await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
+    listMock.mockResolvedValue([subscription('existing', ['Email'], 2)]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateMock.mock.calls.some((c) => c[1].expires)).toBe(true);
+    expect(typesWritten()).toEqual([]);
+
+    vi.clearAllMocks();
+    await syncContacts();
+    await refreshPushSubscriptionTypes(ACCOUNT_ID);
+    expect(typesWritten()).toEqual([['existing', ['Email', 'ContactCard', 'AddressBook']]]);
+  });
+
+  it('sets EmailDelivery where the server filled the list in (before 1.0.3)', async () => {
+    listMock.mockResolvedValueOnce([]).mockResolvedValue([subscription('new-server-id', EVERY_TYPE)]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(typesWritten()).toEqual([['new-server-id', ['EmailDelivery', 'Email']]]);
+  });
+
+  it('adds the device sync types, without EmailDelivery where the server kept it out', async () => {
+    await syncContacts();
+    listMock.mockResolvedValueOnce([]).mockResolvedValue([subscription('new-server-id', [])]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(createMock.mock.calls[0][0].types).toEqual([]);
+    expect(typesWritten()).toEqual([['new-server-id', ['Email', 'ContactCard', 'AddressBook']]]);
+
+    // And with it where the server filled the list in.
+    vi.clearAllMocks();
+    await AsyncStorage.removeItem(SUB_KEY);
+    listMock.mockResolvedValueOnce([]).mockResolvedValue([subscription('new-server-id', EVERY_TYPE)]);
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+    expect(typesWritten()).toEqual([['new-server-id', ['EmailDelivery', 'Email', 'ContactCard', 'AddressBook']]]);
+  });
+
+  it('replaces a subscription made with EmailDelivery once', async () => {
+    await AsyncStorage.setItem(SUB_KEY, 'existing');
+    listMock.mockResolvedValue([subscription('existing', ['EmailDelivery'])]);
+
+    const replaced = await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(replaced.subscriptionId).toBe('new-server-id');
+    expect(createMock.mock.calls[0][0].types).toEqual([]);
+    expect(destroyMock).toHaveBeenCalledWith('existing');
+
+    // A server before 1.0.3 gave the replacement EmailDelivery back: kept.
+    vi.clearAllMocks();
+    listMock.mockResolvedValue([subscription('new-server-id', ['EmailDelivery', 'Email'])]);
+    const kept = await setupPushNotifications({ relayBaseUrl: RELAY });
+    expect(kept.subscriptionId).toBe('new-server-id');
+    expect(createMock).not.toHaveBeenCalled();
+    expect(destroyMock).not.toHaveBeenCalled();
+    expect(typesWritten()).toEqual([]);
+  });
+
+  it('keeps EmailDelivery out when it refreshes a subscription the server kept it out of', async () => {
+    await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
+    listMock.mockResolvedValue([subscription('existing', [], 2)]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateMock.mock.calls.some((c) => c[1].expires)).toBe(true);
+    // Made by a build that left Email out too: it goes in with the refresh.
+    expect(typesWritten()).toEqual([['existing', ['Email']]]);
+
+    // Device sync turned on: its types, still without EmailDelivery.
+    vi.clearAllMocks();
+    await syncContacts();
+    await refreshPushSubscriptionTypes(ACCOUNT_ID);
+    expect(typesWritten()).toEqual([['existing', ['Email', 'ContactCard', 'AddressBook']]]);
+
+    // And off again.
+    vi.clearAllMocks();
+    await AsyncStorage.removeItem(DEVICE_SYNC_KEY);
+    listMock.mockResolvedValue([subscription('existing', ['Email', 'ContactCard', 'AddressBook'])]);
+    await refreshPushSubscriptionTypes(ACCOUNT_ID);
+    expect(typesWritten()).toEqual([['existing', ['Email']]]);
+  });
+
+  it('never leaves EmailDelivery out of a subscription that listens to other mail types', async () => {
+    // Made by an older build: nothing says the server keeps mail types out.
+    await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
+    listMock.mockResolvedValue([subscription('existing', ['Email', 'Mailbox'])]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(createMock).not.toHaveBeenCalled();
+    expect(typesWritten()).toEqual([['existing', ['EmailDelivery', 'Email']]]);
+  });
+
+  it('keeps EmailDelivery on a server without the delivery filter', async () => {
+    (jmapClient as { currentSession: unknown }).currentSession = { capabilities: { 'urn:ietf:params:jmap:core': {} } };
+    await AsyncStorage.setItem(SUB_KEY, 'existing');
+    listMock.mockResolvedValue([subscription('existing', [])]);
+
+    await setupPushNotifications({ relayBaseUrl: RELAY });
+
+    expect(createMock).not.toHaveBeenCalled();
+    expect(typesWritten()).toEqual([['existing', ['EmailDelivery', 'Email']]]);
+  });
+});
+
 
 describe('setupPushNotifications with ACL-shared accounts on Stalwart 0.16.16-0.16.23 (B18)', () => {
   const REFUSED_KEY = 'push:emailPushRefused:v1:' + ACCOUNT_ID;
@@ -792,7 +993,7 @@ describe('setupPushNotifications with ACL-shared accounts on Stalwart 0.16.16-0.
     id: 'existing',
     deviceClientId: OUR_DCID,
     expires: new Date(Date.now() + 80 * 86400000).toISOString(),
-    types: ['EmailDelivery'],
+    types: ['EmailDelivery', 'Email'],
   });
   const mapKeys = (emailPush: Record<string, EmailPushConfig> | undefined) =>
     Object.keys(emailPush ?? {}).sort();
@@ -821,6 +1022,7 @@ describe('setupPushNotifications with ACL-shared accounts on Stalwart 0.16.16-0.
 
   it('narrows a refused map on refresh instead of destroying the working subscription', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
     listMock.mockResolvedValue([healthy()]);
     const accept = refuseUnless(['jmap-primary', 'team']);
     updateMock.mockImplementation(async (_id: string, patch: { emailPush?: Record<string, EmailPushConfig> }) =>
@@ -857,6 +1059,7 @@ describe('setupPushNotifications with ACL-shared accounts on Stalwart 0.16.16-0.
 
   it('falls back to the primary account alone when the group is refused too', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
     listMock.mockResolvedValue([healthy()]);
     const accept = refuseUnless(['jmap-primary']);
     updateMock.mockImplementation(async (_id: string, patch: { emailPush?: Record<string, EmailPushConfig> }) =>
@@ -883,6 +1086,8 @@ describe('setupPushNotifications with ACL-shared accounts on Stalwart 0.16.16-0.
     expect(result).toEqual({ subscriptionId: 'new-server-id', verified: true });
     expect(createMock).toHaveBeenCalledTimes(2);
     expect(mapKeys(createMock.mock.calls[1][0].emailPush)).toEqual(['jmap-primary', 'team']);
+    // The ACL share gets its mail as an EmailDelivery state change (#169).
+    expect(createMock.mock.calls.map((c) => c[0].types)).toEqual([[], ['EmailDelivery', 'Email']]);
     expect(await AsyncStorage.getItem(SUB_KEY)).toBe('new-server-id');
   });
 
@@ -1038,12 +1243,13 @@ describe('setupPushNotifications with ACL-shared accounts on Stalwart 1.0', () =
 
   it('adds the group to an existing map in one update, leaving the ACL share out', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
+    await AsyncStorage.setItem(EMPTY_TYPES_TRIED_KEY, '1');
     const filter = { filter: { operator: 'AND', conditions: [{ notKeyword: '$junk' }] }, properties: ['id', 'threadId'], urgency: 'high' };
     listMock.mockResolvedValue([{
       id: 'existing',
       deviceClientId: OUR_DCID,
       expires: new Date(Date.now() + 80 * 86400000).toISOString(),
-      types: ['EmailDelivery'],
+      types: ['EmailDelivery', 'Email'],
       emailPush: { 'jmap-primary': filter },
     }]);
 
@@ -1058,7 +1264,7 @@ describe('setupPushNotifications with ACL-shared accounts on Stalwart 1.0', () =
 
 describe('setupPushNotifications when the server cannot be asked', () => {
   const inDays = (days: number) => new Date(Date.now() + days * 86400000).toISOString();
-  const dueForRefresh = () => ({ id: 'existing', deviceClientId: OUR_DCID, expires: inDays(3), types: ['EmailDelivery'] });
+  const dueForRefresh = () => ({ id: 'existing', deviceClientId: OUR_DCID, expires: inDays(3), types: ['EmailDelivery', 'Email'] });
   const named = (name: string, message: string) => Object.assign(new Error(message), { name });
 
   beforeEach(async () => {
@@ -1216,7 +1422,7 @@ describe('setupPushNotifications at the server\'s subscription limit', () => {
     id: 'existing',
     deviceClientId: OUR_DCID,
     expires: new Date(Date.now() + expiresInDays * 86400000).toISOString(),
-    types: ['EmailDelivery'],
+    types: ['EmailDelivery', 'Email'],
   });
   const verifyMock = verifyPushSubscription as ReturnType<typeof vi.fn>;
 
@@ -1439,7 +1645,7 @@ describe('setupPushNotifications over UnifiedPush', () => {
   it("puts the distributor back on the previous relay's VAPID key when the server refuses the new relay", async () => {
     await AsyncStorage.setItem('push:relayBaseUrl:v1', RELAY);
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([{ id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 5 * 86400000).toISOString(), types: ['EmailDelivery'] }]);
+    listMock.mockResolvedValue([{ id: 'existing', deviceClientId: OUR_DCID, expires: new Date(Date.now() + 5 * 86400000).toISOString(), types: ['EmailDelivery', 'Email'] }]);
     createMock.mockRejectedValueOnce(new JMAPSetError('invalidProperties', 'Host is not a public domain name', ['url']));
     const registered: string[] = [];
     global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1528,7 +1734,7 @@ describe('resyncPushNotifications', () => {
     const expires = inDays(3);
     await AsyncStorage.setItem(SUB_KEY, 'existing');
     listMock.mockResolvedValue([
-      { id: 'existing', deviceClientId: OUR_DCID, expires, types: ['EmailDelivery'] },
+      { id: 'existing', deviceClientId: OUR_DCID, expires, types: ['EmailDelivery', 'Email'] },
     ]);
 
     const result = await resyncPushNotifications({ relayBaseUrl: RELAY });
@@ -1544,8 +1750,8 @@ describe('resyncPushNotifications', () => {
     const before = inDays(1);
     const after = inDays(7);
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValueOnce([{ id: 'existing', deviceClientId: OUR_DCID, expires: before, types: ['EmailDelivery'] }]);
-    listMock.mockResolvedValueOnce([{ id: 'existing', deviceClientId: OUR_DCID, expires: after, types: ['EmailDelivery'] }]);
+    listMock.mockResolvedValueOnce([{ id: 'existing', deviceClientId: OUR_DCID, expires: before, types: ['EmailDelivery', 'Email'] }]);
+    listMock.mockResolvedValueOnce([{ id: 'existing', deviceClientId: OUR_DCID, expires: after, types: ['EmailDelivery', 'Email'] }]);
 
     await resyncPushNotifications({ relayBaseUrl: RELAY });
 
@@ -1644,7 +1850,7 @@ describe('resyncPushNotifications', () => {
     await AsyncStorage.setItem(EXPIRES_KEY, inDays(5));
     await AsyncStorage.setItem('push:accountIds:v1', JSON.stringify([ACCOUNT_ID]));
     listMock.mockResolvedValue([
-      { id: 'b', deviceClientId: 'webmailwebmailwebmailwebmailwebm', expires: inDays(7), types: ['EmailDelivery'] },
+      { id: 'b', deviceClientId: 'webmailwebmailwebmailwebmailwebm', expires: inDays(7), types: ['EmailDelivery', 'Email'] },
     ]);
 
     const result = await resyncPushNotifications({ relayBaseUrl: RELAY });
@@ -1723,7 +1929,7 @@ describe('resyncPushNotifications', () => {
 
   it('still reuses a recorded subscription the server lists without a device client id', async () => {
     await AsyncStorage.setItem(SUB_KEY, 'existing');
-    listMock.mockResolvedValue([{ id: 'existing', expires: inDays(80), types: ['EmailDelivery'] }]);
+    listMock.mockResolvedValue([{ id: 'existing', expires: inDays(80), types: ['EmailDelivery', 'Email'] }]);
 
     const result = await resyncPushNotifications({ relayBaseUrl: RELAY });
 
@@ -1776,7 +1982,7 @@ describe('resyncPushNotifications', () => {
     const deviceClientId = await AsyncStorage.getItem(deviceClientIdKey(ACCOUNT_ID));
     expect(deviceClientId).not.toBe(OUR_DCID);
     listMock.mockResolvedValue([
-      { id: 'new-server-id', deviceClientId, expires: inDays(7), types: ['EmailDelivery'] },
+      { id: 'new-server-id', deviceClientId, expires: inDays(7), types: ['EmailDelivery', 'Email'] },
     ]);
     expect((await resyncPushNotifications({ relayBaseUrl: RELAY }))?.subscriptionId).toBe('new-server-id');
   });
@@ -1854,6 +2060,24 @@ describe('renewOtherPushAccounts (#1054)', () => {
   });
 });
 
+/** The accounts a client of its own was loaded for, in order. */
+const loads = () => DETACHED.log.filter((e) => (e as unknown[])[0] === 'load');
+
+/** Whether an api/push call went through a client of its own rather than the jmapClient. */
+const ownClient = (client: unknown) => client !== undefined && client !== jmapClient;
+
+/** What a signed-in account the client does not serve had destroyed through a client of its own. */
+const destroyedThroughOwnClient = () => destroyMock.mock.calls
+  .filter(([, client]) => ownClient(client))
+  .map(([id]) => [id]);
+
+/** Listings through a client of its own answer from DETACHED; the jmapClient's answer `open`. */
+const listingOwnAccount = (open: unknown[]) => async (client?: unknown) => {
+  if (!ownClient(client)) return open;
+  if (DETACHED.listFails) throw new Error('network down');
+  return DETACHED.all;
+};
+
 describe('teardownPushNotificationsForAccount', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -1875,9 +2099,30 @@ describe('teardownPushNotificationsForAccount', () => {
     expect(destroyed).toContain('recorded');
     expect(destroyed).toContain('untracked');
     expect(destroyed).not.toContain('foreign');
-    const native = (NativeModules as { BulwarkFcm: { deleteToken: ReturnType<typeof vi.fn> } }).BulwarkFcm;
+    const native = (NativeModules as {
+      BulwarkFcm: { deleteToken: ReturnType<typeof vi.fn>; forgetNotifiedIds: ReturnType<typeof vi.fn> };
+    }).BulwarkFcm;
     expect(native.deleteToken).not.toHaveBeenCalled();
     expect(await AsyncStorage.getItem(SUB_KEY)).toBeNull();
+    // The notified ids go on the native side, in step with the notifications it posts.
+    expect(native.forgetNotifiedIds).toHaveBeenCalledWith(ACCOUNT_ID);
+  });
+
+  // iOS has no BulwarkFcm module: the ids left by an earlier build go from
+  // the JS side.
+  it('forgets the notified ids itself where the native side cannot', async () => {
+    const fcm = (NativeModules as { BulwarkFcm: Record<string, unknown> }).BulwarkFcm;
+    const forget = fcm.forgetNotifiedIds;
+    delete fcm.forgetNotifiedIds;
+    try {
+      await AsyncStorage.setItem(`push:notifiedIds:v1:${ACCOUNT_ID}`, JSON.stringify(['m1']));
+      await AsyncStorage.setItem(`push:lastNotifiedEmailId:v2:${ACCOUNT_ID}`, 'm1');
+      await forgetPushServerState(ACCOUNT_ID);
+      expect(await AsyncStorage.getItem(`push:notifiedIds:v1:${ACCOUNT_ID}`)).toBeNull();
+      expect(await AsyncStorage.getItem(`push:lastNotifiedEmailId:v2:${ACCOUNT_ID}`)).toBeNull();
+    } finally {
+      fcm.forgetNotifiedIds = forget;
+    }
   });
 
   it('leaves another device\'s subscription alone when it reuses the recorded id', async () => {
@@ -1907,16 +2152,13 @@ describe('teardownPushNotificationsForAccount', () => {
   describe('for a signed-in account the client does not serve', () => {
     const OTHER = 'bob@other.example.net';
     const OTHER_DCID = 'bobsphonebobsphonebobsphonebobsp';
-    const destroyedThroughOwnClient = () => DETACHED.log
-      .filter((entry) => (entry as unknown[])[0] === 'PushSubscription/set')
-      .map((entry) => ((entry as [string, { destroy: string[] }])[1]).destroy);
 
     beforeEach(async () => {
       await AsyncStorage.setItem('push:relayBaseUrl:v1', RELAY);
       await AsyncStorage.setItem(`push:subscriptionId:v2:${OTHER}`, 'b');
       await AsyncStorage.setItem(deviceClientIdKey(OTHER), OTHER_DCID);
       // The open account's own push, with the same short id.
-      listMock.mockResolvedValue([{ id: 'b', types: ['EmailDelivery'] }]);
+      listMock.mockImplementation(listingOwnAccount([{ id: 'b', types: ['EmailDelivery', 'Email'] }]));
       Object.assign(DETACHED, {
         loaded: true,
         all: [{ id: 'b', deviceClientId: OTHER_DCID }, { id: 'c', deviceClientId: 'ffffffffffffffffffffffffffffffff' }],
@@ -1933,31 +2175,68 @@ describe('teardownPushNotificationsForAccount', () => {
     it('destroys its subscriptions through a client of its own', async () => {
       await teardownPushNotificationsForAccount(OTHER);
 
-      expect(DETACHED.log[0]).toEqual(['load', OTHER]);
+      expect(DETACHED.log).toEqual([['load', OTHER]]);
       expect(destroyedThroughOwnClient()).toEqual([['b']]);
-      expect(listMock).not.toHaveBeenCalled();
-      expect(destroyMock).not.toHaveBeenCalled();
+      expect(listMock.mock.calls.filter(([client]) => !ownClient(client))).toEqual([]);
+      expect(destroyMock.mock.calls.filter(([, client]) => !ownClient(client))).toEqual([]);
       expect(await AsyncStorage.getItem(`push:subscriptionId:v2:${OTHER}`)).toBeNull();
     });
 
     it("never destroys the recorded id on the open account when its own server can't list", async () => {
-      listMock.mockRejectedValue(new Error('network down'));
       DETACHED.listFails = true;
 
       await teardownPushNotificationsForAccount(OTHER);
 
-      expect(destroyMock).not.toHaveBeenCalled();
+      expect(listMock.mock.calls.filter(([client]) => !ownClient(client))).toEqual([]);
+      expect(destroyMock.mock.calls.filter(([, client]) => !ownClient(client))).toEqual([]);
       expect(destroyedThroughOwnClient()).toEqual([['b']]);
 
       // An account that can't be loaded leaves every server alone.
       DETACHED.log = [];
       DETACHED.loaded = false;
+      destroyMock.mockClear();
       await AsyncStorage.setItem(`push:subscriptionId:v2:${OTHER}`, 'b');
       await AsyncStorage.setItem(deviceClientIdKey(OTHER), OTHER_DCID);
       await teardownPushNotificationsForAccount(OTHER);
       expect(destroyMock).not.toHaveBeenCalled();
-      expect(destroyedThroughOwnClient()).toEqual([]);
       expect(await AsyncStorage.getItem(`push:subscriptionId:v2:${OTHER}`)).toBeNull();
+    });
+  });
+
+  describe('for the account whose credentials the jmapClient holds', () => {
+    const client = jmapClient as { isConnected: boolean };
+
+    beforeEach(async () => {
+      await AsyncStorage.setItem(SUB_KEY, 'b');
+      await AsyncStorage.setItem(deviceClientIdKey(ACCOUNT_ID), OUR_DCID);
+      listMock.mockImplementation(listingOwnAccount([sub('b', OUR_DCID)]));
+      Object.assign(DETACHED, { loaded: true, all: [sub('b', OUR_DCID)], listFails: false, log: [] });
+    });
+
+    afterEach(() => {
+      client.isConnected = true;
+      listMock.mockImplementation(async () => []);
+      Object.assign(DETACHED, { loaded: true, all: [], listFails: false });
+    });
+
+    it('destroys its subscriptions through the jmapClient while it is connected', async () => {
+      await teardownPushNotificationsForAccount(ACCOUNT_ID);
+
+      expect(loads()).toEqual([]);
+      expect(destroyMock.mock.calls.map(([id, by]) => [id, ownClient(by)])).toEqual([['b', false]]);
+      expect(await AsyncStorage.getItem(SUB_KEY)).toBeNull();
+    });
+
+    it('destroys them through a client of its own while the jmapClient has no session', async () => {
+      client.isConnected = false;
+
+      await teardownPushNotificationsForAccount(ACCOUNT_ID);
+
+      expect(loads()).toEqual([['load', ACCOUNT_ID]]);
+      expect(listMock.mock.calls.filter(([by]) => !ownClient(by))).toEqual([]);
+      expect(destroyMock.mock.calls.filter(([, by]) => !ownClient(by))).toEqual([]);
+      expect(destroyedThroughOwnClient()).toEqual([['b']]);
+      expect(await AsyncStorage.getItem(SUB_KEY)).toBeNull();
     });
   });
 });

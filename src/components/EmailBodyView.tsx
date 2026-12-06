@@ -4,10 +4,10 @@ import { type WebViewMessageEvent } from 'react-native-webview';
 import { WebView, type WebViewHandle } from './webview';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Image as ImageIcon, ShieldCheck } from './icons';
+import { Image as ImageIcon, ShieldAlert, ShieldCheck } from './icons';
 import type { Email } from '../api/types';
 import { extractCidRefs, isUserLinkNavigation } from '../lib/email-html';
-import { buildEmailDarkModeScript } from '../lib/email-dark-mode';
+import { buildEmailDarkModeScript, emailDarkCanvas, emailDarkCanvasColor } from '../lib/email-dark-mode';
 import { hasTruncatedDisplayedBody, pickEmailBody, selectRenderableHtml } from '../lib/email-body';
 import { buildQuoteCollapseScript } from '../lib/quote-collapse';
 import { bodyDocument } from '../lib/email-body-document';
@@ -16,17 +16,19 @@ import { parseMailtoUrl } from '../lib/unsubscribe';
 import { fetchInlineImageDataUri } from '../lib/email-export';
 import { isSenderContentTrusted, isTrustedSendersSyncOn } from '../lib/trusted-senders';
 import { senderVerificationOf } from '../lib/email-headers';
+import { isPhishingMarked, turnOffLinks } from '../lib/phishing-links';
 import { plainTextReading } from '../lib/html-to-readable-text';
 import { buildMailTextSizeScript, mailTextFactor } from '../lib/mail-reading';
 import { buildPauseAnimatedImagesScript, withReducedMotion } from '../lib/mail-motion';
+import { PAGE_DOM_SOURCE } from '../lib/page-dom';
 import { useHasContacts } from '../lib/capabilities';
 import { useSettingsStore } from '../stores/settings-store';
-import { useNoThirdPartyTraffic } from '../stores/policy-store';
+import { readerBlocksRemoteContent, useRemoteContentBlockedByOrg } from '../lib/remote-content-lock';
 import { useContactsStore } from '../stores/contacts-store';
 import { useLocaleStore } from '../stores/locale-store';
 import { spacing, typography, type ThemePalette } from '../theme/tokens';
 import { useShouldAnimate, useTypography } from '../theme/dynamic';
-import { useColors, useResolvedTheme } from '../theme/colors';
+import { resolvePalette, useColors, useResolvedTheme } from '../theme/colors';
 import { perfEndAfterPaint, perfLap } from '../lib/perf-marks';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -40,7 +42,9 @@ interface EmailBodyViewProps {
   // The body is a native WebView, which on Android swallows horizontal touches
   // before the surrounding pager can see them. We detect a clear horizontal
   // swipe inside the page and report it here so the pager can change messages.
-  onSwipe?: (direction: 'prev' | 'next') => void;
+  // `durationMs` is how long the flick took, so the host can tell it from a
+  // drag of its own scroll view that moved the page under the finger (#185).
+  onSwipe?: (direction: 'prev' | 'next', durationMs?: number) => void;
   // Pinch-zoom state from inside the page: `pinching` while two fingers are
   // down, `zoomed` while the content is scaled in. The hosts use it to freeze
   // the surrounding vertical scroll / horizontal pager so a zoom gesture can't
@@ -77,14 +81,13 @@ interface EmailBodyViewProps {
 //    the engine's broken-image glyph and alt text as stray labels.
 const IMG_FIXUP_SCRIPT = `
 (function () {
-  if (document.__rnImgFixupDone) return;
-  var doc = document;
-  if (!doc.body) return;
-  document.__rnImgFixupDone = true;
+  ${PAGE_DOM_SOURCE}
+  var body = pagePart(document, 'body');
+  if (!body || !pageOnce(document, 'imgFixup')) return;
 
-  doc.querySelectorAll('img[data-blocked-src]').forEach(function (img) {
+  body.querySelectorAll('img[data-blocked-src]').forEach(function (img) {
     var el = img.parentElement;
-    while (el && el !== doc.body) {
+    while (el && el !== body) {
       if (el.tagName === 'TD' || el.tagName === 'TH' ||
           (el.tagName === 'DIV' && el.parentElement && el.parentElement.tagName === 'TD')) {
         var hasText = (el.textContent || '').replace(/[\\s\\u00A0]+/g, '').trim();
@@ -109,7 +112,7 @@ const IMG_FIXUP_SCRIPT = `
       img.style.display = 'none';
     }
   }
-  doc.querySelectorAll('img').forEach(function (img) {
+  body.querySelectorAll('img').forEach(function (img) {
     if (img.hasAttribute('data-blocked-src')) return;
     if (img.complete) {
       hideIfBroken(img);
@@ -123,31 +126,40 @@ const IMG_FIXUP_SCRIPT = `
 
 const HEIGHT_REPORTER = `
 (function () {
+  ${PAGE_DOM_SOURCE}
+  // The body, taken once by its place in the tree, not by a name the mail
+  // can use too.
+  var bodyEl = null;
+  function pageBody() {
+    if (!bodyEl) bodyEl = pagePart(document, 'body');
+    return bodyEl;
+  }
   // One-time: wrap body contents in a block-level div we can measure reliably.
   // body.scrollHeight on Android WebView is pinned to the container viewport
   // height, so we can't trust it. A dedicated wrapper gives a deterministic
-  // bounding box.
+  // bounding box. It is created here, never looked up; the view injects this
+  // script again after load, and that run takes it from window (__rnWrap).
   var wrapperEl = null;
   function ensureWrapper() {
-    var b = document.body;
+    var b = pageBody();
     if (!b) return null;
     if (wrapperEl && wrapperEl.isConnected) return wrapperEl;
-    var wrap = document.getElementById('__rn_email_body_wrap__');
-    if (!wrap) {
-      wrap = document.createElement('div');
-      wrap.id = '__rn_email_body_wrap__';
+    var wrap = pageGlobal(window, '__rnWrap');
+    if (!wrap || !wrap.isConnected || wrap.parentNode !== b) {
+      wrap = pageCall(document, 'createElement', ['div']);
       wrap.style.display = 'block';
       wrap.style.width = '100%';
       wrap.style.transformOrigin = 'top left';
       while (b.firstChild) wrap.appendChild(b.firstChild);
       b.appendChild(wrap);
+      window.__rnWrap = wrap;
     }
     wrapperEl = wrap;
     return wrap;
   }
   // The width available for the email content (body content-box).
   function availWidth() {
-    var b = document.body;
+    var b = pageBody();
     var cs = window.getComputedStyle(b);
     var padL = parseFloat(cs.paddingLeft) || 0;
     var padR = parseFloat(cs.paddingRight) || 0;
@@ -158,7 +170,7 @@ const HEIGHT_REPORTER = `
   // on top of it, "tx" pans the zoomed overflow into view horizontally.
   // Vertical panning needs no state here: the height reports below carry the
   // scaled height, so the surrounding native ScrollView grows and scrolls.
-  var Z = window.__rnZoom = window.__rnZoom || {
+  var Z = window.__rnZoom = pageGlobal(window, '__rnZoom') || {
     scale: 1, tx: 0, pinching: false, fit: 1, layoutW: 0, avail: 0,
   };
   // Apply the combined fit × pinch transform using the cached layout numbers
@@ -210,7 +222,7 @@ const HEIGHT_REPORTER = `
     // getBoundingClientRect reflects the applied transform, so r.height is the
     // already-scaled visual height of the content.
     var r = w.getBoundingClientRect();
-    var b = document.body;
+    var b = pageBody();
     var cs = window.getComputedStyle(b);
     var padTop = parseFloat(cs.paddingTop) || 0;
     var padBottom = parseFloat(cs.paddingBottom) || 0;
@@ -236,8 +248,9 @@ const HEIGHT_REPORTER = `
         requestAnimationFrame(report);
       });
     };
-    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
-      document.fonts.ready.then(go).catch(go);
+    var fonts = pagePart(document, 'fonts');
+    if (fonts && fonts.ready && typeof fonts.ready.then === 'function') {
+      fonts.ready.then(go).catch(go);
     } else {
       go();
     }
@@ -247,15 +260,16 @@ const HEIGHT_REPORTER = `
     // Follow-up re-measures: late-arriving images / async layout shifts.
     [120, 300, 700, 1500, 3000].forEach(function (t) { setTimeout(report, t); });
   }
-  if (document.readyState === 'complete') scheduleReports();
+  if (pagePart(document, 'readyState') === 'complete') scheduleReports();
   else {
     window.addEventListener('load', scheduleReports);
-    document.addEventListener('DOMContentLoaded', reportWhenReady);
+    pageCall(document, 'addEventListener', ['DOMContentLoaded', reportWhenReady]);
   }
   try {
     var ro = new ResizeObserver(report);
-    if (document.documentElement) ro.observe(document.documentElement);
-    if (document.body) ro.observe(document.body);
+    var root = pagePart(document, 'documentElement');
+    if (root) ro.observe(root);
+    if (pageBody()) ro.observe(pageBody());
   } catch (e) {}
   try {
     var mo = new MutationObserver(function (records) {
@@ -268,10 +282,10 @@ const HEIGHT_REPORTER = `
         return;
       }
     });
-    if (document.body) mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    if (pageBody()) mo.observe(pageBody(), { childList: true, subtree: true, attributes: true, characterData: true });
   } catch (e) {}
   try {
-    Array.prototype.forEach.call(document.images || [], function (img) {
+    Array.prototype.forEach.call(pageCall(document, 'querySelectorAll', ['img']), function (img) {
       if (!img.complete) img.addEventListener('load', report);
       img.addEventListener('error', report);
     });
@@ -289,29 +303,31 @@ const HEIGHT_REPORTER = `
 // gesture on release. Guarded so re-injection (onLoadEnd) is a no-op.
 const SWIPE_DETECTOR = `
 (function () {
-  if (window.__rnSwipeInit) return;
+  ${PAGE_DOM_SOURCE}
+  if (pageGlobal(window, '__rnSwipeInit') === true) return;
   window.__rnSwipeInit = true;
   var x0 = 0, y0 = 0, t0 = 0, tracking = false;
-  document.addEventListener('touchstart', function (e) {
+  pageCall(document, 'addEventListener', ['touchstart', function (e) {
     if (e.touches.length !== 1) { tracking = false; return; }
     var t = e.touches[0];
     x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); tracking = true;
-  }, { passive: true, capture: true });
-  document.addEventListener('touchend', function (e) {
+  }, { passive: true, capture: true }]);
+  pageCall(document, 'addEventListener', ['touchend', function (e) {
     if (!tracking) return;
     tracking = false;
     // While the content is pinch-zoomed, horizontal flicks pan the zoomed
     // content — never switch mails.
-    if (window.__rnZoom && (window.__rnZoom.pinching || window.__rnZoom.scale > 1.001)) return;
+    var zoom = pageGlobal(window, '__rnZoom');
+    if (zoom && (zoom.pinching || zoom.scale > 1.001)) return;
     var t = e.changedTouches[0];
     if (!t) return;
     var dx = t.clientX - x0, dy = t.clientY - y0, dt = Date.now() - t0;
     if (dt < 700 && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.8) {
       if (window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'swipe', dir: dx < 0 ? 'next' : 'prev' }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'swipe', dir: dx < 0 ? 'next' : 'prev', ms: dt }));
       }
     }
-  }, { passive: true, capture: true });
+  }, { passive: true, capture: true }]);
   true;
 })();
 `;
@@ -328,9 +344,10 @@ const SWIPE_DETECTOR = `
 // messages let the RN side freeze the pane scroll / pager as a second guard.
 const PINCH_ZOOM = `
 (function () {
-  if (window.__rnPinchInit) return;
+  ${PAGE_DOM_SOURCE}
+  if (pageGlobal(window, '__rnPinchInit') === true) return;
   window.__rnPinchInit = true;
-  var Z = window.__rnZoom = window.__rnZoom || {
+  var Z = window.__rnZoom = pageGlobal(window, '__rnZoom') || {
     scale: 1, tx: 0, pinching: false, fit: 1, layoutW: 0, avail: 0,
   };
   var MAX_ZOOM = 4;
@@ -343,8 +360,13 @@ const PINCH_ZOOM = `
       window.ReactNativeWebView.postMessage(JSON.stringify(msg));
     }
   }
+  // The height reporter's hooks on window: __rnApplyZoom and __rnReport.
+  function hook(name) {
+    var fn = pageGlobal(window, name);
+    if (typeof fn === 'function') fn();
+  }
   function apply() {
-    if (window.__rnApplyZoom) window.__rnApplyZoom();
+    hook('__rnApplyZoom');
   }
   // Height reports are rAF-throttled during the gesture so the RN container
   // keeps up with the growing content without re-measuring on every move.
@@ -353,7 +375,7 @@ const PINCH_ZOOM = `
     rafPending = true;
     requestAnimationFrame(function () {
       rafPending = false;
-      if (window.__rnReport) window.__rnReport();
+      hook('__rnReport');
     });
   }
   function dist(t0, t1) {
@@ -361,7 +383,7 @@ const PINCH_ZOOM = `
     return Math.sqrt(dx * dx + dy * dy);
   }
 
-  document.addEventListener('touchstart', function (e) {
+  pageCall(document, 'addEventListener', ['touchstart', function (e) {
     if (e.touches.length === 2) {
       var t0 = e.touches[0], t1 = e.touches[1];
       pinch = {
@@ -381,9 +403,9 @@ const PINCH_ZOOM = `
     } else {
       pan = null;
     }
-  }, { passive: false, capture: true });
+  }, { passive: false, capture: true }]);
 
-  document.addEventListener('touchmove', function (e) {
+  pageCall(document, 'addEventListener', ['touchmove', function (e) {
     if (pinch && e.touches.length === 2) {
       e.preventDefault();
       var t0 = e.touches[0], t1 = e.touches[1];
@@ -406,7 +428,7 @@ const PINCH_ZOOM = `
       Z.tx = pan.tx0 + (e.touches[0].clientX - pan.x0);
       apply();
     }
-  }, { passive: false, capture: true });
+  }, { passive: false, capture: true }]);
 
   function onTouchEnd(e) {
     if (pinch && e.touches.length < 2) {
@@ -415,7 +437,7 @@ const PINCH_ZOOM = `
       if (Z.scale < 1.02) { Z.scale = 1; Z.tx = 0; }
       Z.pinching = false;
       apply();
-      if (window.__rnReport) window.__rnReport();
+      hook('__rnReport');
       post({ type: 'zoom', pinching: false, scale: Z.scale });
       // A finger left on screen continues as a pan.
       if (e.touches.length === 1 && Z.scale > 1.001) {
@@ -424,8 +446,8 @@ const PINCH_ZOOM = `
     }
     if (e.touches.length === 0) pan = null;
   }
-  document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
-  document.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+  pageCall(document, 'addEventListener', ['touchend', onTouchEnd, { passive: true, capture: true }]);
+  pageCall(document, 'addEventListener', ['touchcancel', onTouchEnd, { passive: true, capture: true }]);
   true;
 })();
 `;
@@ -439,9 +461,10 @@ export default function EmailBodyView({
   const t = useLocaleStore((s) => s.t);
   const navigation = useNavigation<Nav>();
   const externalContentPolicy = useSettingsStore((s) => s.externalContentPolicy);
-  // No third-party traffic (webmail #903): remote content never loads,
-  // whatever the policy or trust says, and nothing offers to load it.
-  const remoteBlockedByOrg = useNoThirdPartyTraffic();
+  // No third-party traffic (webmail #903), or the organisation locked
+  // External content to "block": remote content never loads, whatever the
+  // setting or trust says, and nothing offers to load it.
+  const remoteBlockedByOrg = useRemoteContentBlockedByOrg();
   const isSenderTrusted = useSettingsStore((s) => s.isSenderTrusted);
   const addTrustedSender = useSettingsStore((s) => s.addTrustedSender);
   const trustedSendersAddressBook = useSettingsStore((s) => s.trustedSendersAddressBook);
@@ -528,10 +551,7 @@ export default function EmailBodyView({
   // trusted, regardless of what the detection pass finds - the pass only
   // drives the banner and the placeholder swap.
   const shouldBlock =
-    !!rawHtml && (
-      remoteBlockedByOrg ||
-      (!trusted && !allowOnce && externalContentPolicy !== 'allow')
-    );
+    !!rawHtml && readerBlocksRemoteContent({ blockedByOrg: remoteBlockedByOrg, trusted, allowOnce, externalContentPolicy });
 
   // The WebView's height: what the page reported, else the height this body
   // had the last time it was shown, else (see `fill`) an estimate. Never a
@@ -606,6 +626,8 @@ export default function EmailBodyView({
     () => (resolvedTheme === 'dark' ? { background: c.background, text: c.text, link: c.textLink } : undefined),
     [resolvedTheme, c.background, c.text, c.textLink],
   );
+  const activeThemeId = useSettingsStore((s) => s.activeThemeId);
+  const darkCanvas = resolvePalette('dark', activeThemeId).background;
   const prepared = React.useMemo(() => bodyDocument({
     key: `${jmapAccountId ?? ''}|${email.id}`,
     rawHtml,
@@ -614,6 +636,7 @@ export default function EmailBodyView({
     blockRemoteImages: shouldBlock,
     cidMap,
     isDark: renderAsDark,
+    darkCanvas,
     messageSpacing,
     plainTextFont,
     quoteLabels,
@@ -621,18 +644,26 @@ export default function EmailBodyView({
     plainDarkColors,
     appFont,
   }), [
-    jmapAccountId, email.id, rawHtml, text, email.preview, emptyLabel, shouldBlock, cidMap, renderAsDark,
+    jmapAccountId, email.id, rawHtml, text, email.preview, emptyLabel, shouldBlock, cidMap, renderAsDark, darkCanvas,
     messageSpacing, plainTextFont, quoteLabels, textFactor, plainDarkColors, appFont,
   ]);
 
-  const source = React.useMemo(
-    () => ({ html: reduceMotion && prepared.isHtml ? withReducedMotion(prepared.html) : prepared.html }),
-    [prepared.html, prepared.isHtml, reduceMotion],
-  );
+  // Reported as phishing ($phishing, on this device or elsewhere): every
+  // link is turned off and a banner says so (webmail 50f95f446).
+  const phishingMarked = isPhishingMarked(email);
+  const linksOff = React.useMemo(() => ({
+    title: t('phishing_report.link_off', 'link turned off'),
+    note: t('phishing_report.link_off_note', '(link turned off)'),
+  }), [t]);
+  const source = React.useMemo(() => {
+    const html = reduceMotion && prepared.isHtml ? withReducedMotion(prepared.html) : prepared.html;
+    return { html: phishingMarked ? turnOffLinks(html, linksOff) : html };
+  }, [prepared.html, prepared.isHtml, reduceMotion, phishingMarked, linksOff]);
   const pauseLabels = React.useMemo(() => ({
     play: t('email_viewer.play_animation', 'Play animation'),
     pause: t('email_viewer.pause_animation', 'Pause animation'),
   }), [t]);
+  const darkSurface = prepared.recolorDark ? { backgroundColor: emailDarkCanvasColor(darkCanvas) } : undefined;
   const showBanner = shouldBlock && prepared.blockedExternal;
   // Still cut off after the API's larger refetch (or the refetch failed).
   const showTruncated = !bodyOverride && hasTruncatedDisplayedBody(email);
@@ -649,9 +680,9 @@ export default function EmailBodyView({
       + (prepared.isHtml ? buildQuoteCollapseScript(quoteLabels) : '')
       + (prepared.isHtml ? IMG_FIXUP_SCRIPT : '')
       + (prepared.isHtml && reduceMotion ? buildPauseAnimatedImagesScript(pauseLabels) : '')
-      + (prepared.recolorDark ? buildEmailDarkModeScript({ remoteContentAllowed: !shouldBlock }) : '')
+      + (prepared.recolorDark ? buildEmailDarkModeScript({ remoteContentAllowed: !shouldBlock, canvas: emailDarkCanvas(darkCanvas) }) : '')
       + HEIGHT_REPORTER + SWIPE_DETECTOR + PINCH_ZOOM,
-    [prepared.isHtml, prepared.recolorDark, shouldBlock, quoteLabels, textFactor, reduceMotion, pauseLabels],
+    [prepared.isHtml, prepared.recolorDark, shouldBlock, darkCanvas, quoteLabels, textFactor, reduceMotion, pauseLabels],
   );
 
   // Performance harness: how much of opening a message is the WebView.
@@ -666,7 +697,7 @@ export default function EmailBodyView({
       try {
         const msg = JSON.parse(data);
         if (msg.type === 'swipe' && (msg.dir === 'prev' || msg.dir === 'next')) {
-          onSwipe?.(msg.dir);
+          onSwipe?.(msg.dir, typeof msg.ms === 'number' ? msg.ms : undefined);
         } else if (msg.type === 'zoom') {
           zoomedRef.current = !!msg.pinching || (typeof msg.scale === 'number' && msg.scale > 1.01);
           onZoomChange?.({
@@ -726,6 +757,14 @@ export default function EmailBodyView({
 
   return (
     <View style={[styles.wrapper, fill && styles.wrapperFill]}>
+      {phishingMarked && (
+        <View style={styles.phishingBanner} accessibilityRole="alert" testID="phishing-mark-banner">
+          <ShieldAlert size={16} color={c.error} />
+          <Text style={styles.phishingText}>
+            {t('phishing_report.banner', 'You reported this message as phishing. Its links are turned off.')}
+          </Text>
+        </View>
+      )}
       {plainText !== null && (
         <View style={styles.plainNote}>
           <Text style={styles.bannerText}>
@@ -769,7 +808,7 @@ export default function EmailBodyView({
         </View>
       )}
 
-      <View style={[styles.webContainer, containerSize]}>
+      <View style={[styles.webContainer, containerSize, darkSurface]}>
         <WebView
           ref={webviewRef}
           originWhitelist={['about:blank']}
@@ -826,6 +865,7 @@ export default function EmailBodyView({
             // iOS says how a navigation started, so anything but a tap is
             // refused there as well. Android always reports 'other'.
             if (!isUserLinkNavigation(request, Platform.OS)) return false;
+            if (phishingMarked) return false;
             if (/^mailto:/i.test(url)) {
               openMailto(url);
               return false;
@@ -856,6 +896,22 @@ function makeStyles(c: ThemePalette) {
   bannerText: {
     ...typography.caption,
     color: c.textMuted,
+  },
+  phishingBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    backgroundColor: c.errorBg,
+    borderBottomWidth: 1,
+    borderBottomColor: c.errorBorder,
+  },
+  phishingText: {
+    ...typography.caption,
+    flex: 1,
+    color: c.error,
+    fontWeight: '600',
   },
   bannerActions: {
     flexDirection: 'row',

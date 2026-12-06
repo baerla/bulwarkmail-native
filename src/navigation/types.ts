@@ -27,6 +27,12 @@ export interface ComposeReplyContext {
   inReplyTo?: string;
   /** Original attachments to carry along on a forward (blob refs). */
   attachments?: Attachment[];
+  /** Where the original was delivered (Delivered-To and the like), for the reply's From. */
+  deliveredTo?: string[];
+  /** The original's keywords: a reply or forward starts with its tags. */
+  keywords?: Record<string, boolean>;
+  /** The original's classification label headers (lib/outgoing/classification labelSourceHeaders). */
+  labelHeaders?: Array<{ name: string; value: string }>;
   /** JMAP id of the original message, for `$answered` / `$forwarded`. */
   originalEmailId?: string;
   /** Owning JMAP account when the original lives in a shared/group account. */
@@ -50,6 +56,10 @@ export interface ComposeDraftContext {
   references?: string[] | null;
   /** Read back from the draft's X-Priority / Importance headers (webmail #970). */
   priority?: MessagePriority;
+  /** The draft's keywords: it keeps its tags. */
+  keywords?: Record<string, boolean>;
+  /** The draft's classification label headers (X-Bulwark-Label, SIO-Label). */
+  labelHeaders?: Array<{ name: string; value: string }>;
 }
 
 export type RootStackParamList = {
@@ -101,14 +111,6 @@ export type RootStackParamList = {
   GroupDetail: { groupId: string };
   AddAccount: undefined;
   Scheduled: undefined;
-  UnifiedInbox:
-    | {
-        /** Per-role unified view ("All Sent", …); defaults to the inbox. */
-        role?: 'inbox' | 'sent' | 'drafts' | 'junk' | 'archive' | 'trash';
-        /** Cross-folder views: every included folder, unread only, starred only. */
-        view?: 'all' | 'unread' | 'starred';
-      }
-    | undefined;
 };
 
 export type MainTabsParamList = {

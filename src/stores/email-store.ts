@@ -32,9 +32,11 @@ import {
   markAsSpam as apiMarkAsSpam,
   undoSpam as apiUndoSpam,
   destroyEmails as apiDestroyEmails,
+  createMailbox,
   unprefixMailboxId,
   type EmailChangesResult,
 } from '../api/email';
+import { CAPABILITIES } from '../api/types';
 import { applyOwnWritesToList, ownEmailWritesBetween, whenOwnWritesSettled } from '../api/own-writes';
 import { provideLoadedMailboxes } from '../lib/mailbox-source';
 import { useNetworkStore } from './network-store';
@@ -50,6 +52,7 @@ import { compareEmails, levelKeyword, orderForMailbox, sanitizeSortLevels, type 
 import { buildListSort, markKeywordSortUnsupported } from '../lib/keyword-sort-polarity';
 import { generateAccountId } from '../lib/account-utils';
 import { applyKeywordPatch, revertKeywordPatch, type KeywordPatch } from '../lib/keyword-patch';
+import { rememberTrashOrigins } from '../lib/trash-origin';
 import { t } from './locale-store';
 import { useSettingsStore } from './settings-store';
 import { useOfflineCacheStore } from './offline-cache-store';
@@ -153,6 +156,13 @@ function currentAccountId(state: EmailState): string | undefined {
 export interface ViewedEmail {
   email: Email;
   accountId?: string;
+}
+
+/** Report phishing: also set `keywords` ($phishing), mark read, and say so in the undo bar. */
+export interface MarkSpamOptions {
+  keywords?: string[];
+  markRead?: boolean;
+  label?: string;
 }
 
 // The message an action works on, and whether the loaded list holds it: the
@@ -283,18 +293,21 @@ export const SCOPE_EXCEPT_TRASH_JUNK = 'all-except-trash-junk';
 /**
  * The folder scope a query runs in, resolving the unset default. A search
  * from inside Spam or Trash looks there; anywhere else it spans every
- * folder (and leaves Spam and Trash out, see `searchSkipsTrashAndJunk`).
- * Webmail 763732fdc, 3904af2cb.
+ * folder (and leaves Spam and Trash out, see `searchSkipsTrashAndJunk`),
+ * unless "Search in" is set to the open folder (#1485).
+ * Webmail 763732fdc, 3904af2cb, e4338ac47.
  */
 export function effectiveFolderScope(
   searchQuery: string,
   filters: EmailFilters,
   openRole?: string | null,
+  defaultScope: 'all' | 'folder' = useSettingsStore.getState().searchDefaultScope,
 ): SearchFolderScope {
   if (filters.keyword) return 'all';
   if (filters.folder === SCOPE_EXCEPT_TRASH_JUNK) return 'all';
   if (filters.folder) return filters.folder;
   if (!searchQuery.trim()) return 'current';
+  if (defaultScope === 'folder') return 'current';
   return isTrashOrJunkRole(openRole) ? 'current' : 'all';
 }
 
@@ -475,6 +488,7 @@ export interface EmailState {
   searchQuery: string;
   filters: EmailFilters;
   pendingUndo: UndoEntry | null;
+  lastRestored: { keys: string[]; at: number } | null;
   /**
    * Rows (by `rowKeyOf`) the user just read/unstarred/untagged while an
    * Unread/Starred/tag view was open. They stay in the list until the view
@@ -533,7 +547,7 @@ export interface EmailState {
    * Works for one id or a selection; offers undo. With `viewed`, the viewer's
    * message goes to its own account's Junk (#695).
    */
-  markSpam: (emailIds: string[], viewed?: ViewedEmail) => Promise<void>;
+  markSpam: (emailIds: string[], viewed?: ViewedEmail, opts?: MarkSpamOptions) => Promise<void>;
   /** Inverse of markSpam: back to Inbox with `$notjunk`. */
   unmarkSpam: (emailIds: string[], viewed?: ViewedEmail) => Promise<void>;
   // ── Batch (multi-select) actions ──────────────────────────────
@@ -1097,6 +1111,8 @@ function applyEmailDiff(
   return out;
 }
 
+let undoReachedServer: Promise<void> = Promise.resolve();
+
 export const useEmailStore = create<EmailState>()(
   persist(
     (set, get) => ({
@@ -1117,6 +1133,7 @@ export const useEmailStore = create<EmailState>()(
   searchQuery: '',
   filters: {},
   pendingUndo: null,
+  lastRestored: null,
   retainedIds: [],
   threadCounts: {},
   accountErrors: {},
@@ -1317,6 +1334,10 @@ export const useEmailStore = create<EmailState>()(
       }
     }
 
+    // This list load owns `loading` now: a page of the old folder that
+    // lands meanwhile must not clear it, also while the load below waits
+    // behind a refresh that is still running.
+    loadMoreOwner = null;
     set({
       ...(clearSearch ? { searchQuery: '', filters: {} } : {}),
       currentMailboxId: mailboxId,
@@ -1354,7 +1375,22 @@ export const useEmailStore = create<EmailState>()(
     if (!currentMailboxId || loading || position >= totalEmails) return;
     if (!jmapClientServesActiveAccount(activeAccountId)) return;
 
+    const mine = Symbol('load-more');
+    loadMoreOwner = mine;
     set({ loading: true });
+    // The answer belongs to another list now (account, folder, search or
+    // filters changed meanwhile): drop it, and give `loading` back unless a
+    // list load took it over (webmail fa7c58ca0, c1d4edb80).
+    const stale = () => {
+      const now = get();
+      return now.activeAccountId !== activeAccountId || now.currentMailboxId !== currentMailboxId
+        || now.searchQuery !== searchQuery || now.filters !== filters;
+    };
+    const release = () => {
+      if (loadMoreOwner !== mine) return;
+      loadMoreOwner = null;
+      set({ loading: false });
+    };
     try {
       const scope = queryScope(state, refFor(state.mailboxes, currentMailboxId));
       const filter = buildJmapFilter(searchQuery, filters);
@@ -1367,10 +1403,8 @@ export const useEmailStore = create<EmailState>()(
         }
         const page = await fetchSpanningPage(state, loaded, filter, limit);
         const now = get();
-        if (
-          now.activeAccountId !== activeAccountId || now.currentMailboxId !== currentMailboxId ||
-          now.searchQuery !== searchQuery || now.filters !== filters
-        ) return;
+        if (stale()) return release();
+        loadMoreOwner = null;
         const shown = new Set(now.emails.map(rowKeyOf));
         const added = page.list.filter((e) => !shown.has(rowKeyOf(e)));
         set({
@@ -1393,7 +1427,8 @@ export const useEmailStore = create<EmailState>()(
         accountId: scope.accountId,
         threads: !useSettingsStore.getState().disableThreading,
       });
-      if (get().activeAccountId !== activeAccountId || get().currentMailboxId !== currentMailboxId) return;
+      if (stale()) return release();
+      loadMoreOwner = null;
       const total = pagingTotal(serverTotal, position + ids.length, ids.length, limit);
       // A message that arrived between pages shifts positions and would come
       // back a second time — drop ids we already show (duplicate keys).
@@ -1422,7 +1457,8 @@ export const useEmailStore = create<EmailState>()(
       set(updates);
       highlightSearchHits({ searchQuery, filters }, filter, newEmails, scope.accountId);
     } catch (err) {
-      if (get().activeAccountId !== activeAccountId) return;
+      if (stale()) return release();
+      loadMoreOwner = null;
       set({ loading: false, error: err instanceof Error ? err.message : 'Failed to load more' });
     }
   },
@@ -1435,6 +1471,7 @@ export const useEmailStore = create<EmailState>()(
     // Both the blob upload and the import have to target the folder's owning
     // account, or the import references a blob the server can't see.
     const ref = refFor(get().mailboxes, mailboxId);
+    const keywords = importKeywords(get().mailboxes.find((m) => m.id === mailboxId)?.role);
     let imported = 0;
     let failed = 0;
     for (const file of files) {
@@ -1445,7 +1482,7 @@ export const useEmailStore = create<EmailState>()(
         for (const eml of emls) {
           try {
             const { blobId } = await uploadBytes(eml.bytes, 'message/rfc822', ref.accountId);
-            await importEmailBlob(blobId, ref.id, undefined, ref.accountId);
+            await importEmailBlob(blobId, ref.id, keywords, ref.accountId);
             imported += 1;
           } catch {
             failed += 1;
@@ -1671,7 +1708,8 @@ export const useEmailStore = create<EmailState>()(
     patchCache(email.id, { keywords: patch }, rowAccountId(state, email));
   },
 
-  markSpam: async (emailIds, viewed) => {
+  markSpam: async (emailIds, viewed, opts) => {
+    await undoReachedServer;
     const state = get();
     // A list spanning accounts files each row in its own account (#1082);
     // the viewer names its message's account itself.
@@ -1686,9 +1724,13 @@ export const useEmailStore = create<EmailState>()(
       return;
     }
     const junk = refFor(state.mailboxes, junkMailbox.id);
-    const markRead = useSettingsStore.getState().deleteAction === 'trash-and-read';
+    const markRead = opts?.markRead || useSettingsStore.getState().deleteAction === 'trash-and-read';
+    const extraKeywords = opts?.keywords ?? [];
     const junkTarget = { [junk.id]: true };
-    const keywordPatch: KeywordPatch = { $junk: true, $notjunk: null, ...(markRead ? { $seen: true } : {}) };
+    const keywordPatch: KeywordPatch = {
+      $junk: true, $notjunk: null, ...(markRead ? { $seen: true } : {}),
+      ...Object.fromEntries(extraKeywords.map((k) => [k, true])),
+    };
     const items = targets.map((e) => ({
       email: e,
       originalMailboxIds: { ...e.mailboxIds },
@@ -1700,7 +1742,7 @@ export const useEmailStore = create<EmailState>()(
         { kind: 'mailboxes', emailId: e.id, accountId: junk.accountId, mailboxIds: junkTarget },
         { kind: 'keywords', emailId: e.id, accountId: junk.accountId, patch: keywordPatch },
       ]),
-      () => apiMarkAsSpam(targets.map((e) => e.id), junk.id, junk.accountId, { markRead }),
+      () => apiMarkAsSpam(targets.map((e) => e.id), junk.id, junk.accountId, { markRead, ...(extraKeywords.length ? { keywords: extraKeywords } : {}) }),
     );
 
     const removed = new Set(listed ? targets.map(rowKeyOf) : []);
@@ -1708,9 +1750,9 @@ export const useEmailStore = create<EmailState>()(
       emails: get().emails.filter((e) => !removed.has(rowKeyOf(e))),
       pendingUndo: {
         kind: 'spam',
-        label: targets.length === 1
+        label: opts?.label ?? (targets.length === 1
           ? t('email_list.marked_as_spam', 'Marked as spam')
-          : t('email_list.marked_as_spam_count', `${targets.length} emails marked as spam`, { count: targets.length }),
+          : t('email_list.marked_as_spam_count', `${targets.length} emails marked as spam`, { count: targets.length })),
         createdAt: Date.now(),
         accountId: junk.accountId,
         keywordPatch,
@@ -1721,6 +1763,7 @@ export const useEmailStore = create<EmailState>()(
   },
 
   unmarkSpam: async (emailIds, viewed) => {
+    await undoReachedServer;
     const state = get();
     // A list spanning accounts files each row in its own account (#1082);
     // the viewer names its message's account itself.
@@ -1766,6 +1809,7 @@ export const useEmailStore = create<EmailState>()(
   },
 
   moveToMailbox: async (emailId, fromMailboxId, toMailboxId, viewed) => {
+    await undoReachedServer;
     const state = get();
     // A list spanning accounts files each row in its own account (#1082);
     // the viewer names its message's account itself.
@@ -1820,6 +1864,7 @@ export const useEmailStore = create<EmailState>()(
   },
 
   archiveEmail: async (emailId, viewed) => {
+    await undoReachedServer;
     const state = get();
     // A list spanning accounts files each row in its own account (#1082);
     // the viewer names its message's account itself.
@@ -1833,10 +1878,10 @@ export const useEmailStore = create<EmailState>()(
 
     // Archive into the *same account's* Archive folder — a shared mailbox's
     // messages can't be filed into the user's own.
-    const scoped = actionMailboxes(state, viewed);
-    const archiveMailbox = findArchiveMailbox(scoped);
+    const archiveMailbox = await ensureArchiveMailbox(() => actionMailboxes(get(), viewed));
     if (!archiveMailbox) return;
-    const archive = refFor(state.mailboxes, archiveMailbox.id);
+    const scoped = actionMailboxes(get(), viewed);
+    const archive = refFor(get().mailboxes, archiveMailbox.id);
     if (email.mailboxIds?.[archive.id]) return;
 
     const mode = useSettingsStore.getState().archiveMode;
@@ -1884,6 +1929,7 @@ export const useEmailStore = create<EmailState>()(
   },
 
   deleteEmail: async (emailId, trashMailboxId, currentMailboxId, viewed) => {
+    await undoReachedServer;
     const state = get();
     // A list spanning accounts files each row in its own account (#1082);
     // the viewer names its message's account itself.
@@ -1927,6 +1973,8 @@ export const useEmailStore = create<EmailState>()(
         { kind: 'mailboxes', emailId, accountId: source.accountId, mailboxIds: target },
         () => apiDeleteEmail(emailId, trash.id, source.id, source.accountId),
       );
+      // So Restore can put it back where it was (lib/trash-origin.ts).
+      rememberTrashOrigins([emailId], currentMailboxId, trashMailboxId);
       // "Move to Trash and mark as read" (#323): when the user picked that
       // delete action, also clear unread state for messages moved to trash.
       if (settings.deleteAction === 'trash-and-read' && email && !email.keywords?.$seen) {
@@ -1972,14 +2020,15 @@ export const useEmailStore = create<EmailState>()(
   // so a multi-select archive/move/delete is reversed with one snackbar tap.
 
   archiveEmailsBatch: async (emailIds) => {
+    await undoReachedServer;
     const state = get();
     // A list spanning accounts files each row in its own account (#1082).
     const spanning = spanningRows(state, emailIds);
     if (spanning.length > 0) return fileAcrossAccounts('archive', spanning);
-    const scoped = mailboxesForSiblingOf(state.mailboxes, state.currentMailboxId);
-    const archiveMailbox = findArchiveMailbox(scoped);
+    const archiveMailbox = await ensureArchiveMailbox(() => mailboxesForSiblingOf(get().mailboxes, get().currentMailboxId));
     if (!archiveMailbox) return;
-    const archive = refFor(state.mailboxes, archiveMailbox.id);
+    const scoped = mailboxesForSiblingOf(get().mailboxes, get().currentMailboxId);
+    const archive = refFor(get().mailboxes, archiveMailbox.id);
     const targets = rowsByKey(state, emailIds).filter((e) => !e.mailboxIds?.[archive.id]);
     if (targets.length === 0) return;
 
@@ -2024,6 +2073,7 @@ export const useEmailStore = create<EmailState>()(
   },
 
   moveEmailsToMailbox: async (emailIds, toMailboxId) => {
+    await undoReachedServer;
     const { currentMailboxId, mailboxes } = get();
     // A list spanning accounts files each row in its own account (#1082).
     const spanning = spanningRows(get(), emailIds);
@@ -2083,6 +2133,7 @@ export const useEmailStore = create<EmailState>()(
   },
 
   deleteEmailsBatch: async (emailIds, trashMailboxId, currentMailboxId) => {
+    await undoReachedServer;
     const { mailboxes } = get();
     // A list spanning accounts files each row in its own account (#1082).
     const spanning = spanningRows(get(), emailIds);
@@ -2179,6 +2230,8 @@ export const useEmailStore = create<EmailState>()(
     });
     const destroyed = toDestroy.filter((e) => !kept.has(e.id));
     const trashed = toTrash.filter((e) => !kept.has(e.id));
+    // So Restore can put them back where they were (lib/trash-origin.ts).
+    rememberTrashOrigins(trashed.map((e) => e.id), currentMailboxId, trashMailboxId);
 
     if (destroyed.length > 0) dropFromCache(destroyed.map((e) => e.id), trash.accountId);
     for (const e of trashed) {
@@ -2357,6 +2410,31 @@ export const useEmailStore = create<EmailState>()(
       return;
     }
 
+    const { currentMailboxId, emails, mailboxes } = get();
+    const shown = new Set(emails.map(rowKeyOf));
+    const back = (it: UndoEntry['items'][number]) => ({
+      ...it.email,
+      mailboxIds: it.originalMailboxIds,
+      ...(it.originalKeywords ? { keywords: it.originalKeywords } : {}),
+    });
+    const spanned = entry.items.filter((it) => it.email.jmapAccountId);
+    let restored: Email[] = [];
+    if (spanned.length > 0) {
+      if (spansAccounts(get())) restored = spanned.filter((it) => !shown.has(rowKeyOf(it.email))).map(back);
+    } else if (currentMailboxId && entry.accountId === currentAccountId(get())) {
+      const currentRawId = rawMailboxId(mailboxes, currentMailboxId);
+      restored = entry.items
+        .filter((it) => it.originalMailboxIds[currentRawId] && !shown.has(rowKeyOf(it.email)))
+        .map(back);
+    }
+    const restoredKeys = new Set(restored.map(rowKeyOf));
+    if (restored.length > 0) {
+      set({
+        emails: [...restored, ...emails].sort(listComparator(get())),
+        lastRestored: { keys: [...restoredKeys], at: Date.now() },
+      });
+    }
+
     // An action on a list spanning accounts is undone in each item's account.
     const accountOf = (it: UndoEntry['items'][number]) => it.accountId ?? entry.accountId;
     const byAccount = new Map<string, { accountId?: string; items: UndoEntry['items'] }>();
@@ -2366,6 +2444,11 @@ export const useEmailStore = create<EmailState>()(
       if (group) group.items.push(it);
       else byAccount.set(accountId ?? '', { accountId, items: [it] });
     }
+    let reached!: () => void;
+    // Chained: an undo started while another is still out must not let a
+    // following action overtake the first one.
+    const thisUndo = new Promise<void>((resolve) => { reached = resolve; });
+    undoReachedServer = Promise.all([undoReachedServer, thisUndo]).then(() => undefined);
     try {
       await applyOrQueueBatch(
         entry.items.map((it): OutboxOp => ({
@@ -2420,47 +2503,14 @@ export const useEmailStore = create<EmailState>()(
         }, accountOf(it));
       }
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : t('email_list.undo_failed', 'Undo failed') });
-      return;
+      set({
+        emails: get().emails.filter((e) => !restoredKeys.has(rowKeyOf(e))),
+        error: err instanceof Error ? err.message : t('email_list.undo_failed', 'Undo failed'),
+      });
+    } finally {
+      reached();
     }
 
-    // Re-insert each restored email into the visible list if its original
-    // mailboxIds include the current view. Server is the source of truth for
-    // ordering, but local re-insertion gives the user instant feedback. Only
-    // into a list of the same account: mailbox ids repeat across accounts.
-    const { currentMailboxId, emails, mailboxes } = get();
-    const spanned = entry.items.filter((it) => it.email.jmapAccountId);
-    if (spanned.length > 0) {
-      // Rows of a list spanning accounts go back while that list is shown.
-      if (spansAccounts(get())) {
-        const shown = new Set(emails.map(rowKeyOf));
-        const restored = spanned
-          .filter((it) => !shown.has(rowKeyOf(it.email)))
-          .map((it) => ({
-            ...it.email,
-            mailboxIds: it.originalMailboxIds,
-            ...(it.originalKeywords ? { keywords: it.originalKeywords } : {}),
-          }));
-        set({ emails: [...restored, ...emails].sort(listComparator(get())) });
-      }
-    } else if (currentMailboxId && entry.accountId === currentAccountId(get())) {
-      const currentRawId = rawMailboxId(mailboxes, currentMailboxId);
-      const restored = entry.items
-        .filter((it) => it.originalMailboxIds[currentRawId])
-        .map((it) => ({
-          ...it.email,
-          mailboxIds: it.originalMailboxIds,
-          ...(it.originalKeywords ? { keywords: it.originalKeywords } : {}),
-        }));
-      if (restored.length > 0) {
-        const ascending = useSettingsStore.getState().mailSortAscending;
-        const merged = [...restored, ...emails].sort((a, b) => {
-          const byDate = new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime();
-          return ascending ? -byDate : byDate;
-        });
-        set({ emails: merged });
-      }
-    }
   },
 
   clearUndo: () => set({ pendingUndo: null }),
@@ -2490,6 +2540,7 @@ export const useEmailStore = create<EmailState>()(
     retainedIds: [],
     threadCounts: {},
     accountErrors: {},
+    lastRestored: null,
   }),
     }),
     {
@@ -3092,12 +3143,14 @@ function withThreadCounts(counts: Record<string, number>, threads: Thread[]): Re
 
 // Conversation sizes for rows no list page brought any for: restored from a
 // snapshot, or added by Email/queryChanges. Fire-and-forget; the loaded-page
-// count stands in until they land (and if the request fails).
-async function fillThreadCounts(emails: Email[], accountId: string | undefined): Promise<void> {
+// count stands in until they land (and if the request fails). `all` reads
+// every row's again: mail came or went outside the rows on screen (a reply
+// draft saved or discarded in Drafts), which no row's own change reports.
+async function fillThreadCounts(emails: Email[], accountId: string | undefined, all = false): Promise<void> {
   if (useSettingsStore.getState().disableThreading) return;
   const { threadCounts, currentMailboxId, activeAccountId } = useEmailStore.getState();
   const missing = Array.from(new Set(
-    emails.map((e) => e.threadId).filter((id) => id && threadCounts[id] === undefined),
+    emails.map((e) => e.threadId).filter((id) => id && (all || threadCounts[id] === undefined)),
   ));
   if (missing.length === 0) return;
   try {
@@ -3110,6 +3163,49 @@ async function fillThreadCounts(emails: Email[], accountId: string | undefined):
   }
 }
 
+/**
+ * The Archive folder of the account `scope()` lists, created when it has none
+ * (webmail ensureArchiveMailbox, #1176): Stalwart's default folders have no
+ * archive-role mailbox, so on a fresh account Archive did nothing. Made in
+ * that account with the `archive` role, then the folder list is read again.
+ * Undefined, with the store's error set, when it can't be made (offline, or
+ * the account may not create top-level folders).
+ */
+export async function ensureArchiveMailbox(scope: () => Mailbox[]): Promise<Mailbox | undefined> {
+  const store = useEmailStore;
+  const existing = findArchiveMailbox(scope());
+  if (existing) return existing;
+  const missing = () => {
+    store.setState({ error: t('email_list.no_archive_folder', 'Could not find an Archive folder on the server.') });
+    return undefined;
+  };
+  const sample = scope()[0];
+  const accountId = sample?.isShared ? sample.accountId : undefined;
+  const mail = jmapClient.getAccountCapability?.(CAPABILITIES.MAIL, accountId) as { mayCreateTopLevelMailbox?: boolean } | undefined;
+  if (mail?.mayCreateTopLevelMailbox === false) return missing();
+  try {
+    await createMailbox({ name: 'Archive', role: 'archive' }, accountId);
+    await store.getState().fetchMailboxes();
+  } catch (err) {
+    console.warn('[email-store] creating the Archive folder failed', err);
+    return missing();
+  }
+  return findArchiveMailbox(scope()) ?? missing();
+}
+
+/**
+ * The keywords of a message imported into a folder: read, and in Drafts also
+ * a draft, so it opens in the composer to be edited and sent (webmail
+ * lib/file-drop/import-keywords.ts, #1535).
+ */
+export function importKeywords(role: string | null | undefined): Record<string, boolean> {
+  return role === 'drafts' ? { $seen: true, $draft: true } : { $seen: true };
+}
+
+// The page load that set `loading`, if one did: a load whose answer is
+// dropped clears the flag only while no list load has taken it over since.
+let loadMoreOwner: symbol | null = null;
+
 async function refreshEmailsImpl(): Promise<void> {
   const get = useEmailStore.getState;
   const set = useEmailStore.setState;
@@ -3117,6 +3213,7 @@ async function refreshEmailsImpl(): Promise<void> {
     const { currentMailboxId, searchQuery, filters, emails: existing, activeAccountId } = state;
     if (!currentMailboxId) return;
     if (!jmapClientServesActiveAccount(activeAccountId)) return;
+    loadMoreOwner = null;
     set({ loading: true, error: null });
 
     // A shared (group account) folder is queried against its owning account
@@ -3187,6 +3284,7 @@ async function refreshEmailsImpl(): Promise<void> {
           // another folder was open are not skipped.
           let updatedIds: string[] = [];
           let destroyedExtra: string[] = [];
+          let createdIds: string[] = [];
           let nextEmailState: string | undefined = emailState;
           // Drain `hasMoreChanges`: the server caps one response, so keep
           // asking from the returned state until the delta is complete
@@ -3205,6 +3303,7 @@ async function refreshEmailsImpl(): Promise<void> {
             }
             updatedIds.push(...ec.updated);
             destroyedExtra.push(...ec.destroyed);
+            createdIds.push(...ec.created);
             nextEmailState = ec.newState;
             since = ec.hasMoreChanges && ec.newState !== since ? ec.newState : undefined;
           }
@@ -3281,7 +3380,12 @@ async function refreshEmailsImpl(): Promise<void> {
               },
             },
           });
-          void fillThreadCounts(trimmed, ref.accountId);
+          // A message destroyed, or created anywhere but in these rows,
+          // may have changed the size of a conversation shown here although
+          // none of its rows changed: read them all again.
+          const onScreen = new Set(trimmed.map((e) => e.id));
+          const cameOrWent = destroyedExtra.length > 0 || createdIds.some((id) => !onScreen.has(id));
+          void fillThreadCounts(trimmed, ref.accountId, cameOrWent);
           return;
         }
         // queryChanges === null → cannotCalculateChanges. Drop our queryState

@@ -167,15 +167,33 @@ async function createPairingLink(user) {
       await page.waitForURL((u) => !/\/login/.test(u.pathname), { timeout: 30_000 });
     }
 
-    await page.goto(`${WEBMAIL}/en/settings/security`, { waitUntil: 'domcontentloaded' });
+    // The Security page now and then lands on the webmail's "Something went
+    // wrong / This page stopped working" screen instead: load it again, up
+    // to twice, before giving up.
     const show = page.getByRole('button', { name: /Show QR code/i });
-    await show.waitFor({ timeout: 30_000 });
+    for (let attempt = 1; ; attempt++) {
+      if (attempt === 1) await page.goto(`${WEBMAIL}/en/settings/security`, { waitUntil: 'domcontentloaded' });
+      else await page.reload({ waitUntil: 'domcontentloaded' });
+      try {
+        await show.waitFor({ timeout: attempt === 3 ? 30_000 : 20_000 });
+        break;
+      } catch (err) {
+        if (attempt === 3) throw err;
+        if (process.env.HELPER_SHOTS) {
+          await page.screenshot({ path: path.join(process.env.HELPER_SHOTS, `pair-${user}-retry-${Date.now()}.png`), fullPage: true }).catch(() => undefined);
+        }
+        log(`pair: no "Show QR code" for ${user} (attempt ${attempt}), loading the page again`);
+      }
+    }
     await show.click();
 
     // Step-up: the password again (and a code for a TOTP account).
     const linkInput = page.locator('input[readonly][value^="bulwarkmail://"]');
     // The Security page has other password forms; use the link-device one.
-    const form = page.locator('form', { hasText: /confirm it's you/i });
+    // Its prompt reads "Enter your password to confirm it's you. ... your
+    // password is not sent to the phone." or, in plain language, "Type your
+    // password to show it's you. Your password is not sent to the phone."
+    const form = page.locator('form', { hasText: /password is not sent to the phone/i });
     const pw = form.locator('input[type=password]').first();
     await Promise.race([
       linkInput.waitFor({ timeout: 30_000 }),

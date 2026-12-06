@@ -1,33 +1,25 @@
 import React from 'react';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { Mail } from '../components/icons';
 
 import EmailListScreen from './EmailListScreen';
-import EmailThreadScreen from './EmailThreadScreen';
-import SidebarDrawer, { DOCKED_WIDTH } from '../components/SidebarDrawer';
+import UnifiedInboxScreen from './UnifiedInboxScreen';
+import MessagePane from '../components/MessagePane';
+import SidebarDrawer from '../components/SidebarDrawer';
 import type { RootStackParamList } from '../navigation/types';
+import { showMailFolders, useUnifiedView } from '../navigation/unified-view';
 import type { Email } from '../api/types';
 import { useEmailStore, viewerParamsForRow } from '../stores/email-store';
 import { useSettingsStore } from '../stores/settings-store';
-import { useLocaleStore } from '../stores/locale-store';
 import { mailboxAccountId } from '../lib/mailbox-tree';
 import { prefetchMessage } from '../lib/email-detail-cache';
 import { collapseThreads, rowKeyOf } from '../lib/thread-utils';
-import { listPaneWidth, useLayout } from '../lib/use-layout';
+import { useMailLayout } from '../lib/use-mail-layout';
+import { rowAfterRemoval, useMessagePane, type ThreadParams } from '../lib/use-message-pane';
 import { useColors } from '../theme/colors';
-import { spacing, typography, type ThemePalette } from '../theme/tokens';
+import type { ThemePalette } from '../theme/tokens';
 
-type ThreadParams = RootStackParamList['EmailThread'];
 type RootNav = NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
-
-/** What the detail pane shows: the route params plus the row it came from. */
-interface OpenMessage {
-  params: ThreadParams;
-  rowKey: string;
-  /** Position of the row in the list when it was opened. */
-  index: number;
-}
 
 function threadParamsFor(email: Email): ThreadParams {
   // The list holds the open folder's mail: name its account so the viewer
@@ -50,19 +42,22 @@ function visibleRows(): Email[] {
 
 /**
  * The Mail tab. On a phone it is the list, and a message opens on the stack.
- * On a wide window (`useLayout().isSplit`) the message opens in a pane next
- * to the list, and on the widest the folder list is a permanent sidebar; the
+ * Where the tab has room (`useMailLayout`) the message opens in a pane next
+ * to the list, and with more room the folder list is a permanent sidebar; the
  * same viewer screen runs in the pane with a navigation that keeps it there.
+ * A unified view (All inboxes, All mail, ...) takes the place of the list and
+ * its pane, between the folder list and the tab bar like any folder (#119).
  */
 export default function MailTab({ navigation }: { navigation: RootNav }) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
-  const t = useLocaleStore((s) => s.t);
-  const layout = useLayout();
-  const { width } = useWindowDimensions();
-  const [open, setOpen] = React.useState<OpenMessage | null>(null);
-  // The pager in the pane can move to another message; the list follows it.
-  const [activeKey, setActiveKey] = React.useState<string | null>(null);
+  const readingPane = useSettingsStore((s) => s.readingPane);
+  // Sized from the tab's own room, right of the tab rail (whose width follows
+  // its labels), and one pane when the reader would get less than its
+  // minimum (#104).
+  const layout = useMailLayout(true);
+  const pane = useMessagePane(navigation, layout.isSplit, readingPane === 'off');
+  const { show, close, openRef, setActiveKey } = pane;
 
   const openEmail = React.useCallback((email: Email) => {
     const params = threadParamsFor(email);
@@ -74,96 +69,83 @@ export default function MailTab({ navigation }: { navigation: RootNav }) {
     }
     const key = rowKeyOf(email);
     const index = Math.max(0, visibleRows().findIndex((e) => rowKeyOf(e) === key));
-    setOpen({ params, rowKey: key, index });
-    setActiveKey(key);
-  }, [layout.isSplit, navigation]);
-
-  // The window got narrow (split-screen, a fold) with a message open: carry
-  // it over to the stack so it stays on screen.
-  const openRef = React.useRef(open);
-  openRef.current = open;
-  React.useEffect(() => {
-    if (layout.isSplit || !openRef.current) return;
-    navigation.navigate('EmailThread', openRef.current.params);
-    setOpen(null);
-    setActiveKey(null);
-  }, [layout.isSplit, navigation]);
+    show({ params, rowKey: key, index });
+  }, [layout.isSplit, navigation, show]);
 
   // Another folder: its list has nothing to do with the message on show.
   const currentMailboxId = useEmailStore((s) => s.currentMailboxId);
+  const unified = useUnifiedView((s) => s.target);
   React.useEffect(() => {
-    setOpen(null);
-    setActiveKey(null);
-  }, [currentMailboxId]);
+    close();
+  }, [currentMailboxId, unified, close]);
+
+  // Signed out, the next sign-in starts on its folders.
+  React.useEffect(() => showMailFolders, []);
 
   // A message that moved out of the list (deleted, archived, moved, marked
   // spam) leaves the pane to the row that took its place, as Apple Mail does.
   const showNextAfterRemoval = React.useCallback(() => {
     const current = openRef.current;
     if (!current) return;
-    const rows = visibleRows();
-    const next = rows[Math.min(current.index, rows.length - 1)];
-    if (!next || rowKeyOf(next) === current.rowKey) {
-      setOpen(null);
-      setActiveKey(null);
-      return;
-    }
-    openEmail(next);
-  }, [openEmail]);
-
-  // The viewer drives its stack through `goBack` / `navigate`; in the pane
-  // `goBack` means "this message is done" and other routes go to the stack.
-  const paneNavigation = React.useMemo(() => ({
-    ...navigation,
-    goBack: showNextAfterRemoval,
-    navigate: (...args: unknown[]) => {
-      const [name, params] = args as [unknown, ThreadParams | undefined];
-      if (name === 'EmailThread' && params) {
-        setOpen({ params, rowKey: params.emailId, index: openRef.current?.index ?? 0 });
-        return;
-      }
-      (navigation.navigate as (...a: unknown[]) => void)(...args);
-    },
-  }), [navigation, showNextAfterRemoval]);
+    const next = rowAfterRemoval(visibleRows(), current, rowKeyOf);
+    if (next) openEmail(next);
+    else close();
+  }, [openRef, openEmail, close]);
 
   const onActiveChange = React.useCallback((id: string) => {
     const row = useEmailStore.getState().emails.find((e) => e.id === id);
     setActiveKey(row ? rowKeyOf(row) : id);
-  }, []);
+  }, [setActiveKey]);
 
   const list = (
     <EmailListScreen
       onComposePress={() => navigation.navigate('Compose')}
       onEmailPress={openEmail}
-      activeRowKey={layout.isSplit ? activeKey : null}
+      activeRowKey={layout.isSplit ? pane.activeKey : null}
+      split={layout.isSplit}
       sidebarDocked={layout.hasSidebar}
+      covered={!!unified}
     />
   );
-  if (!layout.isSplit) return list;
+  // The room right of a docked folder list, for a unified view's list and pane.
+  const roomWidth = layout.listWidth + layout.detailWidth;
 
-  const listWidth = listPaneWidth(width - (layout.hasSidebar ? DOCKED_WIDTH : 0));
+  // On a wide window the stored reading pane setting picks the layout: wait
+  // for it, so the list mounts once and the split never flashes up (#93).
+  if (!layout.ready) return <View style={styles.row} onLayout={layout.onLayout} />;
+
+  // One tree for both layouts, so the list keeps its place (scroll, search)
+  // when the split comes or goes (a rotation, a fold); the row measures the
+  // room it has. Under a unified view the folder list stays mounted too, as
+  // it did under the screen the view used to be.
   return (
-    <View style={styles.row}>
+    <View style={styles.row} onLayout={layout.onLayout}>
       {layout.hasSidebar && <SidebarDrawer docked visible onClose={noop} />}
-      <View style={[styles.listPane, { width: listWidth }]}>{list}</View>
-      <View style={styles.detailPane}>
-        {open ? (
-          <EmailThreadScreen
-            route={{ key: 'mail-pane', name: 'EmailThread', params: open.params }}
-            navigation={paneNavigation as unknown as React.ComponentProps<typeof EmailThreadScreen>['navigation']}
-            embedded
+      {unified && (
+        <View style={styles.fill}>
+          <UnifiedInboxScreen
+            // Each view starts as a list of its own: no search or selection carried over.
+            key={`${unified.view ?? ''}/${unified.role ?? 'inbox'}`}
+            navigation={navigation}
+            role={unified.role}
+            view={unified.view}
+            width={roomWidth}
+            sidebarDocked={layout.hasSidebar}
+          />
+        </View>
+      )}
+      <View style={[layout.isSplit ? [styles.listPane, { width: layout.listWidth }] : styles.fill, unified && styles.hidden]}>{list}</View>
+      {layout.isSplit && !unified && (
+        <View style={styles.fill}>
+          <MessagePane
+            message={pane.open}
+            navigation={navigation}
+            onRemoved={showNextAfterRemoval}
+            onReplace={pane.replace}
             onActiveChange={onActiveChange}
           />
-        ) : (
-          <View style={styles.empty}>
-            <Mail size={40} color={c.textMuted} strokeWidth={1.5} />
-            <Text style={styles.emptyTitle}>{t('email_viewer.no_email_selected', 'No email selected')}</Text>
-            <Text style={styles.emptyText}>
-              {t('email_viewer.no_email_description', 'Select an email from the list to view it here')}
-            </Text>
-          </View>
-        )}
-      </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -174,9 +156,7 @@ function makeStyles(c: ThemePalette) {
   return StyleSheet.create({
     row: { flex: 1, flexDirection: 'row', backgroundColor: c.background },
     listPane: { borderRightWidth: 1, borderRightColor: c.border },
-    detailPane: { flex: 1 },
-    empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm, padding: spacing.xl },
-    emptyTitle: { ...typography.bodySemibold, color: c.text, marginTop: spacing.sm },
-    emptyText: { ...typography.body, color: c.textMuted, textAlign: 'center' },
+    fill: { flex: 1 },
+    hidden: { display: 'none' },
   });
 }

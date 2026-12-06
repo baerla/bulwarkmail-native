@@ -19,6 +19,7 @@ const DATE_FNS_LOCALE_LOADERS: Record<LocaleCode, () => Locale> = {
   cs: () => require('date-fns/locale/cs').cs,
   da: () => require('date-fns/locale/da').da,
   de: () => require('date-fns/locale/de').de,
+  el: () => require('date-fns/locale/el').el,
   es: () => require('date-fns/locale/es').es,
   et: () => require('date-fns/locale/et').et,
   fa: () => require('date-fns/locale/fa-IR').faIR,
@@ -31,6 +32,7 @@ const DATE_FNS_LOCALE_LOADERS: Record<LocaleCode, () => Locale> = {
   lv: () => require('date-fns/locale/lv').lv,
   mn: () => require('date-fns/locale/mn').mn,
   nb: () => require('date-fns/locale/nb').nb,
+  nn: () => require('date-fns/locale/nn').nn,
   nl: () => require('date-fns/locale/nl').nl,
   pl: () => require('date-fns/locale/pl').pl,
   pt: () => require('date-fns/locale/pt').pt,
@@ -40,6 +42,7 @@ const DATE_FNS_LOCALE_LOADERS: Record<LocaleCode, () => Locale> = {
   th: () => require('date-fns/locale/th').th,
   tr: () => require('date-fns/locale/tr').tr,
   uk: () => require('date-fns/locale/uk').uk,
+  vi: () => require('date-fns/locale/vi').vi,
   zh: () => require('date-fns/locale/zh-CN').zhCN,
   'zh-TW': () => require('date-fns/locale/zh-TW').zhTW,
 };

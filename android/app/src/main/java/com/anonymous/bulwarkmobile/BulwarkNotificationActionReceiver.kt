@@ -3,9 +3,15 @@ package com.anonymous.bulwarkmobile
 import android.app.Application
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
+import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -13,6 +19,7 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.jstasks.HeadlessJsTaskEventListener
+import kotlin.concurrent.thread
 
 class BulwarkNotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -22,10 +29,21 @@ class BulwarkNotificationActionReceiver : BroadcastReceiver() {
         val accountId = intent.getStringExtra(NotificationTapStore.EXTRA_ACCOUNT_ID)
         val jmapAccountId = intent.getStringExtra(NotificationTapStore.EXTRA_JMAP_ACCOUNT_ID)
 
-        // Dismiss the notification immediately from the tray
+        // Copy code: the notification stays, for Archive or Delete after it.
+        if (action == "copyCode") {
+            val code = intent.getStringExtra(BulwarkFcmModule.EXTRA_CODE)
+            if (!code.isNullOrBlank()) copyCode(context, code, intent.getStringExtra(BulwarkFcmModule.EXTRA_CODE_COPIED_LABEL))
+            return
+        }
+
+        // Dismiss the notification immediately from the tray and clean up the
+        // group summary if fewer than two child notifications remain.
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (notificationId != null) {
             manager.cancel(notificationId, notificationId.hashCode())
+        }
+        if (!accountId.isNullOrBlank()) {
+            BulwarkFcmModule.refreshGroupSummaryAfterCancel(context, accountId)
         }
 
         if (emailId.isNullOrBlank() || action.isNullOrBlank() || accountId.isNullOrBlank()) {
@@ -34,8 +52,9 @@ class BulwarkNotificationActionReceiver : BroadcastReceiver() {
         }
 
         // On Android 8+, a broadcast receiver in background cannot start a Service
-        // (BackgroundServiceStartNotAllowedException). Instead, we use goAsync() and
-        // HeadlessJs.withReadyReactContext to execute the headless JS task directly.
+        // (BackgroundServiceStartNotAllowedException). We use goAsync() and execute
+        // the JMAP action natively first (avoiding the background JS freeze on Samsung
+        // One UI, #94), falling back to HeadlessJs only if native execution fails.
         val pendingResult = goAsync()
         val app = context.applicationContext as Application
         val mainHandler = Handler(Looper.getMainLooper())
@@ -49,6 +68,32 @@ class BulwarkNotificationActionReceiver : BroadcastReceiver() {
         }
         mainHandler.postDelayed(timeoutRunnable, 20_000L)
 
+        thread(name = "bulwark-notif-action") {
+            if (BulwarkNativePushFetcher.executeNotificationAction(app, action, emailId, accountId, jmapAccountId)) {
+                Log.i(TAG, "Notification action '$action' ($emailId) handled natively via Kotlin")
+                mainHandler.removeCallbacks(timeoutRunnable)
+                try {
+                    pendingResult.finish()
+                } catch (_: Exception) {}
+                return@thread
+            }
+
+            mainHandler.post {
+                dispatchHeadlessActionFallback(app, mainHandler, timeoutRunnable, pendingResult, action, emailId, accountId, jmapAccountId)
+            }
+        }
+    }
+
+    private fun dispatchHeadlessActionFallback(
+        app: Application,
+        mainHandler: Handler,
+        timeoutRunnable: Runnable,
+        pendingResult: PendingResult,
+        action: String,
+        emailId: String,
+        accountId: String,
+        jmapAccountId: String?,
+    ) {
         try {
             HeadlessJs.withReadyReactContext(app) { reactContext ->
                 if (!reactContext.hasActiveReactInstance()) {
@@ -120,5 +165,28 @@ class BulwarkNotificationActionReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "BulwarkNotifAction"
+
+        /**
+         * Puts a sign-in code on the clipboard, marked sensitive so Android
+         * 13+ hides it in its preview. That version says "Copied" itself;
+         * older ones get the label as a toast.
+         */
+        fun copyCode(context: Context, code: String, copiedLabel: String?) {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("code", code)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                clipboard.setPrimaryClip(clip)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !copiedLabel.isNullOrBlank()) {
+                    Toast.makeText(context, copiedLabel, Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Copying the code failed: ${e.message}")
+            }
+        }
     }
 }

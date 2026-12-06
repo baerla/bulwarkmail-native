@@ -57,9 +57,14 @@ module.exports = {
       bundleIdentifier: 'org.bulwarkmail.mobile',
       buildNumber: IOS_BUILD_NUMBER,
       config: {
-        // The app only speaks HTTPS/TLS and uses platform crypto, which is
-        // exempt. Declaring it here skips the manual export-compliance
-        // questionnaire that otherwise blocks every TestFlight build.
+        // Apple's ITSAppUsesNonExemptEncryption is NO when the encryption is
+        // exempt from export compliance *documentation*. PGP and S/MIME (#58)
+        // use standard algorithms from open-source libraries and the app is
+        // not on the French store, which needs no documentation: App Store
+        // Connect refuses an encryption declaration for it, so there is no
+        // ITSEncryptionExportComplianceCode, and YES without one fails upload
+        // validation (90592). Left out, every build waits for a manual answer
+        // and cannot go to the external TestFlight group.
         usesNonExemptEncryption: false,
       },
     },
@@ -81,6 +86,10 @@ module.exports = {
     },
     plugins: [
       'expo-secure-store',
+      // WebCrypto for PGP and S/MIME (#58). On iOS it raises the deployment
+      // target (app and pods) to 16.4, the minimum Nitro modules build for;
+      // Android has nothing to set.
+      'react-native-quick-crypto',
       '@react-native-community/datetimepicker',
       'expo-localization',
       [
@@ -138,6 +147,8 @@ module.exports = {
           sounds: ['./assets/sounds/involved_notification.wav'],
         },
       ],
+      // Builds with the iOS 27 SDK (Xcode 27) must use the scene life cycle.
+      ...(process.env.IOS_SCENE_LIFECYCLE === '1' ? ['./plugins/ios-scene-lifecycle'] : []),
     ],
     extra: {
       commit: COMMIT,

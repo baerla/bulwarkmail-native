@@ -10,11 +10,24 @@ appId: org.bulwarkmail.mobile
       visible: "Open in .*OT-InfraSec Mail.*"
     commands:
       - tapOn: "Open"
-# Right after a sign-out the app can take a while to get to the link.
+# Right after a sign-out the app can take a while to get to the link: on
+# the iPad, 61 to 67 s passed between Open and this dialog in two runs (the
+# first link flow of the leg, 08), so 60 s was just too short.
 - extendedWaitUntil:
     visible: "Sign in with a link.|Open the sign-in page of.*"
-    timeout: 60000
+    timeout: 90000
 - takeScreenshot: link-confirm-prompt
 - tapOn:
     text: "Continue"
     below: "Sign in with a link."
+# A tap while the alert is still animating in can go nowhere: tap again if
+# it is still up.
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: "Sign in with a link."
+    commands:
+      - tapOn:
+          text: "Continue"
+          below: "Sign in with a link."

@@ -2,7 +2,8 @@ import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable, Animated, Easing, Alert, ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { Upload, X, Check, CalendarPlus, AlertTriangle, Clock } from '../icons';
 import { format, parseISO } from 'date-fns';
 import type { Calendar, CalendarEvent } from '../../api/types';
@@ -20,6 +21,7 @@ import type { Locale } from 'date-fns';
 import { MODAL_ORIENTATIONS } from '../../lib/modal-orientations';
 import { useSheetInsets } from '../../lib/use-layout';
 import { SafeAreaModal } from '../SafeAreaModal';
+import { useCollectionNames } from '../../lib/use-collection-names';
 
 // expo-document-picker is loaded lazily on first use; its native module is not
 // linked into every build (matches the FilesScreen / ContactImportSheet flow).
@@ -58,6 +60,7 @@ function eventDateLabel(event: Partial<CalendarEvent>, locale: Locale): string |
 
 export function ICalImportSheet({ visible, onClose, calendars, onImport, onImported }: Props) {
   const c = useColors();
+  const collectionNames = useCollectionNames();
   const paint = useCvdColor();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const insets = useSafeAreaInsets();
@@ -240,7 +243,7 @@ export function ICalImportSheet({ visible, onClose, calendars, onImport, onImpor
                   </Text>
                 </View>
               </View>
-              <ScrollView style={{ flex: 1 }}>
+              <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                 {result.refused.map(({ event, reason }, idx) => {
                   const date = eventDateLabel(event, locale);
                   return (
@@ -302,7 +305,7 @@ export function ICalImportSheet({ visible, onClose, calendars, onImport, onImpor
           ) : (
             <>
               {writable.length > 1 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.calChips}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.calChips} keyboardShouldPersistTaps="handled">
                   {writable.map((cal) => (
                     <Pressable
                       key={cal.id}
@@ -310,7 +313,7 @@ export function ICalImportSheet({ visible, onClose, calendars, onImport, onImpor
                       style={[styles.calChip, cal.id === calendarId && styles.calChipActive]}
                     >
                       <View style={[styles.calSwatch, { backgroundColor: paint(getCalendarColor(cal)) }]} />
-                      <Text style={styles.calChipText} numberOfLines={1}>{cal.name}</Text>
+                      <Text style={styles.calChipText} numberOfLines={1}>{collectionNames.calendar(cal)}</Text>
                     </Pressable>
                   ))}
                 </ScrollView>
@@ -332,7 +335,7 @@ export function ICalImportSheet({ visible, onClose, calendars, onImport, onImpor
                 </View>
               </View>
 
-              <ScrollView style={{ flex: 1 }}>
+              <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                 {parsed.map((event, idx) => {
                   const isSelected = selected.has(idx);
                   const date = eventDateLabel(event, locale);

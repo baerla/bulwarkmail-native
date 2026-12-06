@@ -10,13 +10,16 @@ import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.anonymous.bulwarkmobile.sync.DeviceSyncPushRouter
+import com.anonymous.bulwarkmobile.sync.PushRouting
 import com.facebook.react.bridge.Arguments
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlin.concurrent.thread
 
 class BulwarkMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -31,16 +34,9 @@ class BulwarkMessagingService : FirebaseMessagingService() {
 
         // Contact and calendar changes become syncs of the Android accounts
         // they feed (device sync, #34); only mail needs the push task.
-        val mail = DeviceSyncPushRouter.route(applicationContext, data)
+        val decision = DeviceSyncPushRouter.route(applicationContext, data)
 
-        // Hand off to JS via a headless task only when the app isn't already
-        // running in the foreground - HeadlessJsTaskContext throws if started
-        // while foreground. When the app is open, the main JS instance already
-        // receives JMAP push directly, so the fcm:message event below is
-        // sufficient for it to refresh state.
-        if (mail && !isAppInForeground()) {
-            startHeadlessTask(applicationContext, data)
-        }
+        startTaskUnlessInForeground(applicationContext, data, decision)
 
         val params = Arguments.createMap().apply {
             val dataMap = Arguments.createMap()
@@ -58,13 +54,95 @@ class BulwarkMessagingService : FirebaseMessagingService() {
         private const val TAG = "BulwarkPush"
         private const val START_WAKE_LOCK_MS = 10_000L
 
-        // Shared with BulwarkUnifiedPushService - a push arriving over either
-        // transport is dispatched the same way.
-        fun isAppInForeground(): Boolean {
+        /**
+         * Runs the push task for a mail push unless the app's screen is
+         * resumed: then the user is looking at the app, which syncs over its
+         * own event stream, and HeadlessJsTaskContext would refuse the task.
+         * Shared with BulwarkUnifiedPushService, so a push arriving over
+         * either transport is dispatched the same way.
+         *
+         * A change to mail already there (#96) removes the notifications it
+         * made stale, also only in the background: with the app open, its own
+         * client may be refreshing the same login's token (034922b). What goes
+         * stale meanwhile is removed at the next change push in the background.
+         *
+         * The process importance is no measure of that (#94): an app paused
+         * under a translucent screen, or kept important by anything bound to
+         * it, counts as foreground, and its pushes ended without a
+         * notification.
+         */
+        fun startTaskUnlessInForeground(context: Context, data: Map<String, String>, decision: PushRouting.Decision) {
+            val foreground = MainActivity.isInForeground
+            val mail = decision.startMailTask && !foreground
+            val reconcile = decision.reconcile.isNotEmpty() && !foreground
+            Log.i(
+                TAG,
+                "Push: mail=${decision.startMailTask} changes=${decision.reconcile.size} " +
+                    "foreground=$foreground importance=${processImportance()}",
+            )
+            if (mail || reconcile) {
+                val appContext = context.applicationContext
+                val runPush = {
+                    // One push can name new mail for one account and changes for
+                    // another: the new mail goes first, and the stale check gets
+                    // what is left of the same budget.
+                    val deadlineMs = System.currentTimeMillis() + BulwarkNativePushFetcher.PUSH_BUDGET_MS
+                    var jsTaskStarted = false
+                    if (mail) {
+                        if (BulwarkNativePushFetcher.processPush(appContext, data)) {
+                            Log.i(TAG, "Push handled natively via Kotlin")
+                            if (BulwarkNativePushFetcher.pushSubscriptionDueForExtension(appContext, data)) {
+                                // Only the JS task extends the subscription; it finds
+                                // the mail already notified.
+                                Log.i(TAG, "Push subscription due for extension, starting the push task too")
+                                HttpConnections.dropIdle()
+                                startHeadlessTask(appContext, data)
+                                jsTaskStarted = true
+                            }
+                        } else {
+                            // The task opens its own connection rather than one left
+                            // over from the foreground, which may be dead (#94).
+                            HttpConnections.dropIdle()
+                            startHeadlessTask(appContext, data)
+                            jsTaskStarted = true
+                        }
+                    }
+                    // With the JS task running, a native check could refresh the
+                    // same login's token at the same time (034922b): the
+                    // notifications are checked on the next change push instead.
+                    if (reconcile && !jsTaskStarted) {
+                        BulwarkNativePushFetcher.reconcileNotifications(
+                            appContext, decision.reconcile, data["accountLabel"], deadlineMs,
+                        )
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    // UnifiedPush invokes onMessage from a BroadcastReceiver on the main
+                    // thread, where synchronous network I/O throws NetworkOnMainThreadException.
+                    val wakeLock = appContext.getSystemService(PowerManager::class.java)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bulwark:native-push")
+                        .apply {
+                            setReferenceCounted(false)
+                            acquire(START_WAKE_LOCK_MS)
+                        }
+                    thread(name = "bulwark-native-push") {
+                        try {
+                            runPush()
+                        } finally {
+                            if (wakeLock.isHeld) wakeLock.release()
+                        }
+                    }
+                } else {
+                    runPush()
+                }
+            }
+        }
+
+        /** For the log only. */
+        private fun processImportance(): Int {
             val info = ActivityManager.RunningAppProcessInfo()
             ActivityManager.getMyMemoryState(info)
-            return info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-                info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            return info.importance
         }
 
         fun startHeadlessTask(context: Context, data: Map<String, String>) {

@@ -4,16 +4,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
 import {
-  Search, SquarePen, Menu, Filter, Square, SquareCheck, Minus, X,
+  Search, SquarePen, Filter, Square, SquareCheck, Minus, X,
   Star, Paperclip, Mail as MailIcon, MailOpen, Trash2, RotateCcw, CalendarDays,
   Archive, FolderInput, Tag, Import, ArrowDownWideNarrow, ArrowUpNarrowWide,
-  Pin, Reply, Forward, ShieldAlert, ShieldCheck, Folder, ArrowUpDown, Check, Globe,
+  Pin, Reply, Forward, ShieldAlert, ShieldCheck, Folder, ArrowUpDown, Check, Globe, MoreVertical,
 } from '../components/icons';
+import { HeaderMenuButton, screenHeaderRow } from '../components/ScreenHeader';
 import { GlobalSearchSheet } from '../components/search/GlobalSearchSheet';
 import { ActionSheet } from '../components/email/ActionSheet';
 import { SORT_CHOICES, sortChoiceChanges, sortChoiceFor, type SortChoiceKey } from '../lib/sort-choices';
 import { orderForMailbox, sanitizeSortLevels } from '../lib/message-list-order';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { spacing, radius, typography, componentSizes, mix, type ThemePalette } from '../theme/tokens';
 import { useColors, useResolvedTheme } from '../theme/colors';
@@ -21,12 +22,17 @@ import { useTypography, useDensity } from '../theme/dynamic';
 import SidebarDrawer from '../components/SidebarDrawer';
 import SenderAvatar from '../components/SenderAvatar';
 import { SwipeableRow } from '../components/SwipeableRow';
+import { SwipeLockedFlatList } from '../components/SwipeLockedFlatList';
+import { RowHoverActions, useRowHoverList } from '../components/RowHoverActions';
+import { rowHoverActions, type RowHoverAction } from '../lib/row-hover-actions';
 import { MoveSheet } from '../components/MoveSheet';
 import { TagSheet } from '../components/TagSheet';
 import { useTagUndoGroup } from '../lib/tag-undo-group';
 import { selectAllA11y } from '../lib/select-all-a11y';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { ServerStatusBanner } from '../components/ServerStatusBanner';
 import { TrashRecoveryLink } from '../components/email/TrashRecoveryLink';
+import { RetentionNotice } from '../components/email/RetentionNotice';
 import {
   ListAttachmentChips, ListAttachmentOpener, useListAttachments, useListRowAttachments,
 } from '../components/email/ListAttachmentChips';
@@ -34,6 +40,7 @@ import { showsPaperclip } from '../lib/list-attachments';
 import { VerificationCodeChip, useListVerificationCode } from '../components/email/VerificationCodeChip';
 import { useSenderWarning } from '../components/email/use-sender-warning';
 import { brandIndicatorDomain } from '../lib/avatar-bimi';
+import { useInternalMailDomains } from '../lib/avatar-internal-domains';
 import type { LoadListAttachments } from '../lib/list-attachments';
 import { useNetworkStore } from '../stores/network-store';
 import {
@@ -48,8 +55,12 @@ import { useKeywordsStore, currentTagsLogin, type KeywordDef } from '../stores/k
 import { formatKeyword } from '../lib/keyword-nesting';
 import { mergeSharedTags } from '../lib/shared-tags';
 import { useBackWhileFocused } from '../lib/use-back-while-focused';
-import { listBackStep } from '../lib/list-back';
+import { inboxBackTarget, listBackStep } from '../lib/list-back';
 import { reportFailure } from '../lib/report-failure';
+import { createDepartures } from '../lib/departures';
+import { ROW_PRESS_DELAY_MS } from '../components/swipe-gesture';
+import { usePullRefresh } from '../lib/pull-refresh';
+import { refreshWithSession } from '../lib/session-recovery';
 import { useLayout } from '../lib/use-layout';
 import { useSendUndoStore } from '../stores/send-undo-store';
 import { useLocaleStore } from '../stores/locale-store';
@@ -84,11 +95,20 @@ import { draftContextFromEmail, isDraftEmail } from '../lib/draft-context';
 import { getFullEmail, emptyMailbox as apiEmptyMailbox } from '../api/email';
 import type { RootStackParamList } from '../navigation/types';
 import { usePendingMailSearch } from '../navigation/pending-mail-search';
+import { listSenderMatches, mergePersonSuggestions } from '../lib/search-suggestions';
+import { loadTrashOrigins, restoreTargetForAll } from '../lib/trash-origin';
 import { usePendingMailFolder } from '../navigation/pending-mail-folder';
 import { resolveFolderRef } from '../lib/folder-ref';
 import type { Attachment, Email } from '../api/types';
 import { createFrameMonitor, logModuleTimes, perfOnce, perfStart } from '../lib/perf-marks';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
+import { searchEverythingPlacement } from '../lib/search-everything-entry';
+import { fitToolbarActions } from '../lib/selection-toolbar';
+import { setPromptListColumn } from '../lib/push-prompt-frame';
+import { OrgAnnouncementBanner } from '../components/OrgAnnouncementBanner';
+import { RefusedAccountPrompt } from '../components/RefusedAccountPrompt';
+import { useRefusedActiveAccount } from '../lib/refused-accounts';
+import { useHeaderBesideWindowControls, useHeaderLeading, useInsetsBelowWindowControls } from '../lib/window-controls';
 
 // The server refuses keywords per message (a read-only shared folder;
 // Stalwart 1.0: over 128 bytes, or more than 100 on one message), and the
@@ -158,6 +178,7 @@ const EmailRow = React.memo(function EmailRow({
   onLongPress,
   selected,
   active = false,
+  hovered = false,
   selectionMode,
   loadAttachments,
   onOpenAttachment,
@@ -179,6 +200,8 @@ const EmailRow = React.memo(function EmailRow({
   selected: boolean;
   /** The row open in the detail pane of a split view. */
   active?: boolean;
+  /** A mouse pointer is over the row. */
+  hovered?: boolean;
   selectionMode: boolean;
   loadAttachments?: LoadListAttachments;
   onOpenAttachment?: (email: Email, attachment: Attachment) => void;
@@ -226,8 +249,13 @@ const EmailRow = React.memo(function EmailRow({
   const attachments = useListAttachments(item, onOpenAttachment ? loadAttachments : undefined);
   // Sent and Drafts rows show the recipient: the check says nothing about them.
   const senderWarning = useSenderWarning(showRecipient ? undefined : item);
-  // The sender's BIMI logo, for a message that passed DMARC for its From domain.
-  const brandDomain = React.useMemo(() => (showRecipient ? undefined : brandIndicatorDomain(item)), [showRecipient, item]);
+  // The sender's BIMI logo, for a message that passed DMARC for its From
+  // domain or was handed in on the same server from one of the organisation's.
+  const internalDomains = useInternalMailDomains();
+  const brandDomain = React.useMemo(
+    () => (showRecipient ? undefined : brandIndicatorDomain(item, internalDomains)),
+    [showRecipient, item, internalDomains],
+  );
 
   return (
     <Pressable
@@ -235,6 +263,7 @@ const EmailRow = React.memo(function EmailRow({
         styles.emailRow,
         { paddingVertical: density.rowPaddingVertical },
         unread && styles.emailRowUnread,
+        hovered && styles.emailRowHovered,
         pressed && styles.emailRowPressed,
         active && styles.emailRowActive,
         selected && styles.emailRowSelected,
@@ -242,6 +271,7 @@ const EmailRow = React.memo(function EmailRow({
       onPress={handlePress}
       onLongPress={handleLongPress}
       delayLongPress={300}
+      unstable_pressDelay={ROW_PRESS_DELAY_MS}
       testID="email-row"
     >
       {unread && (
@@ -284,6 +314,20 @@ const EmailRow = React.memo(function EmailRow({
             brandDomain={brandDomain}
           />
         </Pressable>
+      )}
+      {!density.showAvatar && !selectionMode && (
+        // Extra compact has no avatar: the row's left edge picks it instead.
+        <Pressable
+          onPress={handleLongPress}
+          style={styles.selectGutter}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: selected }}
+          accessibilityLabel={tr('email_list.batch_actions.select_row', 'Select {sender}: {subject}', {
+            sender: senderName,
+            subject: singleLine(item.subject) || tr('email_viewer.no_subject', '(No Subject)'),
+          })}
+          testID="email-row-select-gutter"
+        />
       )}
 
       {/* Content */}
@@ -362,6 +406,9 @@ const EmailRow = React.memo(function EmailRow({
   );
 });
 
+// No quick actions while rows are being picked: a click picks the row.
+const NO_HOVER_ACTIONS: readonly RowHoverAction[] = [];
+
 // A list row: the swipe wrapper around the email row. Its props are all
 // primitives or stable callbacks, so a re-render of the list (the refresh
 // flag, a new page, another row's selection) only re-renders the rows whose
@@ -373,13 +420,18 @@ const EmailListItem = React.memo(function EmailListItem({
   swipeMode,
   inJunk,
   onSwipe,
+  hoverActions,
+  appearing,
   ...rowProps
-}: React.ComponentProps<typeof EmailRow> & {
+}: Omit<React.ComponentProps<typeof EmailRow>, 'hovered'> & {
   swipeLeftAction: SwipeAction;
   swipeRightAction: SwipeAction;
   swipeMode: SwipeMode;
   inJunk: boolean;
   onSwipe: (id: string, action: SwipeAction) => void;
+  /** Quick actions shown under a mouse pointer; handled like swipes. */
+  hoverActions: readonly RowHoverAction[];
+  appearing: boolean;
 }) {
   const { item } = rowProps;
   const unread = isUnread(item);
@@ -401,8 +453,11 @@ const EmailListItem = React.memo(function EmailListItem({
       mode={swipeMode}
       context={context}
       onAction={onAction}
+      appearing={appearing}
     >
-      <EmailRow {...rowProps} />
+      <RowHoverActions actions={hoverActions} unread={unread} starred={starred} onAction={onAction}>
+        {(hovered) => <EmailRow {...rowProps} hovered={hovered} />}
+      </RowHoverActions>
     </SwipeableRow>
   );
 });
@@ -463,16 +518,25 @@ interface EmailListScreenProps {
   onComposePress?: () => void;
   /** Row key (`rowKeyOf`) of the message open in a split view's detail pane. */
   activeRowKey?: string | null;
+  /** A message opens in a pane beside the list (MailTab decides, by the room it has). */
+  split?: boolean;
   /** The folder list is a permanent sidebar: no menu button, no drawer. */
   sidebarDocked?: boolean;
+  /** A unified view is shown in this list's place: Back is that view's. */
+  covered?: boolean;
 }
 
 export default function EmailListScreen({
   onEmailPress,
   onComposePress,
   activeRowKey = null,
+  split: isSplit = false,
   sidebarDocked = false,
+  covered = false,
 }: EmailListScreenProps) {
+  const besideControls = useHeaderBesideWindowControls();
+  const headerLeading = useHeaderLeading();
+  const insetsBelowControls = useInsetsBelowWindowControls();
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   // The navigator's safe-area provider knows the insets on the first render;
@@ -483,7 +547,25 @@ export default function EmailListScreen({
   const resolvedTheme = useResolvedTheme();
   // The undo bar floats over the list's bottom right on a phone (on a split
   // layout it sits over the reading pane instead).
-  const { isSplit, shortHeight, widthClass } = useLayout();
+  const windowLayout = useLayout();
+  const { shortHeight, widthClass } = windowLayout;
+  // In a split view the push prompt floats in this column, not over the
+  // reader's quick reply (lib/push-prompt-frame). The prompt goes by the
+  // window, so the column is reported on a single pane in a wide window too
+  // (reading pane off, #93, or no room for it, #104).
+  const isFocused = useIsFocused();
+  const rootRef = React.useRef<React.ComponentRef<typeof View>>(null);
+  const reportListColumn = React.useCallback(() => {
+    if (!windowLayout.isSplit || !isFocused) {
+      setPromptListColumn(null);
+      return;
+    }
+    rootRef.current?.measureInWindow((x, _y, width) => setPromptListColumn({ x, width }));
+  }, [windowLayout.isSplit, isFocused]);
+  React.useEffect(() => {
+    reportListColumn();
+    return () => setPromptListColumn(null);
+  }, [reportListColumn]);
   const selectionCountOnly = isSplit || widthClass === 'compact';
   const listUndo = useEmailStore((s) => s.pendingUndo != null);
   const sendUndo = useSendUndoStore((s) => s.pending != null);
@@ -497,10 +579,11 @@ export default function EmailListScreen({
   const currentMailboxId = useEmailStore((s) => s.currentMailboxId);
   const storeSearchQuery = useEmailStore((s) => s.searchQuery);
   const filters = useEmailStore((s) => s.filters);
-  // Another folder, tag or search starts at the top of its list, not at the
-  // offset the last one was scrolled to (webmail #1138).
+  // Another account, folder, tag or search starts at the top of its list,
+  // not at the offset the last one was scrolled to (webmail #1138).
   const listRef = React.useRef<FlatList<Email>>(null);
-  const viewKey = listViewKey(currentMailboxId, storeSearchQuery, filters);
+  const listAccountId = useEmailStore((s) => s.activeAccountId);
+  const viewKey = listViewKey(listAccountId, currentMailboxId, storeSearchQuery, filters);
   React.useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [viewKey]);
@@ -550,6 +633,8 @@ export default function EmailListScreen({
   const swipeRightAction = swipeActionShown(useSettingsStore((s) => s.swipeRightAction), archiveEnabled);
   const swipeMode = useSettingsStore((s) => s.swipeMode);
   const showPreview = useSettingsStore((s) => s.showPreview);
+  // Off: no chips and no loading of the rows' parts (webmail #1604).
+  const showAttachmentChips = useSettingsStore((s) => s.showAttachmentChips);
   const disableThreading = useSettingsStore((s) => s.disableThreading);
   const sortAscending = useSettingsStore((s) => s.mailSortAscending);
   const showAvatarsInJunk = useSettingsStore((s) => s.showAvatarsInJunk);
@@ -562,6 +647,8 @@ export default function EmailListScreen({
     [mailboxes, currentMailboxId],
   );
   const currentRole = currentMailbox?.role ?? null;
+  // The server refused this account: its cached mail stays hidden until a new sign-in.
+  const refusedAccountId = useRefusedActiveAccount();
   // The Sort menu of the header (webmail e3f1ccce7): the order presets of
   // Settings > Layout, one tap away.
   const [sortMenuOpen, setSortMenuOpen] = React.useState(false);
@@ -594,7 +681,9 @@ export default function EmailListScreen({
   const inJunk = currentRole === 'junk' || currentRole === 'spam';
   // A search started in Sent runs over every folder: each row names its
   // recipient only when it is in Sent or Drafts itself.
-  const rowScope = effectiveFolderScope(storeSearchQuery, filters, currentRole);
+  // "Search in" (#1485), subscribed so the rows and chips follow a change.
+  const searchDefaultScope = useSettingsStore((s) => s.searchDefaultScope);
+  const rowScope = effectiveFolderScope(storeSearchQuery, filters, currentRole, searchDefaultScope);
   const showRecipientFor = React.useCallback(
     (item: Email) => rowShowsRecipient(
       item.mailboxIds,
@@ -610,10 +699,19 @@ export default function EmailListScreen({
   // newest message per thread with a count badge (pinned threads first).
   // Disabling threading falls back to the flat list (every message is its
   // own row).
+  const [departureTick, bumpDepartures] = React.useReducer((n: number) => n + 1, 0);
+  const departures = React.useMemo(() => createDepartures(bumpDepartures), []);
+  const lastRestored = useEmailStore((s) => s.lastRestored);
   const visibleEmails = React.useMemo(
-    () => collapseThreads(emails, disableThreading),
-    [emails, disableThreading],
+    () => departures.visible(collapseThreads(emails, disableThreading), rowKeyOf),
+    [emails, disableThreading, departures, departureTick],
   );
+  const isAppearing = React.useCallback(
+    (key: string) => departures.returned(key)
+      || (lastRestored != null && lastRestored.keys.includes(key) && Date.now() - lastRestored.at < 2000),
+    [departures, departureTick, lastRestored],
+  );
+  const rowHoverListProps = useRowHoverList(visibleEmails);
   // Performance harness (off unless launched with -perfMarks YES).
   const scrollMonitor = React.useMemo(() => createFrameMonitor('list-scroll'), []);
   React.useEffect(() => { perfOnce('list-mounted'); }, []);
@@ -674,6 +772,11 @@ export default function EmailListScreen({
   const archiveMailboxId = React.useMemo(
     () => findArchiveMailbox(scopedMailboxes)?.id ?? null,
     [scopedMailboxes],
+  );
+  // As the Archive swipe: without an Archive folder the store makes one (#1176).
+  const hoverActions = React.useMemo(
+    () => rowHoverActions(archiveEnabled && currentMailboxId !== archiveMailboxId),
+    [archiveEnabled, archiveMailboxId, currentMailboxId],
   );
   const trashMailboxId = React.useMemo(
     () => findTrashMailbox(scopedMailboxes)?.id ?? null,
@@ -739,6 +842,9 @@ export default function EmailListScreen({
   // Batch (multi-select) sheets.
   const [batchMoveOpen, setBatchMoveOpen] = React.useState(false);
   const [tagSheetOpen, setTagSheetOpen] = React.useState(false);
+  // The selection toolbar's width and its "More" menu (see fitToolbarActions).
+  const [selectionBarWidth, setSelectionBarWidth] = React.useState<number | null>(null);
+  const [selectionMoreOpen, setSelectionMoreOpen] = React.useState(false);
   // The sheet's changes share one Undo, shown once it closes.
   const tagUndoGroup = useTagUndoGroup(tagSheetOpen);
 
@@ -845,32 +951,32 @@ export default function EmailListScreen({
     if (action === 'none') return;
     const email = emailsRef.current.find((e) => rowKeyOf(e) === id);
     if (!email || !currentMailboxId) return;
+    const leave = (work: Promise<unknown>) => {
+      departures.depart(id, work, () => useEmailStore.getState().emails.some((e) => rowKeyOf(e) === id));
+      return work;
+    };
     switch (action) {
       case 'archive':
-        if (archiveMailboxId && currentMailboxId !== archiveMailboxId) {
+        // Without an Archive folder the store makes one (webmail #1176).
+        if (currentMailboxId !== archiveMailboxId) {
           const ids = idsForRow(id);
-          reportFailure(confirmMailRemoval('archive', ids.length, t).then((ok) => {
+          reportFailure(leave(confirmMailRemoval('archive', ids.length, t).then((ok) => {
             if (!ok) return undefined;
             return ids.length > 1 ? archiveEmailsBatch(ids) : archiveEmailAction(id);
-          }));
-        } else if (!archiveMailboxId) {
-          Alert.alert(
-            t('email_list.error', 'Error'),
-            t('email_list.no_archive_folder', 'Could not find an Archive folder on the server.'),
-          );
+          })));
         }
         break;
       case 'delete':
-        reportFailure(deleteIds(idsForRow(id)));
+        reportFailure(leave(deleteIds(idsForRow(id))));
         break;
       case 'spam':
         // Your own outgoing mail is never spam (webmail hides the action in
         // Sent/Drafts); inside Junk the same swipe means "not spam".
         if (currentRole === 'sent' || currentRole === 'drafts') break;
         if (inJunk) {
-          reportFailure(unmarkSpam(idsForRow(id)));
+          reportFailure(leave(unmarkSpam(idsForRow(id))));
         } else if (junkMailboxId) {
-          reportFailure(markSpam(idsForRow(id)));
+          reportFailure(leave(markSpam(idsForRow(id))));
         } else {
           Alert.alert(
             t('email_list.error', 'Error'),
@@ -895,7 +1001,7 @@ export default function EmailListScreen({
   }, [
     currentMailboxId, archiveMailboxId, junkMailboxId, currentRole, inJunk,
     archiveEmailAction, archiveEmailsBatch, deleteIds, markSpam, unmarkSpam, idsForRow,
-    markRead, markUnread, toggleStar, togglePin, t,
+    markRead, markUnread, toggleStar, togglePin, t, departures,
   ]);
 
   // Rows keep one swipe callback for their whole life. It reads the current
@@ -919,6 +1025,8 @@ export default function EmailListScreen({
           swipeMode={swipeMode}
           inJunk={inJunk}
           onSwipe={handleRowSwipe}
+          appearing={isAppearing(rowKeyOf(item))}
+          hoverActions={selectionMode ? NO_HOVER_ACTIONS : hoverActions}
           item={item}
           threadCount={threadCountFor(item)}
           showPreview={showPreview}
@@ -934,20 +1042,21 @@ export default function EmailListScreen({
           selectionMode={selectionMode}
           onPress={handleRowPress}
           onLongPress={toggleSelect}
-          loadAttachments={loadAttachments}
-          onOpenAttachment={openAttachment}
+          loadAttachments={showAttachmentChips ? loadAttachments : undefined}
+          onOpenAttachment={showAttachmentChips ? openAttachment : undefined}
         />
       );
     },
     [
       selectedIds, activeRowKey, selectionMode, handleRowPress, toggleSelect, swipeLeftAction, swipeRightAction,
-      swipeMode, handleRowSwipe, disableThreading, rowFlags, rowTagIds, threadCountFor,
+      swipeMode, handleRowSwipe, hoverActions, disableThreading, rowFlags, rowTagIds, threadCountFor,
       showPreview, showRecipientFor, formatAddress, keywordDefsByAccount, folderKeywordDefs, inJunk, showAvatarsInJunk,
-      loadAttachments, openAttachment,
+      loadAttachments, openAttachment, showAttachmentChips, isAppearing,
     ],
   );
   const handleEndReached = React.useCallback(() => { void loadMoreEmails(); }, [loadMoreEmails]);
-  const handleRefresh = React.useCallback(() => { void refreshEmails(); }, [refreshEmails]);
+  // A pull also brings a session that failed to come up back (#172).
+  const pullRefresh = usePullRefresh(() => refreshWithSession(() => refreshEmails()));
 
   const clearSelection = React.useCallback(() => {
     setSelectedIds(new Set());
@@ -988,6 +1097,19 @@ export default function EmailListScreen({
     return emails.filter((e) => wanted.has(rowKeyOf(e)));
   }, [emails, selectedMessageIds]);
   const allSelectedAreRead = selectedEmails.length > 0 && selectedEmails.every((e) => !isUnread(e));
+  // Read and unread mail selected: offer both (webmail e8d8486b8).
+  const selectionMixedRead = !allSelectedAreRead && selectedEmails.some((e) => !isUnread(e));
+  const handleBulkSetRead = async (read: boolean) => {
+    try {
+      await setKeywordForEmails(selectedMessageIds, '$seen', read);
+      clearSelection();
+    } catch (err) {
+      reportKeywordFailure(t('notifications.error_updating', 'Failed to update email'), err);
+    }
+  };
+  // In Trash: Restore puts the selection back where this device saw it come
+  // from, else in the Inbox (lib/trash-origin.ts).
+  React.useEffect(() => { void loadTrashOrigins(); }, []);
   const allSelectedAreStarred = selectedEmails.length > 0 && selectedEmails.every((e) => isStarred(e));
 
   // One Email/set for the whole selection, not a request per message.
@@ -1049,7 +1171,7 @@ export default function EmailListScreen({
   };
 
   const canArchiveSelection =
-    archiveEnabled && archiveMailboxId != null && currentMailboxId !== archiveMailboxId;
+    archiveEnabled && currentMailboxId !== archiveMailboxId;
   const canSpamSelection =
     currentRole !== 'sent' && currentRole !== 'drafts' && (inJunk || junkMailboxId != null);
 
@@ -1075,6 +1197,11 @@ export default function EmailListScreen({
   // "Search everything": mail, contacts, events and files of every account
   // (webmail global search palette).
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
+  const openSearchEverything = () => {
+    setSearchFocused(false);
+    searchInputRef.current?.blur();
+    setGlobalSearchOpen(true);
+  };
   React.useEffect(() => {
     // Keep local input in sync when the store is cleared externally
     // (e.g. clearing the search from the chips row).
@@ -1090,6 +1217,18 @@ export default function EmailListScreen({
     const id = setTimeout(() => setSearchQuery(searchInput), 600);
     return () => clearTimeout(id);
   }, [searchInput, storeSearchQuery, setSearchQuery]);
+  // The X in the field clears the text and keeps the keyboard up; on an empty
+  // field, which has an X too while it has focus, it closes the search and
+  // the panel under it (#127). iOS has no back button to leave the field.
+  const clearOrCloseSearch = React.useCallback(() => {
+    if (searchInput.length > 0) {
+      setSearchInput('');
+      setSearchQuery('');
+      return;
+    }
+    setSearchFocused(false);
+    searchInputRef.current?.blur();
+  }, [searchInput, setSearchQuery]);
   const submitSearch = React.useCallback((value: string) => {
     setSearchInput(value);
     setSearchQuery(value);
@@ -1107,8 +1246,20 @@ export default function EmailListScreen({
     if (query.trim()) submitSearch(query);
     else setTimeout(() => searchInputRef.current?.focus(), 300);
   }, [pendingSearch, submitSearch]);
+  // "Find mail" on an address: the mail from that sender, as picking them
+  // from the search suggestions does.
+  const pendingSender = usePendingMailSearch((s) => s.from);
+  React.useEffect(() => {
+    if (pendingSender === null) return;
+    const from = usePendingMailSearch.getState().consumeFrom();
+    if (!from) return;
+    setSearchInput('');
+    setSearchFocused(false);
+    setFilters({ ...useEmailStore.getState().filters, from });
+  }, [pendingSender, setFilters]);
   // People whose name/address matches what is being typed (#845); picking
-  // one turns the search into a `from:` filter like the webmail.
+  // one turns the search into a `from:` filter like the webmail. Then the
+  // senders of the mail on screen, read as typed (webmail 4c5f3d8f2).
   const contactSuggestions = React.useMemo(() => {
     const q = searchInput.trim().toLowerCase();
     if (q.length < 2) return [];
@@ -1125,7 +1276,7 @@ export default function EmailListScreen({
       }
       if (out.length >= 4) break;
     }
-    return out;
+    return mergePersonSuggestions(out, listSenderMatches(useEmailStore.getState().emails, q));
   }, [contacts, searchInput]);
 
   const activeFilterCount =
@@ -1143,12 +1294,17 @@ export default function EmailListScreen({
     (filters.keyword ? 1 : 0) +
     (filters.folder && filters.folder !== 'current' ? 1 : 0);
   const hasActiveSearchOrFilter = Boolean(storeSearchQuery) || activeFilterCount > 0;
+  // In the panel under the focused field, else a chip while a search is on.
+  const searchEverythingAt = searchEverythingPlacement({ searchFocused, hasActiveSearchOrFilter });
 
-  // Back first leaves the selection, then the search and filters; only then
-  // does it leave the app (it used to exit with a search still open).
+  // Back first leaves the selection, then the search and filters, then goes
+  // from another folder to the Inbox; only then does it leave the app (it
+  // used to exit with a search or another folder still open).
+  const backInbox = inboxBackTarget(mailboxes, currentMailboxId);
   const backStep = listBackStep({
     selecting: selectionMode,
     searching: hasActiveSearchOrFilter || searchInput.length > 0,
+    outsideInbox: backInbox !== null,
   });
   const handleBack = React.useCallback(() => {
     if (backStep === 'clear-selection') {
@@ -1156,11 +1312,13 @@ export default function EmailListScreen({
     } else if (backStep === 'clear-search') {
       setSearchInput('');
       clearSearchAndFilters();
+    } else if (backStep === 'open-inbox' && backInbox) {
+      void selectMailbox(backInbox);
     }
-  }, [backStep, clearSelection, clearSearchAndFilters]);
-  useBackWhileFocused(backStep !== 'leave', handleBack);
+  }, [backStep, backInbox, clearSelection, clearSearchAndFilters, selectMailbox]);
+  useBackWhileFocused(backStep !== 'leave' && !covered, handleBack);
   const openRole = currentMailbox?.role;
-  const folderScope = effectiveFolderScope(storeSearchQuery, filters, openRole);
+  const folderScope = effectiveFolderScope(storeSearchQuery, filters, openRole, searchDefaultScope);
   // The default search scope leaves Spam and Trash out; "All folders" doesn't.
   const skipsTrashAndJunk = searchSkipsTrashAndJunk(storeSearchQuery, filters, openRole);
   // Accounts an "All folders" list could not reach (#1082).
@@ -1237,7 +1395,7 @@ export default function EmailListScreen({
   const filterWindowKnown = filterWindow.width === windowWidth && filterWindow.now > 0;
   const filterFrame = filterSheetFrame(
     filterWindowKnown ? filterWindow.now : windowHeight,
-    insets.top,
+    insetsBelowControls.top,
     insets.bottom,
     keyboardHeight,
     spacing.lg,
@@ -1333,6 +1491,84 @@ export default function EmailListScreen({
     }
   }, [mailboxes, currentMailboxId, selectMailbox]);
 
+  // The selection toolbar's actions, in bar order. What doesn't fit the
+  // list column goes into a "More" menu, the least used first.
+  type SelectionAction = 'restore' | 'star' | 'read' | 'unread' | 'tag' | 'move' | 'spam' | 'archive' | 'delete';
+  const restoreTo = currentRole === 'trash' && currentMailboxId && selectedEmails.length > 0
+    ? restoreTargetForAll(selectedEmails.map((e) => e.id), currentMailboxId, mailboxes)
+    : undefined;
+  const selectionActions: Array<{ key: SelectionAction; label: string; icon: React.ReactNode; onPress: () => void }> = [
+    ...(restoreTo ? [{
+      key: 'restore' as const,
+      label: t('recover_deleted.restore', 'Restore'),
+      icon: <RotateCcw size={20} color={c.text} />,
+      onPress: () => handleBatchMovePick(restoreTo),
+    }] : []),
+    {
+      key: 'star',
+      label: allSelectedAreStarred ? t('context_menu.unstar', 'Unstar') : t('context_menu.star', 'Star'),
+      icon: (
+        <Star
+          size={20}
+          color={allSelectedAreStarred ? c.starred : c.text}
+          fill={allSelectedAreStarred ? c.starred : 'transparent'}
+        />
+      ),
+      onPress: () => reportFailure(handleBulkStar()),
+    },
+    {
+      key: 'read',
+      label: allSelectedAreRead
+        ? t('email_list.batch_actions.mark_unread', 'Mark as unread')
+        : t('email_list.batch_actions.mark_read', 'Mark as read'),
+      icon: allSelectedAreRead ? <MailIcon size={20} color={c.text} /> : <MailOpen size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkMarkReadToggle()),
+    },
+    ...(selectionMixedRead ? [{
+      key: 'unread' as const,
+      label: t('email_list.batch_actions.mark_unread', 'Mark as unread'),
+      icon: <MailIcon size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkSetRead(false)),
+    }] : []),
+    {
+      key: 'tag',
+      label: t('context_menu.tag', 'Tag'),
+      icon: <Tag size={20} color={c.text} />,
+      onPress: () => setTagSheetOpen(true),
+    },
+    {
+      key: 'move',
+      label: t('email_viewer.move', 'Move'),
+      icon: <FolderInput size={20} color={c.text} />,
+      onPress: () => setBatchMoveOpen(true),
+    },
+    ...(canSpamSelection ? [{
+      key: 'spam' as const,
+      label: inJunk ? t('context_menu.not_spam', 'Not spam') : t('context_menu.mark_as_spam', 'Report spam'),
+      icon: inJunk ? <ShieldCheck size={20} color={c.text} /> : <ShieldAlert size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkSpam()),
+    }] : []),
+    ...(canArchiveSelection ? [{
+      key: 'archive' as const,
+      label: t('context_menu.archive', 'Archive'),
+      icon: <Archive size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkArchive()),
+    }] : []),
+    {
+      key: 'delete',
+      label: t('email_list.batch_actions.delete', 'Delete'),
+      icon: <Trash2 size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkDelete()),
+    },
+  ];
+  const toolbarFit = fitToolbarActions(selectionActions.map((a) => a.key), {
+    width: selectionBarWidth,
+    // Padding (sm each side), the close button and the count (min 24 + xs each side).
+    reserved: spacing.sm * 2 + headerLeading + componentSizes.buttonLg + 24 + spacing.xs * 2,
+    button: componentSizes.buttonLg,
+    overflowOrder: ['spam', 'tag', 'star', 'unread', 'read', 'move', 'restore', 'archive', 'delete'],
+  });
+
   const renderSearchBar = (inHeader: boolean) => (
     <View style={[styles.searchBar, inHeader && styles.searchBarInHeader]}>
       <Pressable
@@ -1374,13 +1610,14 @@ export default function EmailListScreen({
           autoCorrect={false}
           returnKeyType="search"
         />
-        {searchInput.length > 0 && (
+        {(searchInput.length > 0 || searchFocused) && (
           <Pressable
-            onPress={() => { setSearchInput(''); setSearchQuery(''); }}
+            onPress={clearOrCloseSearch}
             hitSlop={8}
             style={styles.searchClearButton}
             accessibilityRole="button"
-            accessibilityLabel={t('contacts.clear_search', 'Clear search')}
+            // Named for what it does: on an empty field it closes the search.
+            accessibilityLabel={searchInput.length > 0 ? t('contacts.clear_search', 'Clear search') : t('common.close', 'Close')}
           >
             <X size={14} color={c.textMuted} />
           </Pressable>
@@ -1418,12 +1655,20 @@ export default function EmailListScreen({
   );
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <View
+      ref={rootRef}
+      onLayout={reportListColumn}
+      style={[styles.container, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}
+    >
       {/* Header */}
       {selectionMode ? (
         // Keyed apart from the normal header: reused in place, its title
         // kept the "1 email selected" label for screen readers.
-        <View key="selection-header" style={[styles.header, styles.selectionHeader]}>
+        <View
+          key="selection-header"
+          style={besideControls([styles.header, styles.selectionHeader])}
+          onLayout={(e) => setSelectionBarWidth(e.nativeEvent.layout.width)}
+        >
           <Pressable
             onPress={clearSelection}
             style={styles.headerButton}
@@ -1441,99 +1686,40 @@ export default function EmailListScreen({
           >
             {selectionCountOnly ? String(selectedIds.size) : selectedLabel}
           </Text>
-          <Pressable
-            onPress={() => reportFailure(handleBulkStar())}
-            style={styles.headerButton}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={allSelectedAreStarred ? t('context_menu.unstar', 'Unstar') : t('context_menu.star', 'Star')}
-          >
-            <Star
-              size={20}
-              color={allSelectedAreStarred ? c.starred : c.text}
-              fill={allSelectedAreStarred ? c.starred : 'transparent'}
-            />
-          </Pressable>
-          <Pressable
-            onPress={() => reportFailure(handleBulkMarkReadToggle())}
-            style={styles.headerButton}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={allSelectedAreRead
-              ? t('email_list.batch_actions.mark_unread', 'Mark as unread')
-              : t('email_list.batch_actions.mark_read', 'Mark as read')}
-          >
-            {allSelectedAreRead ? (
-              <MailIcon size={20} color={c.text} />
-            ) : (
-              <MailOpen size={20} color={c.text} />
-            )}
-          </Pressable>
-          <Pressable
-            onPress={() => setTagSheetOpen(true)}
-            style={styles.headerButton}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={t('context_menu.tag', 'Tag')}
-          >
-            <Tag size={20} color={c.text} />
-          </Pressable>
-          <Pressable
-            onPress={() => setBatchMoveOpen(true)}
-            style={styles.headerButton}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={t('email_viewer.move', 'Move')}
-          >
-            <FolderInput size={20} color={c.text} />
-          </Pressable>
-          {canSpamSelection && (
+          {toolbarFit.visible.map((key) => {
+            const action = selectionActions.find((a) => a.key === key)!;
+            return (
+              <Pressable
+                key={key}
+                onPress={action.onPress}
+                style={styles.headerButton}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel={action.label}
+              >
+                {action.icon}
+              </Pressable>
+            );
+          })}
+          {toolbarFit.overflow.length > 0 ? (
             <Pressable
-              onPress={() => reportFailure(handleBulkSpam())}
+              onPress={() => setSelectionMoreOpen(true)}
               style={styles.headerButton}
               hitSlop={6}
               accessibilityRole="button"
-              accessibilityLabel={inJunk ? t('context_menu.not_spam', 'Not spam') : t('context_menu.mark_as_spam', 'Report spam')}
+              accessibilityLabel={t('email_list.batch_actions.more', 'More actions')}
             >
-              {inJunk ? (
-                <ShieldCheck size={20} color={c.text} />
-              ) : (
-                <ShieldAlert size={20} color={c.text} />
-              )}
+              <MoreVertical size={20} color={c.text} />
             </Pressable>
-          )}
-          {canArchiveSelection && (
-            <Pressable
-              onPress={() => reportFailure(handleBulkArchive())}
-              style={styles.headerButton}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel={t('context_menu.archive', 'Archive')}
-            >
-              <Archive size={20} color={c.text} />
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => reportFailure(handleBulkDelete())}
-            style={styles.headerButton}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={t('email_list.batch_actions.delete', 'Delete')}
-          >
-            <Trash2 size={20} color={c.text} />
-          </Pressable>
+          ) : null}
         </View>
       ) : (
-        <View key="header" style={styles.header}>
+        <View key="header" style={besideControls([styles.header, sidebarDocked && styles.headerWithoutMenu])}>
           {!sidebarDocked && (
-            <Pressable
+            <HeaderMenuButton
               onPress={() => setDrawerOpen(true)}
-              style={styles.headerButton}
-              accessibilityRole="button"
               accessibilityLabel={t('sidebar.mobile.toggle_menu', 'Toggle menu')}
-            >
-              <Menu size={20} color={c.textMuted} />
-            </Pressable>
+            />
           )}
           <Text style={[styles.headerTitle, shortHeight && styles.headerTitleShort]} numberOfLines={1}>
             {headerTitle}
@@ -1563,19 +1749,18 @@ export default function EmailListScreen({
           />
         </View>
       )}
+      <OrgAnnouncementBanner />
 
       {/* Search bar (always visible; inside the header in a short window) */}
       {!shortHeight && renderSearchBar(false)}
 
-      {searchFocused && (
+      {searchEverythingAt === 'panel' && (
         <View style={styles.recentSearches}>
           <Pressable
-            style={[styles.recentSearchRow, styles.recentSearchMain]}
-            onPress={() => {
-              setSearchFocused(false);
-              searchInputRef.current?.blur();
-              setGlobalSearchOpen(true);
-            }}
+            // Not recentSearchMain: flex 1 in this column left the row's
+            // height out, and the chips below were drawn over it.
+            style={styles.searchEverythingRow}
+            onPress={openSearchEverything}
             accessibilityRole="button"
             testID="search-everything"
           >
@@ -1609,7 +1794,9 @@ export default function EmailListScreen({
               {contactSuggestions.map((p) => (
                 <Pressable
                   key={p.email}
-                  style={[styles.recentSearchRow, styles.recentSearchMain]}
+                  // Not recentSearchMain, as for Search everything: its flex 1
+                  // left the row's height out and the chips covered it.
+                  style={styles.recentSearchRow}
                   onPress={() => {
                     setSearchInput('');
                     setSearchFocused(false);
@@ -1629,6 +1816,13 @@ export default function EmailListScreen({
 
       {hasActiveSearchOrFilter && (
         <View style={styles.filterChipsRow}>
+          {searchEverythingAt === 'chips' ? (
+            <FilterChip
+              icon={<Globe size={12} color={c.textSecondary} />}
+              label={t('global_search.title', 'Search everything')}
+              onPress={openSearchEverything}
+            />
+          ) : null}
           {storeSearchQuery ? (
             <FilterChip
               icon={<Search size={12} color={c.textSecondary} />}
@@ -1751,6 +1945,8 @@ export default function EmailListScreen({
 
       {/* Recover deleted items, from the account's own Trash (mounted only there) */}
       {currentMailbox?.role === 'trash' && <TrashRecoveryLink mailbox={currentMailbox} />}
+      {/* How long the server keeps mail in Trash and Junk (organisation.retention) */}
+      <RetentionNotice role={currentRole} />
 
       {canEmptyFolder && !selectionMode && (
         <View style={styles.emptyFolderBanner}>
@@ -1770,6 +1966,14 @@ export default function EmailListScreen({
       )}
 
       <OfflineBanner hint={emails.length > 0 ? t('email_list.showing_cached', 'Showing cached mail') : undefined} />
+      <ServerStatusBanner
+        onRetry={() => {
+          // As the error view's Retry: with no folder selected refreshEmails()
+          // returns at once.
+          if (mailboxes.length === 0 || !currentMailboxId) void fetchMailboxes();
+          else void refreshEmails();
+        }}
+      />
 
       {failedOps.length > 0 && (
         <View style={[styles.emptyFolderBanner, { borderColor: c.error }]}>
@@ -1796,7 +2000,9 @@ export default function EmailListScreen({
       )}
 
       {/* Email list */}
-      {loading && emails.length === 0 ? (
+      {refusedAccountId ? (
+        <RefusedAccountPrompt accountId={refusedAccountId} />
+      ) : loading && emails.length === 0 ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator color={c.primary} />
           <Text style={styles.loadingText}>{t('email_list.loading', 'Loading emails...')}</Text>
@@ -1847,7 +2053,7 @@ export default function EmailListScreen({
           ) : null}
         </View>
       ) : (
-        <FlatList
+        <SwipeLockedFlatList
           ref={listRef}
           data={visibleEmails}
           keyExtractor={emailKeyExtractor}
@@ -1861,8 +2067,9 @@ export default function EmailListScreen({
           onEndReachedThreshold={0.3}
           onScrollBeginDrag={scrollMonitor.start}
           onMomentumScrollEnd={scrollMonitor.stop}
-          refreshing={loading}
-          onRefresh={handleRefresh}
+          refreshing={pullRefresh.refreshing}
+          onRefresh={pullRefresh.onRefresh}
+          {...rowHoverListProps}
         />
       )}
 
@@ -2222,6 +2429,26 @@ export default function EmailListScreen({
       />
 
       <ActionSheet
+        visible={selectionMoreOpen && selectionMode && toolbarFit.overflow.length > 0}
+        title={selectedLabel}
+        onClose={() => setSelectionMoreOpen(false)}
+        items={toolbarFit.overflow.map((key) => {
+          const action = selectionActions.find((a) => a.key === key)!;
+          return {
+            key,
+            label: action.label,
+            icon: action.icon,
+            destructive: key === 'delete',
+            onPress: () => {
+              setSelectionMoreOpen(false);
+              // A sheet opened from here waits for this one to go (iOS
+              // drops a Modal shown while another is dismissing).
+              setTimeout(action.onPress, Platform.OS === 'ios' ? 350 : 0);
+            },
+          };
+        })}
+      />
+      <ActionSheet
         visible={sortMenuOpen}
         title={t('email_list.sort.title', 'Sort')}
         onClose={() => setSortMenuOpen(false)}
@@ -2264,6 +2491,7 @@ export default function EmailListScreen({
         keywords={folderKeywordDefs}
         selectedEmails={selectedEmails}
         onToggle={handleBatchTagToggle}
+        allowNewTag={!currentOwnerAccountId}
       />
     </View>
   );
@@ -2369,16 +2597,15 @@ function makeStyles(c: ThemePalette) {
 
   // Header - matches web mobile-header: h-14 (56px), px-4, border-b
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    height: componentSizes.headerHeight,
+    ...screenHeaderRow,
     borderBottomWidth: 1,
     borderBottomColor: c.border,
     gap: spacing.md,
   },
   // Eight 44 dp buttons fit a 412 dp phone only without the header's gaps;
   // Delete was pushed off the screen.
+  // With the sidebar docked the title starts the row, off the edge.
+  headerWithoutMenu: { paddingLeft: spacing.lg },
   selectionHeader: { gap: 0, paddingHorizontal: spacing.sm },
   selectionCount: { flex: 1, minWidth: 24, marginHorizontal: spacing.xs },
   headerButton: {
@@ -2390,6 +2617,8 @@ function makeStyles(c: ThemePalette) {
   headerLogo: {
     width: 28,
     height: 28,
+    // Kept off the edge as before the shared header padding.
+    marginRight: spacing.sm,
   },
 
   // Search - matches web search bar styling
@@ -2489,6 +2718,7 @@ function makeStyles(c: ThemePalette) {
     justifyContent: 'center',
   },
   recentSearches: {
+    flexShrink: 0,
     marginHorizontal: spacing.lg,
     marginBottom: spacing.sm,
     backgroundColor: c.popover,
@@ -2511,6 +2741,14 @@ function makeStyles(c: ThemePalette) {
     gap: spacing.sm,
   },
   recentSearchMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  searchEverythingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    minHeight: 44,
+    flexShrink: 0,
+  },
   recentSearchText: { ...typography.body, color: c.text, flexShrink: 1 },
   emptyFolderBanner: {
     flexDirection: 'row',
@@ -2715,6 +2953,8 @@ function makeStyles(c: ThemePalette) {
   // Webmail: unread rows get bg-accent/30. Opaque, since the row covers
   // its swipe actions.
   emailRowUnread: { backgroundColor: mix(c.accent, c.background, 0.3) },
+  // Under a mouse pointer (webmail: hover:bg-muted).
+  emailRowHovered: { backgroundColor: c.muted },
   emailRowPressed: { backgroundColor: c.surface },
   emailRowSelected: { backgroundColor: c.selection },
   // The message open next to the list (webmail: bg-selection with a primary
@@ -2738,6 +2978,15 @@ function makeStyles(c: ThemePalette) {
     height: 8,
     borderRadius: 4,
     backgroundColor: c.unread,
+  },
+  // A strip over the row's left padding (extra compact, no avatar).
+  selectGutter: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: spacing.lg + spacing.sm,
+    zIndex: 1,
   },
   rowCheckboxWrap: {
     width: 16,

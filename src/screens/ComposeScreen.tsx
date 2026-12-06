@@ -3,7 +3,8 @@ import {
   View, Text, StyleSheet, TextInput, Pressable, ScrollView,
   Keyboard, Platform, ActivityIndicator, Alert, Modal, useWindowDimensions, Image,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../lib/window-controls';
 import { usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
@@ -11,7 +12,7 @@ import {
   List, ListOrdered, Link2, Link2Off, Image as ImageIcon, Quote,
   Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, RemoveFormatting,
   Undo2, Redo2, FileText, Clock, Check, Palette, Table, LayoutTemplate, MailCheck,
-  Tag, Type, Highlighter, Trash2, Settings,
+  Tag, Type, Highlighter, Trash2, Settings, BookUser, Camera, Smartphone, FolderOpen,
 } from '../components/icons';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
@@ -35,19 +36,29 @@ import { useSheetBottomInset } from '../lib/sheet-bottom-inset';
 import { createAfterDismissQueue } from '../lib/after-modal-dismiss';
 import { useLocaleStore } from '../stores/locale-store';
 import { useSettingsStore } from '../stores/settings-store';
-import { useNoThirdPartyTraffic, usePolicyFeature, usePolicyStore } from '../stores/policy-store';
+import { usePolicyFeature, usePolicyStore } from '../stores/policy-store';
+import { remoteContentBlockedByOrg, useRemoteContentBlockedByOrg } from '../lib/remote-content-lock';
+import { classifyOutgoing, draftLabelProperty, labelMissing, resolveLabel } from '../lib/classification-labels';
+import { labelOriginalOf, labelsPolicyFor, reopenedLabelChoice } from '../lib/outgoing/classification';
+import { recipientsToConfirm } from '../lib/outgoing/external-recipients';
 import { effectiveSignatureIdentity, finalizeOrgOutgoing, orgSignatureSetup, htmlCarriesDisclaimer, textCarriesDisclaimer } from '../lib/org-signature';
+import { policyForSender } from '../lib/sender-policy';
+import { registerComposerFlush } from '../lib/compose-flush-registry';
 import { useHasContacts } from '../lib/capabilities';
 import { isTrustedSendersSyncOn } from '../lib/trusted-senders';
 import { useAccountStore } from '../stores/account-store';
 import { useSendUndoStore } from '../stores/send-undo-store';
 import { toast } from '../stores/toast-store';
-import { type EmailTemplate } from '../stores/templates-store';
+import { useTemplatesStore, type EmailTemplate } from '../stores/templates-store';
 import { getIdentities } from '../api/identity';
+import { loadComposerIdentities, readCachedIdentities } from '../lib/identity-cache';
+import { defaultSenderIdentity, sortIdentities } from '../lib/identity-order';
 import {
-  sendEmail, saveDraftVersion, destroyEmails, patchKeywordsForEmails, SendUnconfirmedError,
+  sendEmail, saveDraftVersion, getFullEmail, patchKeywordsForEmails, SendUnconfirmedError,
   type OutgoingAttachment, type OutgoingEmail,
 } from '../api/email';
+import { draftContextFromEmail } from '../lib/draft-context';
+import { showDraftSavedNotice } from '../lib/compose-draft-close-notice';
 import { jmapClient, RequestTimeoutError, ScheduleTooLateError } from '../api/jmap-client';
 import { pruneEmailSubmissions } from '../api/submissions';
 import { composerSendFailureMessage, partlyRefusedWarning } from '../lib/send-failure-message';
@@ -79,6 +90,23 @@ import { attachmentFromFileNode } from '../lib/compose-files';
 import { supportsFiles } from '../api/files';
 import { FilesPickerSheet } from '../components/compose/FilesPickerSheet';
 import { ComposerOptionsSheet, activeComposerOptionCount, type ComposerOptions } from '../components/compose/ComposerOptionsSheet';
+import { SendWarningsSheet } from '../components/compose/SendWarningsSheet';
+import { TagSheet } from '../components/TagSheet';
+import { useAccountKeywordDefs } from '../stores/keywords-store';
+import { initialTagTokens, tagTokensAsKeywords, toggleTagToken } from '../lib/compose-tags';
+import { answerSendWarnings, collectSendWarnings, type SendWarning } from '../lib/compose-send-warnings';
+import { linkPromptInput } from '../lib/compose-link';
+import { templateFromComposer } from '../lib/compose-template';
+import { RecipientPickerSheet, type PickerField } from '../components/compose/RecipientPickerSheet';
+import { addPickedRecipients } from '../lib/compose-recipient-picker';
+import type { DirectoryEntry } from '../lib/contact-directory';
+import Dialog from '../components/Dialog';
+import { UnlockKeyDialog } from '../components/crypto/UnlockKeyDialog';
+import { ownKeyFor, isUnlocked, needsPassphrase, unlock } from '../lib/crypto/keyring';
+import { prepareSecureSend, resolveRecipientKeys, SecureSendError, type SecureChoice } from '../lib/crypto/compose-secure';
+import type { SecureMode } from '../lib/crypto/secure-send';
+import { useCryptoKeysStore, type CryptoKeyRecord } from '../stores/crypto-keys-store';
+import { fetchBlobBytes } from '../lib/email-export';
 import type { MessagePriority } from '../lib/message-priority';
 import { supportsSubmissionExtension } from '../lib/submission-options';
 import {
@@ -90,7 +118,12 @@ import { RecipientPicker } from '../components/compose/RecipientPicker';
 import { isPickerReopenTooSoon, needsRecipientPicker } from '../lib/recipient-picker';
 import { useOutboxStore } from '../stores/outbox-store';
 import { useNetworkStore } from '../stores/network-store';
-import { isTransientNetworkError } from '../lib/network-error';
+import { useAuthStore } from '../stores/auth-store';
+import { isAuthError, isTransientNetworkError } from '../lib/network-error';
+import { generateUUID } from '../lib/uuid';
+import {
+  DraftKeptOnDeviceError, composerClosed, composerOpened, forgetRescuedDraft, rescueDraft,
+} from '../lib/compose-rescue';
 import { classifySendFailure, shouldQueueFailedSend } from '../lib/send-queue';
 import {
   assertComposerLogin, ComposerLoginMovedError, loginMovedFrom, uploadBytesForLogin, uploadFileForLogin,
@@ -104,15 +137,16 @@ import {
   plainTextBodyHasSignature, plainTextBodyWithoutSignature, SIGNATURE_RANGE_MARKER, wantsSignatureSeparator,
 } from '../lib/signature-utils';
 import {
-  getAutoFilledPlaceholders, getPlaceholdersFromTemplate, substitutePlaceholders, templateBodyToHtml,
+  embedTemplateImages, getAutoFilledPlaceholders, getPlaceholdersFromTemplate, placeholderPromptValues, substitutePlaceholders, templateBodyToHtml,
 } from '../lib/template-utils';
 import {
   generateSubAddress, extractDomain, suggestTagsForDomain, getTagValidationError, MAX_TAG_LENGTH,
 } from '../lib/sub-addressing';
-import { sanitizeDisplayName } from '../lib/rfc5322-mailbox';
-import type { EmailAddress, FileNode, Identity } from '../api/types';
+import { activeFromOverride, composeSenderAddress } from '../lib/compose-sender';
+import type { Email, EmailAddress, FileNode, Identity } from '../api/types';
 import type { RootStackParamList } from '../navigation/types';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
+import { discardDraft, draftThreadOf, refreshDraftThread } from '../lib/draft-thread-refresh';
 import ToggleSwitch from '../components/ToggleSwitch';
 import { AttachmentPreviewModal } from '../components/email/AttachmentPreviewModal';
 import { useFilePreview } from '../components/email/use-file-preview';
@@ -143,8 +177,6 @@ type AttachmentEntry = {
 };
 
 type Field = 'to' | 'cc' | 'bcc';
-
-const URL_RE = /^https?:\/\/.+/i;
 
 // The webmail's 2 x 8 palette, used for text and background colour alike.
 const TEXT_COLORS = [
@@ -310,6 +342,7 @@ function ToolbarButton({
 
 interface SheetOption {
   label: string;
+  icon?: React.ReactNode;
   destructive?: boolean;
   onPress: () => void;
 }
@@ -347,6 +380,7 @@ function OptionsSheet({
               style={styles.scheduleRow}
               onPress={() => { onClose(); afterDismiss.run(opt.onPress); }}
             >
+              {opt.icon}
               <Text style={[styles.scheduleRowLabel, opt.destructive && { color: c.error }]}>{opt.label}</Text>
             </Pressable>
           ))}
@@ -417,8 +451,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const autoSelectReplyIdentity = useSettingsStore((s) => s.autoSelectReplyIdentity);
   const replyIdentityMatch = useSettingsStore((s) => s.replyIdentityMatch);
   const customFromEnabled = usePolicyFeature('customFromEnabled');
-  // No third-party traffic (webmail #903): a quoted original's remote images stay blocked.
-  const remoteBlockedByOrg = useNoThirdPartyTraffic();
+  // No third-party traffic (webmail #903), or External content locked to
+  // "block": a quoted original's remote images stay blocked, trusted or not.
+  const remoteBlockedByOrg = useRemoteContentBlockedByOrg();
   // Per-message format (#1022): seeded from the "plain text only" setting,
   // or the format a reopened draft was written in, and switchable from the
   // toolbar for just this message.
@@ -429,6 +464,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const sendDelaySeconds = useSettingsStore((s) => s.sendDelaySeconds);
   const signaturePosition = useSettingsStore((s) => s.signaturePosition);
   const signatureSeparatorEnabled = useSettingsStore((s) => s.signatureSeparatorEnabled);
+  const signatureNewMailEnabled = useSettingsStore((s) => s.signatureNewMailEnabled);
+  const signatureReplyForwardEnabled = useSettingsStore((s) => s.signatureReplyForwardEnabled);
   const requestReadReceiptDefault = useSettingsStore((s) => s.requestReadReceiptDefault);
   const emptySubjectWarningEnabled = useSettingsStore((s) => s.emptySubjectWarningEnabled);
   const placeholderWarningEnabled = useSettingsStore((s) => s.placeholderWarningEnabled);
@@ -437,6 +474,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const preferredIdentityIds = useSettingsStore((s) => s.preferredIdentityIds);
   const trustedSendersAddressBook = useSettingsStore((s) => s.trustedSendersAddressBook);
   const hasContacts = useHasContacts();
+  // The recipient picker: contacts, and the directory where the server has one.
+  const directoryAvailable = useContactsStore((s) => s.directoryStatus !== 'unavailable');
+  const [recipientSheetOpen, setRecipientSheetOpen] = React.useState(false);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
 
   const quoteLabels = React.useMemo<QuoteHeaderLabels>(() => quoteHeaderLabels(t), [t]);
@@ -567,7 +607,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     if (!replyTo) return prefillBody ?? '';
     const header = buildQuoteHeader({
       mode: mode === 'compose' ? 'reply' : mode,
-      email: { from: replyTo.from, subject: replyTo.subject, receivedAt: replyTo.sentAt ?? replyTo.receivedAt },
+      email: { from: replyTo.from, to: replyTo.to, cc: replyTo.cc, subject: replyTo.subject, receivedAt: replyTo.sentAt ?? replyTo.receivedAt },
       timeFormat,
       locale,
       unknownLabel: t('common.unknown', 'Unknown'),
@@ -635,9 +675,23 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const initialPriority: MessagePriority = draft?.priority ?? 'normal';
   const [priority, setPriority] = React.useState<MessagePriority>(initialPriority);
   const [optionsSheetOpen, setOptionsSheetOpen] = React.useState(false);
+  // Tags (webmail composer Tags menu, #1610): a draft keeps its own, a reply
+  // or forward starts with the original's; the draft and the sent copy carry
+  // them. A group account's message offers the group's shared tags.
+  const [initialTags] = React.useState<string[]>(() => initialTagTokens(draft ? draft.keywords : replyTo?.keywords));
+  const [tagTokens, setTagTokens] = React.useState<string[]>(initialTags);
+  const [tagSheetOpen, setTagSheetOpen] = React.useState(false);
+  const tagKeywordDefs = useAccountKeywordDefs(replyTo?.jmapAccountId);
+  const tagSheetEmails = React.useMemo(() => [{ keywords: tagTokensAsKeywords(tagTokens) } as unknown as Email], [tagTokens]);
+  // Sign / encrypt with OpenPGP or S/MIME (#58), per message.
+  const [secureMode, setSecureMode] = React.useState<SecureMode>('pgp');
+  const [secureSign, setSecureSign] = React.useState(false);
+  const [secureEncrypt, setSecureEncrypt] = React.useState(false);
+  const [unlockRecord, setUnlockRecord] = React.useState<CryptoKeyRecord | null>(null);
+  const unlockResolveRef = React.useRef<((ok: boolean) => void) | null>(null);
   const composerOptions = React.useMemo<ComposerOptions>(
-    () => ({ requestReadReceipt, requestDsn, requireTls, priority }),
-    [requestReadReceipt, requestDsn, requireTls, priority],
+    () => ({ requestReadReceipt, requestDsn, requireTls, priority, secureMode, sign: secureSign, encrypt: secureEncrypt }),
+    [requestReadReceipt, requestDsn, requireTls, priority, secureMode, secureSign, secureEncrypt],
   );
   // Read when the sheet opens: the session may have arrived since the
   // composer did.
@@ -648,6 +702,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
     if (next.requestDsn !== undefined) setRequestDsn(next.requestDsn);
     if (next.requireTls !== undefined) setRequireTls(next.requireTls);
     if (next.priority !== undefined) setPriority(next.priority);
+    if (next.secureMode !== undefined) setSecureMode(next.secureMode);
+    if (next.sign !== undefined) setSecureSign(next.sign);
+    if (next.encrypt !== undefined) setSecureEncrypt(next.encrypt);
   }, []);
   const [subAddressTag, setSubAddressTag] = React.useState('');
   const [fromOverride, setFromOverride] = React.useState<{ name: string; email: string } | null>(null);
@@ -795,20 +852,40 @@ export default function ComposeScreen({ route, navigation }: Props) {
     inputSetterFor(field)('');
   };
 
+  // The identities last read for this login stand in while the server can't
+  // be asked (offline, or the session not up yet), so From and Send work and
+  // the message waits in the Outbox. Read again once back online, or once
+  // the session is up.
+  const online = useNetworkStore((s) => s.online);
+  const sessionUp = useAuthStore((s) => !!s.session);
+  const [identitiesFresh, setIdentitiesFresh] = React.useState(false);
   React.useEffect(() => {
+    if (identitiesFresh) return;
     let cancelled = false;
+    const login = useAccountStore.getState().activeAccountId;
+    // The login's own identity first (lib/identity-order), as in the
+    // settings store: Stalwart 1.x lists a group's identity ahead of it.
+    const username = jmapClient.username || useAccountStore.getState().getActiveAccount()?.username || '';
     void (async () => {
-      try {
-        const list = await getIdentities();
-        if (!cancelled) setIdentities(list);
-      } catch (e) {
-        if (!cancelled) {
-          setIdentityError(e instanceof Error ? e.message : 'Failed to load identities');
+      if (!online) {
+        const cached = sortIdentities(await readCachedIdentities(login), username);
+        if (!cancelled && cached.length > 0) {
+          setIdentities((prev) => (prev.length > 0 ? prev : cached));
+          setIdentityError(null);
         }
       }
+      const result = await loadComposerIdentities(login, () => getIdentities());
+      if (cancelled) return;
+      if (result.identities.length > 0 || result.fresh) {
+        setIdentities(sortIdentities(result.identities, username));
+        setIdentityError(null);
+      } else if (result.error) {
+        setIdentityError(result.error);
+      }
+      setIdentitiesFresh(result.fresh);
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [online, sessionUp, identitiesFresh]);
 
   // Once the identities are known, recompute the reply recipients so every
   // own alias is dropped from a reply-all (the initial seed only knew the
@@ -952,11 +1029,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     // when the throwing `accountId` getter would crash the screen.
     const connectedAccountId = jmapClient.connectedAccountId;
     const preferredId = connectedAccountId ? preferredIdentityIds[connectedAccountId] : undefined;
-    const defaultIdentity =
-      identities.find((i) => i.id === preferredId)
-      ?? identities.find((i) => i.email.toLowerCase() === activeEmail?.toLowerCase())
-      ?? identities.find((i) => !i.mayDelete)
-      ?? identities[0];
+    const defaultIdentity = defaultSenderIdentity(identities, activeEmail, preferredId)!;
 
     if (draft) {
       const matched = findDraftIdentityId(identities, draft.from?.[0]);
@@ -998,6 +1071,34 @@ export default function ComposeScreen({ route, navigation }: Props) {
     ) ?? identities[0];
     return identities.find((i) => i.id === selectedIdentityId) ?? defaultIdentity;
   }, [identities, selectedIdentityId]);
+
+  // Classification label (webmail use-composer-classification.ts): the
+  // labels of the identity the message goes out from; the user's pick, else
+  // a reply's original label (set by an internal sender), else the default.
+  // A reopened draft starts with its own.
+  const labelSenderEmail = primaryIdentity?.email;
+  const policyEffective = usePolicyStore((s) => s.effective);
+  const labelsPolicy = React.useMemo(
+    () => labelsPolicyFor(labelSenderEmail),
+    // Re-read when the policy changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [labelSenderEmail, policyEffective],
+  );
+  const [initialLabelChoice] = React.useState<string | null | undefined>(
+    () => (draft ? reopenedLabelChoice(draft.labelHeaders, draft.from?.[0]?.email) : undefined),
+  );
+  const [labelChoice, setLabelChoice] = React.useState<string | null | undefined>(initialLabelChoice);
+  const [labelInvalid, setLabelInvalid] = React.useState(false);
+  const labelOriginal = React.useMemo(
+    () => (replyTo && !draft ? labelOriginalOf(replyTo.labelHeaders, [replyTo.from]) : null),
+    [replyTo, draft],
+  );
+  const sendLabel = React.useMemo(
+    () => resolveLabel(labelsPolicy, labelChoice, labelOriginal),
+    [labelsPolicy, labelChoice, labelOriginal],
+  );
+  // What a saved draft keeps (X-Bulwark-Label); undefined while labels are off.
+  const draftLabelChoice = labelsPolicy.list.length === 0 ? undefined : (sendLabel?.id ?? null);
 
   // ── "@" mentions in the body (webmail #1134) ──────────────────────────
   // What follows the "@" being typed in the editor, null when none is.
@@ -1064,7 +1165,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const orgPolicy = usePolicyStore((s) => s.effective);
   const orgCompany = usePolicyStore((s) => s.links.companyName ?? '');
   const orgSetup = React.useMemo(
-    () => orgSignatureSetup(orgPolicy, primaryIdentity, null, orgCompany),
+    () => orgSignatureSetup(policyForSender(orgPolicy, primaryIdentity?.email), primaryIdentity, null, orgCompany),
     [orgPolicy, primaryIdentity, orgCompany],
   );
   const signatureIdentity = React.useMemo(
@@ -1202,6 +1303,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
     attachments: AttachmentEntry[];
     /** A priority change alone is an edit worth saving (webmail #970). */
     priority?: MessagePriority;
+    /** So is a tag change; left out, the tags the message started with. */
+    tags?: string[];
+    /** And a classification label change; left out, the one it started with. */
+    label?: string | null;
   }) => JSON.stringify({
     to: s.to.map((r) => [r.name, r.email, r.group?.members.map((m) => m.email)]),
     cc: s.cc.map((r) => [r.name, r.email, r.group?.members.map((m) => m.email)]),
@@ -1210,15 +1315,17 @@ export default function ComposeScreen({ route, navigation }: Props) {
     body: s.body,
     att: s.attachments.filter((a) => !a.inline).map((a) => a.blobId ?? a.localId),
     pri: s.priority ?? 'normal',
+    tags: [...(s.tags ?? initialTags)].sort(),
+    label: s.label === undefined ? initialLabelChoice ?? null : s.label,
   });
 
   // Memoized: the snapshot copies the whole body, and the screen re-renders
   // for plenty that doesn't touch it (PF8).
   const currentSnapshot = React.useMemo(() => snapshotOf({
     to: finalTo, cc: finalCc, bcc: finalBcc, subject,
-    body: plainTextMode ? plainBody : bodyHtml, attachments, priority,
+    body: plainTextMode ? plainBody : bodyHtml, attachments, priority, tags: tagTokens, label: labelChoice,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [finalTo, finalCc, finalBcc, subject, plainTextMode, plainBody, bodyHtml, attachments, priority]);
+  }), [finalTo, finalCc, finalBcc, subject, plainTextMode, plainBody, bodyHtml, attachments, priority, tagTokens, labelChoice]);
   const baselineRef = React.useRef(snapshotOf({
     to: initialTo, cc: initialCc, bcc: initialBcc, subject: initialSubject,
     body: plainTextMode ? initialPlainBody : initialBodyHtml, attachments: initialAttachments,
@@ -1248,6 +1355,29 @@ export default function ComposeScreen({ route, navigation }: Props) {
     const owner = ownerLoginRef.current ? useAccountStore.getState().getAccountById(ownerLoginRef.current) : undefined;
     return owner?.email || owner?.displayName || '';
   };
+  // While the server can't take the draft (the session expired, or offline)
+  // it is kept on the device and goes to Drafts once the session is back
+  // (lib/compose-rescue), also when the composer was closed or the app
+  // ended meanwhile.
+  const [composeId] = React.useState(() => `compose-${generateUUID()}`);
+  const composeIdRef = React.useRef(composeId);
+  /** The last save went to the device, not the server. */
+  const keptOnDeviceRef = React.useRef(false);
+  /** Closed with the draft kept on the device: it stays for the Outbox flush. */
+  const closedWithKeptDraftRef = React.useRef(false);
+  React.useEffect(() => {
+    const id = composeIdRef.current;
+    const login = ownerLoginRef.current;
+    composerOpened(id);
+    return () => {
+      composerClosed(id);
+      if (!login) return;
+      // Sent, queued, discarded or saved: nothing left to keep. Torn down
+      // without leaving (the app's stack was reset): the kept draft stays.
+      if (allowLeaveRef.current && !closedWithKeptDraftRef.current) void forgetRescuedDraft(login, id);
+      else if (keptOnDeviceRef.current) void useOutboxStore.getState().flush();
+    };
+  }, []);
   const [draftStatus, setDraftStatus] = React.useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [savingDraft, setSavingDraft] = React.useState(false);
 
@@ -1303,11 +1433,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
   }, []);
 
   // Embed the signature once the identities are known. A re-opened draft
-  // keeps whatever it already carries (#848).
+  // keeps whatever it already carries (#848). New mail follows the new-mail
+  // switch, replies and forwards the reply/forward one (webmail #1493); with
+  // it off nothing is inserted or swapped, and what the body already carries
+  // stays.
+  const autoSignatureEnabled = mode === 'compose' ? signatureNewMailEnabled : signatureReplyForwardEnabled;
   const signatureEmbeddedRef = React.useRef(false);
   const prevSignatureIdentityRef = React.useRef<Identity | null>(null);
   React.useEffect(() => {
-    if (!primaryIdentity) return;
+    if (!primaryIdentity || !autoSignatureEnabled) return;
     if (!signatureEmbeddedRef.current) {
       signatureEmbeddedRef.current = true;
       prevSignatureIdentityRef.current = signatureIdentity;
@@ -1390,21 +1524,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
 
   // ── Outgoing message assembly ─────────────────────────────────────────
 
-  const senderAddress = React.useCallback((identity: Identity): { from: EmailAddress; envelopeMailFrom?: string } => {
-    const name = sanitizeDisplayName(identity.name);
-    let from: EmailAddress;
-    if (fromOverride?.email.trim()) {
-      const overrideName = sanitizeDisplayName(fromOverride.name);
-      from = overrideName ? { name: overrideName, email: fromOverride.email.trim() } : { email: fromOverride.email.trim() };
-    } else {
-      const email = subAddressTag ? generateSubAddress(identity.email, subAddressTag, subAddressDelimiter) : identity.email;
-      from = name ? { name, email } : { email };
-    }
-    // A From that isn't the identity's own address still goes out through
-    // the identity's envelope sender.
-    const envelopeMailFrom = from.email.toLowerCase() !== identity.email.toLowerCase() ? identity.email : undefined;
-    return { from, envelopeMailFrom };
-  }, [fromOverride, subAddressTag, subAddressDelimiter]);
+  // Without the organisation's custom From, an override set earlier no longer applies.
+  const senderAddress = React.useCallback(
+    (identity: Identity): { from: EmailAddress; envelopeMailFrom?: string } =>
+      composeSenderAddress(identity, { fromOverride, customFromEnabled, subAddressTag, subAddressDelimiter }),
+    [fromOverride, customFromEnabled, subAddressTag, subAddressDelimiter],
+  );
+  const shownFromOverride = activeFromOverride(fromOverride, customFromEnabled);
 
   const buildOutgoing = React.useCallback((identity: Identity, liveHtml: string, opts: { forDraft: boolean }): OutgoingEmail => {
     const { from, envelopeMailFrom } = senderAddress(identity);
@@ -1467,7 +1593,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     // removed goes back in, and the disclaimer goes below everything
     // (webmail lib/org/outgoing.ts).
     if (!opts.forDraft) {
-      const setup = orgSignatureSetup(usePolicyStore.getState().effective, identity, null, usePolicyStore.getState().links.companyName ?? '');
+      const setup = orgSignatureSetup(policyForSender(usePolicyStore.getState().effective, identity?.email), identity, null, usePolicyStore.getState().links.companyName ?? '');
       const finished = finalizeOrgOutgoing({ html: htmlBody, text: textBody }, setup, { separator: signatureSeparatorEnabled });
       htmlBody = finished.html;
       textBody = finished.text;
@@ -1476,6 +1602,14 @@ export default function ComposeScreen({ route, navigation }: Props) {
     const identityBcc = opts.forDraft ? [] : (identity.bcc ?? []).filter((r) => !!r.email);
     const bccAll = [...expandRecipients(finalBcc).map(toAddress), ...identityBcc];
 
+    // The classification label (webmail classifyOutgoing): on a send the
+    // subject's prefix and the label's headers (throws while a required
+    // label is missing; the send checks that first), on a draft the choice.
+    const labelled = opts.forDraft
+      ? { subject, headers: draftLabelProperty(draftLabelChoice), headerLines: undefined }
+      : classifyOutgoing(labelsPolicy, sendLabel, subject);
+    const labelHeaders = labelled.headers && Object.keys(labelled.headers).length > 0 ? labelled.headers : undefined;
+
     return {
       from: [from],
       to: expandRecipients(finalTo).map(toAddress),
@@ -1483,7 +1617,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       bcc: bccAll.length ? bccAll : undefined,
       // The identity's Reply-To rides along on every message sent with it.
       replyTo: identity.replyTo?.length ? identity.replyTo : undefined,
-      subject,
+      subject: labelled.subject,
       htmlBody,
       textBody,
       attachments: outgoingAttachments.length ? outgoingAttachments : undefined,
@@ -1492,9 +1626,84 @@ export default function ComposeScreen({ route, navigation }: Props) {
       messageId: messageIdRef.current,
       requestReadReceipt,
       priority: priority !== 'normal' ? priority : undefined,
+      keywords: tagTokens.length ? tagTokens : undefined,
       envelopeMailFrom,
+      labelHeaders,
+      labelHeaderLines: labelled.headerLines,
     };
-  }, [senderAddress, plainTextMode, plainBody, attachments, replyTo, draft, mode, finalTo, finalCc, finalBcc, subject, requestReadReceipt, priority, signatureSeparatorEnabled, t]);
+  }, [senderAddress, plainTextMode, plainBody, attachments, replyTo, draft, mode, finalTo, finalCc, finalBcc, subject, requestReadReceipt, priority, tagTokens, signatureSeparatorEnabled, t, labelsPolicy, sendLabel, draftLabelChoice]);
+
+  // Which of OpenPGP / S/MIME the From address has a key for, and who of the
+  // recipients has none (read while the options sheet is open).
+  const cryptoKeys = useCryptoKeysStore((s) => s.keys);
+  const smimeAllowed = usePolicyFeature('smimeEnabled');
+  const secureFromEmail = primaryIdentity ? senderAddress(primaryIdentity).from.email : '';
+  const secureAvailable = React.useMemo(
+    () => ({ pgp: !!ownKeyFor('pgp', secureFromEmail), smime: smimeAllowed && !!ownKeyFor('smime', secureFromEmail) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cryptoKeys, secureFromEmail, smimeAllowed],
+  );
+  React.useEffect(() => {
+    if (!secureAvailable[secureMode] && secureAvailable[secureMode === 'pgp' ? 'smime' : 'pgp']) {
+      setSecureMode(secureMode === 'pgp' ? 'smime' : 'pgp');
+    }
+  }, [secureAvailable, secureMode]);
+  const secureHint = React.useMemo(() => {
+    if (!optionsSheetOpen || !secureEncrypt) return null;
+    const emails = [...expandRecipients(finalTo), ...expandRecipients(finalCc), ...expandRecipients(finalBcc)].map((r) => toAddress(r).email);
+    const { missing } = resolveRecipientKeys(secureMode, emails, useContactsStore.getState().contacts);
+    return missing.length
+      ? t('email_composer.secure_missing_keys', 'No key for {recipients}. Import one under Settings → Encryption.', { recipients: missing.join(', ') })
+      : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionsSheetOpen, secureEncrypt, secureMode, finalTo, finalCc, finalBcc, cryptoKeys, t]);
+
+  // Unlock the own key for a signed send; resolves false when cancelled.
+  const askUnlock = (record: CryptoKeyRecord): Promise<boolean> => new Promise((resolve) => {
+    unlockResolveRef.current = resolve;
+    setUnlockRecord(record);
+  });
+  const finishUnlock = (ok: boolean) => {
+    setUnlockRecord(null);
+    unlockResolveRef.current?.(ok);
+    unlockResolveRef.current = null;
+  };
+
+  /**
+   * Build, sign/encrypt and upload the raw message for a secure send
+   * (#58); the blob id for sendEmail, or null when the user was told why
+   * it can't go out.
+   */
+  const prepareSecureBlob = async (choice: SecureChoice, outgoing: OutgoingEmail, accountId: string | undefined): Promise<string | null> => {
+    const title = t('email_composer.secure_failed_title', 'Cannot sign or encrypt');
+    const own = ownKeyFor(choice.mode, outgoing.from[0]?.email ?? '');
+    if (!own) {
+      Alert.alert(title, t('email_composer.secure_no_key', 'There is no key for {email} on this device. Import one under Settings → Encryption.', { email: outgoing.from[0]?.email ?? '' }));
+      return null;
+    }
+    if (choice.sign && !isUnlocked(own)) {
+      if (await needsPassphrase(own)) {
+        if (!(await askUnlock(own))) return null;
+      } else {
+        await unlock(own, '');
+      }
+    }
+    try {
+      return await prepareSecureSend(outgoing, choice, {
+        contacts: useContactsStore.getState().contacts,
+        fetchBlob: (blobId, name, type) => fetchBlobBytes(blobId, name, type),
+        upload: async (bytes) => (await uploadBytesForLogin(ownerLoginRef.current, bytes, 'message/rfc822', accountId)).blobId,
+      });
+    } catch (e) {
+      if (e instanceof SecureSendError) {
+        Alert.alert(title, e.code === 'missing-recipients'
+          ? t('email_composer.secure_missing_keys', 'No key for {recipients}. Import one under Settings → Encryption.', { recipients: (e.detail ?? []).join(', ') })
+          : e.message);
+        return null;
+      }
+      throw e;
+    }
+  };
 
   // Save one draft version (create, then destroy the previous one - #849).
   const saveDraftOnce = async (opts: { live: boolean }): Promise<string | null> => {
@@ -1513,13 +1722,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
     const snapshot = snapshotOf({
       to: finalTo, cc: finalCc, bcc: finalBcc, subject,
-      body: plainTextMode ? plainBody : html, attachments, priority,
+      body: plainTextMode ? plainBody : html, attachments, priority, tags: tagTokens, label: labelChoice,
     });
     if (snapshot === lastSavedRef.current) return draftIdRef.current;
     if (snapshot === baselineRef.current && !draftIdRef.current) return null;
     setDraftStatus('saving');
+    let outgoing: OutgoingEmail | null = null;
+    let saveIn: { accountId: string | undefined; draftsMailboxId: string } = { accountId: undefined, draftsMailboxId: draftsMailbox.id };
     try {
-      const outgoing = buildOutgoing(identity, html, { forDraft: true });
+      outgoing = buildOutgoing(identity, html, { forDraft: true });
       // A draft From a group identity is saved in the group's Drafts, like
       // its Sent copy (#1090); one without a Drafts folder there in the own.
       const target = await sendTargetFor(identity, outgoing.from[0]?.email ?? identity.email, mailboxes);
@@ -1527,9 +1738,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
         setDraftStatus('idle');
         return draftIdRef.current;
       }
-      const saveIn = target.accountId && target.draftsMailboxId
-        ? { accountId: target.accountId, draftsMailboxId: target.draftsMailboxId }
-        : { accountId: undefined, draftsMailboxId: draftsMailbox.id };
+      if (target.accountId && target.draftsMailboxId) {
+        saveIn = { accountId: target.accountId, draftsMailboxId: target.draftsMailboxId };
+      }
       const saved = await saveDraftVersion(
         outgoing,
         saveIn.draftsMailboxId,
@@ -1548,9 +1759,33 @@ export default function ComposeScreen({ route, navigation }: Props) {
       lastSavedRef.current = snapshot;
       lastSaveAtRef.current = Date.now();
       setDraftStatus('saved');
+      // The reader and the list show the draft in its conversation now, not
+      // after the next pull-to-refresh.
+      const thread = draftThreadOf({ replyTo, draft });
+      if (thread) void refreshDraftThread(thread);
+      if (keptOnDeviceRef.current && ownerLoginRef.current) {
+        keptOnDeviceRef.current = false;
+        void forgetRescuedDraft(ownerLoginRef.current, composeIdRef.current);
+      }
       return id;
     } catch (err) {
       setDraftStatus('failed');
+      // The server can't be reached or no longer takes the sign-in: keep
+      // the draft on the device instead (lib/compose-rescue).
+      if (outgoing && ownerLoginRef.current && !loginMoved() && (isAuthError(err) || isTransientNetworkError(err))) {
+        keptOnDeviceRef.current = true;
+        await rescueDraft(ownerLoginRef.current, {
+          id: composeIdRef.current,
+          savedAt: Date.now(),
+          outgoing,
+          draftsMailboxId: saveIn.draftsMailboxId,
+          jmapAccountId: saveIn.accountId,
+          previousDraftId: draftIdRef.current ?? undefined,
+          // Undefined is the login's own account (the getter throws without a session).
+          previousDraftAccountId: draftIdRef.current ? draftAccountRef.current : undefined,
+        });
+        throw new DraftKeptOnDeviceError(err);
+      }
       throw err;
     }
   };
@@ -1573,6 +1808,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
   };
   const saveDraftRef = React.useRef(saveDraft);
   saveDraftRef.current = saveDraft;
+  // A forced sign-out (the organisation's session limits) saves the draft first.
+  React.useEffect(() => registerComposerFlush(composeIdRef.current, () => (
+    latestRef.current.needsSave && !sendingRef.current ? saveDraftRef.current({ live: true }) : undefined
+  )), []);
 
   // Debounced autosave: two seconds after the last change, rate-limited to
   // one save per `autoSaveDraftInterval`.
@@ -1597,6 +1836,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentSnapshot, draftsMailbox?.id, primaryIdentity?.id]);
+
+  // A draft kept on the device while the composer stayed open goes to the
+  // server once the session (or the connection) is back.
+  React.useEffect(() => {
+    if (!sessionUp || !online || !keptOnDeviceRef.current || sendingRef.current) return;
+    saveDraftRef.current({ live: true }).catch((err) => {
+      console.warn('[compose] saving the kept draft failed', err);
+    });
+  }, [sessionUp, online]);
 
   // ── Close guard ──────────────────────────────────────────────────────
 
@@ -1636,8 +1884,20 @@ export default function ComposeScreen({ route, navigation }: Props) {
     try {
       await saveDraft({ live: true });
       allowLeaveRef.current = true;
+      announceKeptDraft();
       proceed();
     } catch (err) {
+      if (err instanceof DraftKeptOnDeviceError) {
+        // Kept on the device: it goes to Drafts once the session is back.
+        closedWithKeptDraftRef.current = true;
+        allowLeaveRef.current = true;
+        toast.info(
+          t('email_composer.draft_kept_title', 'Saved on this device'),
+          { message: t('email_composer.draft_kept_body', 'It goes to Drafts once you are signed in and online again.') },
+        );
+        proceed();
+        return;
+      }
       // The server refused the draft: keep the text on screen rather than
       // dropping it with nothing but an error (#702).
       Alert.alert(
@@ -1647,6 +1907,25 @@ export default function ComposeScreen({ route, navigation }: Props) {
     } finally {
       setSavingDraft(false);
     }
+  };
+
+  // "Draft saved" with Open and Discard, once the composer closed and kept
+  // its draft (webmail announceKeptDraft). Read before the screen goes; Open
+  // brings the draft back in a composer, as a draft opened from the list.
+  const announceKeptDraft = () => {
+    const id = draftIdRef.current;
+    if (!id || loginMoved()) return;
+    const account = draftAccountRef.current;
+    showDraftSavedNotice({
+      open: () => {
+        getFullEmail(id, account)
+          .then((full) => navigation.navigate('Compose', { draft: draftContextFromEmail(full, account) }))
+          .catch(() => toast.error(t('email_list.open_draft_failed', 'Could not open the draft.')));
+      },
+      discard: () => {
+        discardDraft(id, account, draftThreadOf({ replyTo, draft })).catch((err) => console.warn('[compose] discard failed', err));
+      },
+    }, t);
   };
 
   const discardAndClose = (proceed: () => void) => {
@@ -1665,7 +1944,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
       void (async () => {
         try { await inflightSaveRef.current; } catch { /* ignore */ }
         const id = draftIdRef.current ?? autosaved;
-        destroyEmails([id], draftAccountRef.current).catch((err) => console.warn('[compose] discard failed', err));
+        // Out of its conversation too: the reader and the list's count
+        // kept the discarded draft until the conversation was read again.
+        discardDraft(id, draftAccountRef.current, draftThreadOf({ replyTo, draft }))
+          .catch((err) => console.warn('[compose] discard failed', err));
       })();
     }
     allowLeaveRef.current = true;
@@ -1690,7 +1972,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       [
         { text: t('email_composer.cancel', 'Cancel'), style: 'cancel' },
         { text: t('email_composer.discard', 'Discard'), style: 'destructive', onPress: () => discardAndClose(proceed) },
-        { text: t('email_composer.save_draft', 'Save Draft'), onPress: () => { void saveAndClose(proceed); } },
+        { text: t('email_composer.save_draft', 'Save draft'), onPress: () => { void saveAndClose(proceed); } },
       ],
     );
   };
@@ -1710,7 +1992,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
     const snapshot = snapshotOf({
       to: finalTo, cc: finalCc, bcc: finalBcc, subject,
-      body: plainTextMode ? latestRef.current.plainBody : html, attachments, priority,
+      body: plainTextMode ? latestRef.current.plainBody : html, attachments, priority, tags: tagTokens, label: labelChoice,
     });
     return snapshot === lastSavedRef.current;
   };
@@ -1727,12 +2009,23 @@ export default function ComposeScreen({ route, navigation }: Props) {
     void (async () => {
       if (await savedAlready()) {
         allowLeaveRef.current = true;
+        announceKeptDraft();
         navigation.dispatch(data.action);
         return;
       }
       showCloseDialog(() => navigation.dispatch(data.action));
     })();
   });
+
+  // Nothing unsaved (a re-opened draft closed untouched): the guard above
+  // lets the screen go, and the kept draft is announced here.
+  React.useEffect(() => {
+    if (isDirty || needsSave) return undefined;
+    return navigation.addListener('beforeRemove', () => {
+      if (!allowLeaveRef.current) announceKeptDraft();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigation, isDirty, needsSave]);
 
   // Discard deletes the draft, also one without unsaved changes such as a
   // re-opened draft or a scheduled message back for editing, which the X
@@ -1977,17 +2270,21 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const [filesPickerOpen, setFilesPickerOpen] = React.useState(false);
   const hasServerFiles = supportsFiles();
   const attachOptions: SheetOption[] = [
-    { label: t('email_composer.attach_photos', 'Photos & Videos'), onPress: () => { void pickPhotoAttachments(); } },
-    { label: t('email_composer.attach_camera', 'Camera'), onPress: () => { void takePhotoAttachment(); } },
     {
-      // Next to "Attach from Files" a plain "Files" would read as the same.
-      label: hasServerFiles
-        ? t('email_composer.attach_from_device', 'Upload from this device')
-        : t('email_composer.attach_files', 'Files'),
-      onPress: () => { void pickFileAttachments(); },
+      // iOS calls its library Photos; "Gallery" is the Android word.
+      label: Platform.OS === 'ios'
+        ? t('email_composer.attach_photos', 'Photos & Videos')
+        : t('email_composer.attach_gallery', 'Gallery'),
+      icon: <ImageIcon size={18} color={c.textSecondary} />,
+      onPress: () => { void pickPhotoAttachments(); },
     },
+    { label: t('email_composer.attach_camera', 'Camera'), icon: <Camera size={18} color={c.textSecondary} />, onPress: () => { void takePhotoAttachment(); } },
+    // "This device" and "Bulwark Files" keep the phone's files and the
+    // server's Files apart.
+    { label: t('email_composer.attach_this_device', 'This device'), icon: <Smartphone size={18} color={c.textSecondary} />, onPress: () => { void pickFileAttachments(); } },
     ...(hasServerFiles ? [{
-      label: t('email_composer.attach_from_files', 'Attach from Files'),
+      label: t('email_composer.attach_bulwark_files', 'Bulwark Files'),
+      icon: <FolderOpen size={18} color={c.textSecondary} />,
       onPress: () => { if (!refuseAttachAfterSwitch()) setFilesPickerOpen(true); },
     }] : []),
   ];
@@ -2131,21 +2428,26 @@ export default function ComposeScreen({ route, navigation }: Props) {
   };
 
   // ── Link prompt (Modal) ──────────────────────────────────────────────
+  // "Text" and "Link", as the webmail's link dialog (components/email/
+  // link-dialog.tsx) and Gmail ask. Empty text: the selection, or the address.
   const [linkPromptVisible, setLinkPromptVisible] = React.useState(false);
   const [linkPromptValue, setLinkPromptValue] = React.useState('');
+  const [linkPromptText, setLinkPromptText] = React.useState('');
   const linkInset = useSheetBottomInset(linkPromptVisible);
+  const linkPromptCheck = linkPromptInput(linkPromptValue);
 
   const openLinkPrompt = () => {
     setLinkPromptValue('https://');
+    setLinkPromptText('');
     setLinkPromptVisible(true);
   };
 
   const submitLinkPrompt = () => {
-    const trimmed = linkPromptValue.trim();
+    const link = linkPromptInput(linkPromptValue);
+    if (link.error) return;
     setLinkPromptVisible(false);
-    if (!trimmed || trimmed === 'https://' || trimmed === 'http://') return;
-    const url = URL_RE.test(trimmed) ? trimmed : `https://${trimmed}`;
-    editorRef.current?.insertLink(url);
+    if (!link.url) return;
+    editorRef.current?.insertLink(link.url, linkPromptText);
   };
 
   const onLinkPress = () => {
@@ -2191,10 +2493,35 @@ export default function ComposeScreen({ route, navigation }: Props) {
     });
   };
 
-  const applyTemplate = (template: EmailTemplate, values: Record<string, string>) => {
+  // A template's data: image goes up like a picked one and is tagged with
+  // its cid, so it is sent as an inline part (webmail #1492).
+  const uploadTemplateImage = async (image: { bytes: Uint8Array; type: string; name: string }): Promise<{ cid: string } | null> => {
+    if (!checkAttachmentSize(image.bytes.byteLength, true)) return null;
+    try {
+      const { blobId } = await uploadBytesForLogin(ownerLoginRef.current, image.bytes, image.type);
+      const cid = genCid();
+      inlineRegistryRef.current.set(cid, {
+        localId: `cid-${cid}`,
+        name: image.name,
+        type: image.type,
+        size: image.bytes.byteLength,
+        uri: '',
+        inline: true,
+        cid,
+        blobId,
+        uploading: false,
+      });
+      return { cid };
+    } catch (err) {
+      console.warn('[compose] template image upload failed', err);
+      return null;
+    }
+  };
+
+  const applyTemplate = async (template: EmailTemplate, values: Record<string, string>) => {
     const hasValues = Object.keys(values).length > 0;
     const filledSubject = hasValues ? substitutePlaceholders(template.subject, values) : template.subject;
-    const filledBody = hasValues ? substitutePlaceholders(template.body, values) : template.body;
+    const filledBody = hasValues ? substitutePlaceholders(template.body, values, { html: !!template.isHTML }) : template.body;
     // An empty template subject must not wipe one the user typed (#540).
     if (filledSubject && !subject.trim()) setSubject(filledSubject);
     if (plainTextMode) {
@@ -2202,7 +2529,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
     } else {
       // Inserted at the caret so it lands after any text already typed and
       // leaves the signature / quote alone (#539/#540).
-      editorRef.current?.insertHtml(templateBodyToHtml({ body: filledBody, isHTML: template.isHTML }));
+      const html = await embedTemplateImages(templateBodyToHtml({ body: filledBody, isHTML: template.isHTML }), uploadTemplateImage);
+      editorRef.current?.insertHtml(html);
     }
     const addChips = (field: Field, list?: string[]) => {
       if (!list?.length) return;
@@ -2223,6 +2551,42 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
   };
 
+  // Ticked in the recipient picker: into the field asked for, each address
+  // once (webmail addDirectoryRecipients).
+  const addPickedToField = (field: PickerField, entries: DirectoryEntry[]) => {
+    setterFor(field)((prev) => addPickedRecipients(prev, entries, (e) => ({ name: e.name, email: e.email })));
+    if (field === 'cc') setCcVisible(true);
+    if (field === 'bcc') { setCcVisible(true); setBccVisible(true); }
+  };
+
+  // "Save as template": a name and Save, the HTML kept as HTML (webmail
+  // quick-save-template-dialog.tsx, #1506). The name starts as the subject.
+  const addTemplate = useTemplatesStore((s) => s.addTemplate);
+  const [saveTemplateName, setSaveTemplateName] = React.useState<string | null>(null);
+  const [saveTemplateError, setSaveTemplateError] = React.useState<string | null>(null);
+  const openSaveAsTemplate = () => {
+    setOptionsSheetOpen(false);
+    setSaveTemplateError(null);
+    setSaveTemplateName(subject.trim());
+  };
+  const saveAsTemplate = async () => {
+    if (saveTemplateName === null) return;
+    let html = latestRef.current.bodyHtml;
+    if (!plainTextMode) {
+      try { html = (await editorRef.current?.getHtml()) ?? html; } catch { /* the last change message */ }
+    }
+    const made = templateFromComposer({ name: saveTemplateName, subject, body: plainTextMode ? plainBody : html, plainTextMode });
+    if ('error' in made) {
+      setSaveTemplateError(made.error === 'too_long'
+        ? t('settings.templates.validation.too_long', 'Template name must be 200 characters or less')
+        : t('settings.templates.validation.empty', 'Template name is required'));
+      return;
+    }
+    addTemplate(made.template);
+    setSaveTemplateName(null);
+    toast.success(t('compose_send.template_saved', 'Template saved'));
+  };
+
   const onPickTemplate = (template: EmailTemplate) => {
     const placeholders = getPlaceholdersFromTemplate(template);
     const auto = getAutoFilledPlaceholders({
@@ -2230,16 +2594,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
       recipientName: finalTo[0]?.name || undefined,
       locale,
     });
-    const missing = placeholders.filter((p) => auto[p] === undefined);
-    if (missing.length === 0) {
-      applyTemplate(template, placeholders.length ? auto : {});
+    const values = placeholderPromptValues(template, auto);
+    if (Object.keys(values).length === 0) {
+      void applyTemplate(template, placeholders.length ? auto : {});
       return;
     }
-    setPlaceholderPrompt({
-      template,
-      auto,
-      values: Object.fromEntries(missing.map((m) => [m, ''])),
-    });
+    setPlaceholderPrompt({ template, auto, values });
   };
 
   // ── From options (sub-address tag / override) ────────────────────────
@@ -2250,9 +2610,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const [overrideEmail, setOverrideEmail] = React.useState('');
   const openFromOptions = () => {
     setTagDraft(subAddressTag);
-    setOverrideEnabled(!!fromOverride);
-    setOverrideName(fromOverride?.name ?? primaryIdentity?.name ?? '');
-    setOverrideEmail(fromOverride?.email ?? primaryIdentity?.email ?? '');
+    setOverrideEnabled(!!shownFromOverride);
+    setOverrideName(shownFromOverride?.name ?? primaryIdentity?.name ?? '');
+    setOverrideEmail(shownFromOverride?.email ?? primaryIdentity?.email ?? '');
     setFromOptionsOpen(true);
   };
   const tagError = tagDraft ? getTagValidationError(tagDraft) : null;
@@ -2265,7 +2625,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     return out.slice(0, 5);
   }, [finalTo]);
   const applyFromOptions = () => {
-    if (overrideEnabled) {
+    if (overrideEnabled && customFromEnabled) {
       const email = overrideEmail.trim();
       if (!isValidEmail(email)) {
         Alert.alert(t('email_composer.from_override.email_label', 'From email address'), t('identities.form.email_invalid', 'Please enter a valid email address'));
@@ -2286,106 +2646,76 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // Catch the classic "I forgot the attachment" footgun. Only file attachments
   // count - inline images don't satisfy the user's intent of attaching a file.
   // Only the text the user wrote is scanned, not the quoted original (#570).
-  // Returns true if it's safe to proceed, false if the user cancelled.
-  const passesAttachmentReminder = async (body: string): Promise<boolean> => {
-    if (!attachmentReminderEnabled) return true;
+  // The keyword that fires the reminder, or undefined.
+  const attachmentReminderKeyword = (body: string): string | undefined => {
+    if (!attachmentReminderEnabled) return undefined;
     const hasFileAttachment = attachments.some(
       (a) => !a.inline && a.blobId && !a.error,
     );
-    if (hasFileAttachment) return true;
+    if (hasFileAttachment) return undefined;
     const authored = extractUserAuthoredText(body, {
       plainTextMode,
       forwardedSeparator: quoteLabels.forwardedSeparator,
     });
-    const matchedKeyword = findAttachmentKeyword(`${subject}\n${authored}`, attachmentReminderKeywords);
-    if (!matchedKeyword) return true;
-    return new Promise<boolean>((resolve) => {
-      Alert.alert(
-        t('email_composer.attachment_reminder_title', 'Forgot an attachment?'),
-        t(
-          'email_composer.attachment_reminder_body',
-          'Your message mentions "{keyword}" but no file is attached. Send anyway?',
-          { keyword: matchedKeyword },
-        ),
-        [
-          { text: t('email_composer.cancel', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
-          { text: t('email_composer.send', 'Send'), onPress: () => resolve(true) },
-        ],
-      );
-    });
+    return findAttachmentKeyword(`${subject}\n${authored}`, attachmentReminderKeywords);
   };
 
-  // Confirm an empty subject instead of silently blocking Send (#684).
-  // Asked once: after "Send anyway" and a trip back from a later prompt, the
-  // next Send doesn't ask again (webmail emptySubjectConfirmedRef).
+  // What the user may have missed, asked about in one sheet (webmail
+  // send-warnings-dialog.tsx); Alerts in a row asked about each in turn.
+  // An empty subject (#684); unfilled placeholders: template fields left as
+  // {{name}}, fill-ins like [TIME] from AI drafts, and markers like TODO
+  // (lib/placeholder-check), without the signature, or a placeholder in it
+  // would stop every message; and the attachment reminder. After "Send
+  // anyway" and a trip back from a later question, the subject and the
+  // placeholders listed aren't asked about again for this message.
   const emptySubjectConfirmedRef = React.useRef(false);
-  const passesEmptySubjectCheck = (): Promise<boolean> => {
-    if (subject.trim() || !emptySubjectWarningEnabled || emptySubjectConfirmedRef.current) return Promise.resolve(true);
-    return new Promise<boolean>((resolve) => {
-      Alert.alert(
-        t('email_composer.empty_subject.title', 'Send without a subject?'),
-        t('email_composer.empty_subject.message', 'This message has no subject. Send it anyway?'),
-        [
-          { text: t('email_composer.empty_subject.back', 'Back to editing'), style: 'cancel', onPress: () => resolve(false) },
-          {
-            text: t('email_composer.empty_subject.dont_ask_again', "Don't ask again"),
-            onPress: () => { updateSetting('emptySubjectWarningEnabled', false); resolve(true); },
-          },
-          {
-            text: t('email_composer.empty_subject.send_anyway', 'Send anyway'),
-            onPress: () => { emptySubjectConfirmedRef.current = true; resolve(true); },
-          },
-        ],
-      );
-    });
-  };
-
-  // Unfilled placeholders: template fields left as {{name}}, fill-ins like
-  // [TIME] from AI drafts, and markers like TODO (webmail
-  // lib/placeholder-check). The signature is left out, or a placeholder in
-  // it would stop every message. Asked once per placeholder: after "Send
-  // anyway" and a trip back to add an attachment, the same ones pass.
   const confirmedPlaceholdersRef = React.useRef(new Set<string>());
-  const passesPlaceholderCheck = (body: string): Promise<boolean> => {
-    if (!placeholderWarningEnabled) return Promise.resolve(true);
-    const found = unfilledPlaceholdersInMessage({
+  const [sendWarnings, setSendWarnings] = React.useState<{
+    items: SendWarning[];
+    scheduling: boolean;
+    resolve: (send: boolean) => void;
+  } | null>(null);
+  const passesSendWarnings = async (body: string, scheduling: boolean): Promise<boolean> => {
+    // Recipients outside the organisation when its recipient warning is on
+    // (webmail lib/outgoing/external-recipients.ts), the identity's own
+    // domain counted as internal, never a typed From's.
+    const external = await recipientsToConfirm({
+      to: expandRecipients(finalTo).map((r) => r.email),
+      cc: expandRecipients(finalCc).map((r) => r.email),
+      bcc: expandRecipients(finalBcc).map((r) => r.email),
+      identityEmail: primaryIdentity?.email,
+    }).catch(() => []);
+    const warnings = collectSendWarnings({
       subject,
-      body,
-      plainTextMode,
-      signature: signatureIdentity,
-      forwardedSeparator: quoteLabels.forwardedSeparator,
-      words: placeholderWordsFor(locale),
+      askSubject: emptySubjectWarningEnabled && !emptySubjectConfirmedRef.current,
+      placeholders: placeholderWarningEnabled
+        ? unfilledPlaceholdersInMessage({
+          subject,
+          body,
+          plainTextMode,
+          signature: signatureIdentity,
+          forwardedSeparator: quoteLabels.forwardedSeparator,
+          words: placeholderWordsFor(locale),
+        })
+        : null,
+      confirmedPlaceholders: confirmedPlaceholdersRef.current,
+      attachmentKeyword: attachmentReminderKeyword(body),
+      externalRecipients: external,
     });
-    if (!found.some((p) => !confirmedPlaceholdersRef.current.has(p))) return Promise.resolve(true);
-    const SHOWN = 5;
-    const more = found.length > SHOWN
-      ? ` ${t('email_composer.placeholder_warning.more', 'and {count} more', { count: found.length - SHOWN })}`
-      : '';
-    const message = t(
-      'email_composer.placeholder_warning.message',
-      'Your message has placeholder text that recipients will see. Do you want to edit it before sending?',
-    );
-    const label = t('email_composer.placeholder_warning.found', 'Placeholders found');
-    return new Promise<boolean>((resolve) => {
-      Alert.alert(
-        t('email_composer.placeholder_warning.title', 'Check placeholders?'),
-        `${message}\n\n${label}: ${found.slice(0, SHOWN).join(', ')}${more}`,
-        [
-          { text: t('email_composer.placeholder_warning.back', 'Back to editing'), style: 'cancel', onPress: () => resolve(false) },
-          {
-            text: t('email_composer.placeholder_warning.dont_ask_again', "Don't ask again"),
-            onPress: () => { updateSetting('placeholderWarningEnabled', false); resolve(true); },
-          },
-          {
-            text: t('email_composer.placeholder_warning.send_anyway', 'Send anyway'),
-            onPress: () => {
-              for (const p of found) confirmedPlaceholdersRef.current.add(p);
-              resolve(true);
-            },
-          },
-        ],
-      );
-    });
+    if (warnings.length === 0) return true;
+    return new Promise<boolean>((resolve) => setSendWarnings({ items: warnings, scheduling, resolve }));
+  };
+  const answerWarnings = (send: boolean, dontAskAgain = false) => {
+    const pending = sendWarnings;
+    setSendWarnings(null);
+    if (!pending) return;
+    if (send) {
+      const answer = answerSendWarnings(pending.items, dontAskAgain);
+      if (answer.subjectConfirmed) emptySubjectConfirmedRef.current = true;
+      for (const p of answer.placeholders) confirmedPlaceholdersRef.current.add(p);
+      for (const key of answer.switchOff) updateSetting(key, false);
+    }
+    pending.resolve(send);
   };
 
   // "Send this message?" when "Confirm before sending" is on (webmail
@@ -2554,9 +2884,16 @@ export default function ComposeScreen({ route, navigation }: Props) {
       if (liveBodyHtml !== bodyHtml) setBodyHtml(liveBodyHtml);
     }
 
-    if (!(await passesEmptySubjectCheck())) return;
-    if (!(await passesPlaceholderCheck(plainTextMode ? plainBody : liveBodyHtml))) return;
-    if (!(await passesAttachmentReminder(plainTextMode ? plainBody : liveBodyHtml))) return;
+    // A required classification label (webmail): no label, no send. The
+    // options sheet opens on the labels.
+    if (labelMissing(labelsPolicy, sendLabel)) {
+      setLabelInvalid(true);
+      toast.error(t('classification.required_toast', 'Pick a classification label before sending.'));
+      setOptionsSheetOpen(true);
+      return;
+    }
+
+    if (!(await passesSendWarnings(plainTextMode ? plainBody : liveBodyHtml, !!scheduledAt))) return;
     if (!(await passesSendConfirmation())) return;
 
     // Autosave must not race the send: cancel a scheduled save and let an
@@ -2612,8 +2949,23 @@ export default function ComposeScreen({ route, navigation }: Props) {
     setSending(true);
     try {
       const outgoing = buildOutgoing(primaryIdentity, liveBodyHtml, { forDraft: false });
-      queuedOutgoing = outgoing;
-      if (!useNetworkStore.getState().online && queueForLater(outgoing, false)) return;
+      const secureChoice: SecureChoice | null = secureSign || secureEncrypt
+        ? { mode: secureMode, sign: secureSign, encrypt: secureEncrypt }
+        : null;
+      if (secureChoice) {
+        // The Outbox would send it as plain mail later: a signed or
+        // encrypted message only goes out now.
+        if (!useNetworkStore.getState().online) {
+          Alert.alert(
+            t('email_composer.secure_failed_title', 'Cannot sign or encrypt'),
+            t('email_composer.secure_offline', 'Signed or encrypted messages can\'t wait in the Outbox. Send it when you are online.'),
+          );
+          return;
+        }
+      } else {
+        queuedOutgoing = outgoing;
+        if (!useNetworkStore.getState().online && queueForLater(outgoing, false)) return;
+      }
       // The account the submission is held in, for Undo (read before the
       // request: a switch may land while it is out).
       // A group or shared identity sends from its own account, and its Sent
@@ -2621,6 +2973,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
       const target = await sendTargetFor(primaryIdentity, outgoing.from[0]?.email ?? primaryIdentity.email, mailboxes);
       if (refuseSendAfterSwitch()) return;
       const submissionAccountId = target.accountId ?? jmapClient.connectedAccountId ?? undefined;
+      let rawBlobId: string | undefined;
+      if (secureChoice) {
+        const blobId = await prepareSecureBlob(secureChoice, outgoing, target.accountId);
+        if (!blobId) return;
+        if (refuseSendAfterSwitch()) return;
+        rawBlobId = blobId;
+      }
       const result = await sendEmail(
         outgoing,
         target.identityId,
@@ -2635,6 +2994,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
           // hides the toggles the account's submission extensions lack).
           requestDsn: requestDsn && supportsSubmissionExtension('DSN', target.accountId),
           requireTls: requireTls && supportsSubmissionExtension('REQUIRETLS', target.accountId),
+          rawBlobId,
         },
       );
       draftIdRef.current = null;
@@ -2664,8 +3024,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
         ).catch(() => undefined);
       }
       // People you reply to are people you trust: allow their remote content
-      // from now on (webmail 1.5.x).
-      if (isReplyLike && mode !== 'forward') {
+      // from now on (webmail 1.5.x). Not while the organisation blocks remote
+      // content: the list would take effect the moment the block is lifted,
+      // with senders nobody chose to trust (webmail 84de2395f).
+      if (isReplyLike && mode !== 'forward' && !remoteContentBlockedByOrg(usePolicyStore.getState())) {
         const settings = useSettingsStore.getState();
         const contacts = useContactsStore.getState();
         for (const r of [...outgoing.to, ...(outgoing.cc ?? [])]) {
@@ -2749,11 +3111,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
   };
 
-  const titleKey =
-    mode === 'forward' ? 'email_composer.forward'
-    : mode === 'replyAll' ? 'email_composer.reply_all'
-    : replyTo ? 'email_composer.reply'
-    : 'email_composer.new_message';
+  // A new message has no title: the empty fields already say what it is.
+  const headerTitle =
+    mode === 'forward' ? t('email_composer.forward', 'Forward')
+    : mode === 'replyAll' ? t('email_composer.reply_all', 'Reply All')
+    : replyTo ? t('email_composer.reply', 'Reply')
+    : '';
 
   const fromDisplay = React.useMemo(() => {
     if (!primaryIdentity) return identityError ? t('email_composer.identity_unavailable', 'Identity unavailable') : t('common.loading', 'Loading...');
@@ -2907,6 +3270,18 @@ export default function ComposeScreen({ route, navigation }: Props) {
             searchingServer={searchingServer}
           />
         )}
+        {field === 'to' && (hasContacts || directoryAvailable) && (
+          <Pressable
+            onPress={() => setRecipientSheetOpen(true)}
+            style={styles.ccToggle}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={t('compose_send.picker_button', 'Add from contacts')}
+            testID="composer-recipient-picker"
+          >
+            <BookUser size={18} color={c.textSecondary} />
+          </Pressable>
+        )}
         {field === 'to' && !ccVisible && (
           <Pressable onPress={() => setCcVisible(true)} style={styles.ccToggle} hitSlop={10} accessibilityRole="button">
             <Text style={styles.ccToggleText}>{t('email_composer.cc', 'Cc')}</Text>
@@ -2923,7 +3298,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
 
   const composer = (
     <SafeAreaView style={styles.container} edges={isSplit ? [] : ['top', 'left', 'right']}>
-      <View style={[styles.header, typingInShortWindow && styles.headerCompact]}>
+      {/* The Maestro flows wait for this id: a new message has no title to wait for. */}
+      <View style={[styles.header, typingInShortWindow && styles.headerCompact]} testID="compose-header">
         <Pressable
           onPress={onClose}
           style={styles.headerBtn}
@@ -2933,10 +3309,18 @@ export default function ComposeScreen({ route, navigation }: Props) {
         >
           {savingDraft ? <ActivityIndicator size="small" color={c.text} /> : <X size={22} color={c.text} />}
         </Pressable>
-        <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {t(titleKey, mode === 'forward' ? 'Forward' : mode === 'replyAll' ? 'Reply All' : replyTo ? 'Reply' : 'New Message')}
-          </Text>
+        <View
+          style={[styles.headerTitleWrap, !headerTitle && styles.headerTitleWrapUntitled]}
+          // No visible title on a new message: screen readers still hear
+          // which screen this is, with the draft status after it. Stretched
+          // to the header's height, or an empty wrap has none and is skipped.
+          {...(!headerTitle && {
+            accessible: true,
+            accessibilityRole: 'header' as const,
+            accessibilityLabel: [t('email_composer.new_message', 'New Message'), draftStatusText].filter(Boolean).join(', '),
+          })}
+        >
+          {!!headerTitle && <Text style={styles.headerTitle} numberOfLines={1}>{headerTitle}</Text>}
           {!!draftStatusText && !typingInShortWindow && (
             <Text style={styles.headerSubtitle} numberOfLines={1}>{draftStatusText}</Text>
           )}
@@ -3013,7 +3397,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
               disabled={identities.length <= 1 && !primaryIdentity}
               style={styles.fieldContent}
             >
-              <Text style={[styles.fromText, !!fromOverride && styles.fromTextOverride]} numberOfLines={1}>
+              <Text style={[styles.fromText, !!shownFromOverride && styles.fromTextOverride]} numberOfLines={1}>
                 {fromDisplay}
               </Text>
               {identities.length > 1 && <ChevronDown size={14} color={c.textMuted} />}
@@ -3026,7 +3410,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
                 accessibilityRole="button"
                 accessibilityLabel={t('email_composer.from_options', 'Sender options')}
               >
-                <Tag size={16} color={subAddressTag || fromOverride ? c.primary : c.textMuted} />
+                <Tag size={16} color={subAddressTag || shownFromOverride ? c.primary : c.textMuted} />
               </Pressable>
             )}
           </View>
@@ -3144,11 +3528,14 @@ export default function ComposeScreen({ route, navigation }: Props) {
                 icon={<LayoutTemplate size={18} color={c.textSecondary} />} />
             )}
             <ToolbarButton active={requestReadReceipt} onPress={() => setRequestReadReceipt((v) => !v)}
-              label={t('email_composer.read_receipt_off', 'Request a read receipt')}
+              label={t('email_composer.request_read_receipt', 'Request a read receipt')}
               icon={<MailCheck size={18} color={requestReadReceipt ? c.primary : c.textSecondary} />} />
             <ToolbarButton active={activeComposerOptionCount(composerOptions) > 0} onPress={() => setOptionsSheetOpen(true)}
               label={t('email_composer.options', 'Options')}
               icon={<Settings size={18} color={activeComposerOptionCount(composerOptions) > 0 ? c.primary : c.textSecondary} />} />
+            <ToolbarButton active={tagTokens.length > 0} onPress={() => setTagSheetOpen(true)}
+              label={t('email_composer.tags', 'Tags')}
+              icon={<Tag size={18} color={tagTokens.length > 0 ? c.primary : c.textSecondary} />} />
             <ToolbarButton active={plainTextMode} onPress={() => { void togglePlainTextMode(); }}
               label={plainTextMode
                 ? t('email_composer.format_rich_text', 'Switch to rich text (HTML)')
@@ -3254,21 +3641,36 @@ export default function ComposeScreen({ route, navigation }: Props) {
               {t('email_composer.add_link', 'Add link')}
             </Text>
             <Text style={styles.modalLabel}>
-              {t('email_composer.link_url_prompt', 'Enter the URL')}
+              {t('email_composer.toolbar.link_text', 'Text')}
             </Text>
             <TextInput
-              accessibilityLabel={t('email_composer.link_url_prompt', 'Enter the URL')}
+              accessibilityLabel={t('email_composer.toolbar.link_text', 'Text')}
+              style={styles.modalInput}
+              value={linkPromptText}
+              onChangeText={setLinkPromptText}
+              autoFocus
+              returnKeyType="next"
+            />
+            <Text style={styles.modalLabel}>
+              {t('email_composer.toolbar.link', 'Link')}
+            </Text>
+            <TextInput
+              accessibilityLabel={t('email_composer.toolbar.link', 'Link')}
               style={styles.modalInput}
               value={linkPromptValue}
               onChangeText={setLinkPromptValue}
-              placeholder="https://example.com"
+              placeholder={t('email_composer.toolbar.link_address', 'Link address')}
               placeholderTextColor={c.textMuted}
               keyboardType="url"
               autoCapitalize="none"
               autoCorrect={false}
-              autoFocus
               onSubmitEditing={submitLinkPrompt}
             />
+            {linkPromptCheck.error ? (
+              <Text style={{ color: c.error, fontSize: 12 }} accessibilityRole="alert">
+                {t('email_composer.toolbar.link_invalid', "The address can't contain spaces")}
+              </Text>
+            ) : null}
             <View style={styles.modalActions}>
               <Pressable
                 style={styles.modalCancel}
@@ -3488,6 +3890,34 @@ export default function ComposeScreen({ route, navigation }: Props) {
         />
       )}
 
+      <RecipientPickerSheet
+        visible={recipientSheetOpen}
+        onClose={() => setRecipientSheetOpen(false)}
+        onAdd={addPickedToField}
+      />
+
+      <Dialog
+        visible={saveTemplateName !== null}
+        title={t('email_composer.save_as_template', 'Save as template')}
+        message={saveTemplateError ?? undefined}
+        confirmText={t('common.save', 'Save')}
+        confirmDisabled={!saveTemplateName?.trim()}
+        input={{
+          value: saveTemplateName ?? '',
+          onChangeText: (v) => { setSaveTemplateName(v); setSaveTemplateError(null); },
+          placeholder: t('compose_send.template_name', 'Template name'),
+        }}
+        onConfirm={() => { void saveAsTemplate(); }}
+        onCancel={() => setSaveTemplateName(null)}
+      />
+
+      <SendWarningsSheet
+        warnings={sendWarnings?.items ?? null}
+        scheduling={sendWarnings?.scheduling}
+        onBack={() => answerWarnings(false)}
+        onSendAnyway={(dontAskAgain) => answerWarnings(true, dontAskAgain)}
+      />
+
       {/* Template placeholders */}
       <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={!!placeholderPrompt}
@@ -3521,7 +3951,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
                 onPress={() => {
                   const p = placeholderPrompt;
                   setPlaceholderPrompt(null);
-                  if (p) applyTemplate(p.template, {});
+                  if (p) void applyTemplate(p.template, {});
                 }}
               >
                 <Text style={styles.modalCancelText}>{t('templates.insert_raw', 'Insert Raw')}</Text>
@@ -3534,7 +3964,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
                   if (!p) return;
                   const values: Record<string, string> = { ...p.auto };
                   for (const [k, v] of Object.entries(p.values)) if (v.trim()) values[k] = v.trim();
-                  applyTemplate(p.template, values);
+                  void applyTemplate(p.template, values);
                 }}
               >
                 <Text style={styles.modalConfirmText}>{t('templates.insert_with_values', 'Insert with Values')}</Text>
@@ -3549,7 +3979,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t('email_composer.from', 'From')}</Text>
-            {!overrideEnabled && (
+            {!(overrideEnabled && customFromEnabled) && (
               <>
                 <Text style={styles.modalLabel}>{t('identities.sub_address.popover_title', 'Add Sub-Address Tag')}</Text>
                 <TextInput
@@ -3587,15 +4017,18 @@ export default function ComposeScreen({ route, navigation }: Props) {
                 )}
               </>
             )}
-            <View style={styles.switchRow}>
-              <Text style={styles.switchLabel}>{t('email_composer.from_override.toggle_off', 'Override')}</Text>
-              <ToggleSwitch
-                value={overrideEnabled}
-                onValueChange={setOverrideEnabled}
-                accessibilityLabel={t('email_composer.from_override.toggle_off', 'Override')}
-              />
-            </View>
-            {overrideEnabled && (
+            {/* The organisation can turn custom From off (webmail email-composer.tsx customFromEnabled). */}
+            {customFromEnabled && (
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>{t('email_composer.from_override.toggle_off', 'Override')}</Text>
+                <ToggleSwitch
+                  value={overrideEnabled}
+                  onValueChange={setOverrideEnabled}
+                  accessibilityLabel={t('email_composer.from_override.toggle_off', 'Override')}
+                />
+              </View>
+            )}
+            {overrideEnabled && customFromEnabled && (
               <>
                 <Text style={styles.modalLabel}>{t('email_composer.from_override.toggle_tooltip', 'Edit the From name and address freely. Mail is still sent through your identity - only the visible From header changes.')}</Text>
                 <TextInput
@@ -3654,13 +4087,42 @@ export default function ComposeScreen({ route, navigation }: Props) {
         />
       )}
 
+      <TagSheet
+        visible={tagSheetOpen}
+        onClose={() => setTagSheetOpen(false)}
+        title={t('email_composer.tags', 'Tags')}
+        keywords={tagKeywordDefs}
+        selectedEmails={tagSheetEmails}
+        onToggle={(token, on) => setTagTokens((prev) => toggleTagToken(prev, token, on))}
+      />
+
       <ComposerOptionsSheet
         visible={optionsSheetOpen}
         options={composerOptions}
         dsnAvailable={dsnAvailable}
         requireTlsAvailable={requireTlsAvailable}
         onChange={onComposerOptionsChange}
+        onSaveAsTemplate={templatesEnabled ? openSaveAsTemplate : undefined}
         onClose={() => setOptionsSheetOpen(false)}
+        secureAvailable={secureAvailable}
+        secureHint={secureHint}
+        labels={labelsPolicy.list.length > 0 ? {
+          list: labelsPolicy.list,
+          selectedId: sendLabel?.id ?? null,
+          required: labelsPolicy.required,
+          invalid: labelInvalid,
+          onPick: (id) => {
+            setLabelChoice(id);
+            setLabelInvalid(false);
+          },
+        } : null}
+      />
+
+      <UnlockKeyDialog
+        record={unlockRecord}
+        reason={t('email_composer.secure_unlock_reason', 'Your key signs this message.')}
+        onUnlocked={() => finishUnlock(true)}
+        onCancel={() => finishUnlock(false)}
       />
 
       <FilesPickerSheet
@@ -3752,6 +4214,7 @@ function makeStyles(c: ThemePalette) {
     borderRadius: radius.full,
   },
   headerTitleWrap: { flex: 1, minWidth: 0 },
+  headerTitleWrapUntitled: { alignSelf: 'stretch', justifyContent: 'center' },
   headerTitle: { ...typography.h3, color: c.text },
   headerSubtitle: { ...typography.caption, color: c.textMuted, marginTop: -2 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

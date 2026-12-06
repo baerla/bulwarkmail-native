@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
-  shouldClaimGesture,
+  decidePanActivation,
   dragOffset,
   resolveRelease,
   restingOffset,
   exitsRow,
+  releaseWouldAct,
   COMMIT_THRESHOLD,
   ACTIVATION_THRESHOLD,
   REVEAL_WIDTH,
@@ -20,41 +21,39 @@ const instant = (over: Partial<SwipeConfig> = {}): SwipeConfig => ({
 
 const reveal = (over: Partial<SwipeConfig> = {}): SwipeConfig => instant({ mode: 'reveal', ...over });
 
-// PanResponder hands over dx/dy/vx; the rest of the gesture state is unused.
 const g = (dx: number, opts: { dy?: number; vx?: number } = {}) => ({
   dx,
   dy: opts.dy ?? 0,
   vx: opts.vx ?? 0,
 });
 
-describe('shouldClaimGesture', () => {
-  it('ignores drags too short to be intentional', () => {
-    expect(shouldClaimGesture(g(4), instant(), null)).toBe(false);
-    expect(shouldClaimGesture(g(-4), instant(), null)).toBe(false);
+describe('decidePanActivation', () => {
+  it('waits on drags too short to be intentional', () => {
+    expect(decidePanActivation(4, 0, instant(), null)).toBe('wait');
+    expect(decidePanActivation(-4, 0, instant(), null)).toBe('wait');
   });
 
   it('leaves mostly-vertical drags to the list scroll', () => {
-    expect(shouldClaimGesture(g(20, { dy: 40 }), instant(), null)).toBe(false);
-    expect(shouldClaimGesture(g(40, { dy: 20 }), instant(), null)).toBe(true);
+    expect(decidePanActivation(20, 40, instant(), null)).toBe('fail');
+    expect(decidePanActivation(40, 20, instant(), null)).toBe('activate');
   });
 
   it("declines the direction whose action is 'none'", () => {
     const config = instant({ rightAction: 'none' });
-    expect(shouldClaimGesture(g(50), config, null)).toBe(false);
-    expect(shouldClaimGesture(g(-50), config, null)).toBe(true);
+    expect(decidePanActivation(50, 0, config, null)).toBe('fail');
+    expect(decidePanActivation(-50, 0, config, null)).toBe('activate');
   });
 
   it("declines both directions in selection mode, where both actions are 'none'", () => {
     const config = instant({ leftAction: 'none', rightAction: 'none' });
-    expect(shouldClaimGesture(g(50), config, null)).toBe(false);
-    expect(shouldClaimGesture(g(-50), config, null)).toBe(false);
+    expect(decidePanActivation(50, 0, config, null)).toBe('fail');
+    expect(decidePanActivation(-50, 0, config, null)).toBe('fail');
   });
 
   it('claims any direction while a reveal band is open, so it can be dragged shut', () => {
     const config = reveal({ leftAction: 'none', rightAction: 'archive' });
-    expect(shouldClaimGesture(g(-50), config, 'right')).toBe(true);
-    // ...but not once it is closed again.
-    expect(shouldClaimGesture(g(-50), config, null)).toBe(false);
+    expect(decidePanActivation(-50, 0, config, 'right')).toBe('activate');
+    expect(decidePanActivation(-50, 0, config, null)).toBe('fail');
   });
 });
 
@@ -62,13 +61,6 @@ describe('dragOffset', () => {
   it('tracks the finger in instant mode', () => {
     expect(dragOffset(g(70), instant(), null)).toBe(70);
     expect(dragOffset(g(-70), instant(), null)).toBe(-70);
-  });
-
-  it('clamps to the overshoot limit', () => {
-    expect(dragOffset(g(9999), instant(), null)).toBe(240);
-    expect(dragOffset(g(-9999), instant(), null)).toBe(-240);
-    // Reveal mode allows much less overshoot than instant.
-    expect(dragOffset(g(9999), reveal(), null)).toBeCloseTo(REVEAL_WIDTH * 1.4);
   });
 
   it('offsets from the open position in reveal mode', () => {
@@ -160,3 +152,18 @@ describe('exitsRow', () => {
     expect((['read', 'star', 'pin', 'none'] as const).some(exitsRow)).toBe(false);
   });
 });
+
+describe('releaseWouldAct', () => {
+  it('arms an instant swipe once the row is past the commit distance on a side with an action', () => {
+    expect(releaseWouldAct(COMMIT_THRESHOLD - 1, instant(), null)).toBe(false);
+    expect(releaseWouldAct(COMMIT_THRESHOLD, instant(), null)).toBe(true);
+    expect(releaseWouldAct(-COMMIT_THRESHOLD, instant(), null)).toBe(true);
+    expect(releaseWouldAct(COMMIT_THRESHOLD, instant({ rightAction: 'none' }), null)).toBe(false);
+  });
+
+  it('arms a reveal swipe once the row is past the activation distance', () => {
+    expect(releaseWouldAct(ACTIVATION_THRESHOLD + 1, reveal(), null)).toBe(true);
+    expect(releaseWouldAct(ACTIVATION_THRESHOLD - 1, reveal(), null)).toBe(false);
+  });
+});
+

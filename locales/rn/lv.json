@@ -3,7 +3,10 @@
     "after": "Pēc",
     "before": "Pirms",
     "no_attachment": "Bez pielikuma",
-    "not_starred": "Bez zvaigznītes"
+    "not_starred": "Bez zvaigznītes",
+    "advanced_filters_count": "{name}, aktīvi: {count}",
+    "larger_than_kb": "Lielāks par {size} KB",
+    "smaller_than_kb": "Mazāks par {size} KB"
   },
   "calendar": {
     "alerts": {
@@ -26,7 +29,8 @@
       "copy_link_short": "Saite",
       "export_ics_short": ".ics",
       "nothing_planned": "Nekas nav ieplānots. Pieskarieties, lai izveidotu.",
-      "tap_to_create": "Pieskarieties +, lai izveidotu notikumu"
+      "tap_to_create": "Pieskarieties +, lai izveidotu notikumu",
+      "copy_title_short": "Virsraksts"
     },
     "fab": {
       "event": "Notikums",
@@ -70,7 +74,11 @@
       "trust_authentication_missing": "Sūtītāju neizdevās pārbaudīt.",
       "trust_sender_mismatch": "Sūtītājs atšķiras no notikuma organizatora.",
       "trust_sender_mismatch_unverified": "Sūtītājs neatbilst organizatoram, un ziņojums nav autentificēts.",
-      "trust_verified": "Sūtītājs pārbaudīts"
+      "trust_verified": "Sūtītājs pārbaudīts",
+      "cancel_outdated": "Jūsu kalendārā ir jaunāka šī notikuma versija nekā šis atcelšanas paziņojums.",
+      "remove_error": "Neizdevās noņemt notikumu",
+      "remove_from_calendar": "Noņemt no kalendāra",
+      "removed_from_calendar": "Noņemts no jūsu kalendāra."
     },
     "management": {
       "clear_confirm": "Noņemt visus",
@@ -80,7 +88,12 @@
       "delete_title": "Dzēst kalendāru?",
       "description_placeholder": "Neobligāti",
       "edit_calendar": "Rediģēt kalendāru",
-      "new_calendar": "Jauns kalendārs"
+      "new_calendar": "Jauns kalendārs",
+      "color_invalid": "Ievadiet krāsu kā sešus hex ciparus ar # vai bez tā, piemēram, #3b82f6.",
+      "custom_color": "Pielāgota krāsa (hex)",
+      "description_field": "Apraksts",
+      "fewer_colors": "Mazāk krāsu",
+      "more_colors": "Vairāk krāsu"
     },
     "notifications": {
       "channel_name": "Kalendāra atgādinājumi",
@@ -91,7 +104,9 @@
     },
     "occurrence_not_found_again": "Izmaiņas netika saglabātas: šo notikuma reizi serverī neizdevās atrast vēlreiz. Mēģiniet vēlreiz.",
     "participants": {
-      "limit_warning": "Vairāk nekā {max, plural, one {# dalībnieks} other {# dalībnieki}}, ieskaitot organizatoru: serveris var atteikties saglabāt šo pasākumu. Administrators var palielināt ierobežojumu."
+      "limit_warning": "Vairāk nekā {max, plural, one {# dalībnieks} other {# dalībnieki}}, ieskaitot organizatoru: serveris var atteikties saglabāt šo pasākumu. Administrators var palielināt ierobežojumu.",
+      "group_members": "{count, plural, zero {# dalībnieki} one {# dalībnieks} other {# dalībnieki}}",
+      "remove_named": "Noņemt {name}"
     },
     "recurrence": {
       "editor_occurrences_count": "{count, plural, zero {reizēm} one {reizes} other {reizēm}}",
@@ -109,7 +124,7 @@
       "time_zone": "Laika josla",
       "time_zone_auto": "Ierīces laika josla",
       "time_zone_auto_zone": "Ierīces laika josla ({zone})",
-      "time_zone_desc": "Josla, ko izmanto jauniem notikumiem un kalendāra attēlošanai. \"Ierīces laika josla\" seko tālrunim."
+      "time_zone_desc": "Josla, ko izmanto jauniem notikumiem un kalendāra attēlošanai. \"Ierīces laika josla\" seko šai ierīcei."
     },
     "share": {
       "add_people": "Pievienot personas",
@@ -127,7 +142,10 @@
       "not_a_feed": "Šis URL neatgrieza iCalendar plūsmu",
       "not_synced": "Vēl nav sinhronizēts",
       "url_scheme_invalid": "URL jāsākas ar https://, http://, webcal:// vai webcals://",
-      "your_subscriptions": "Jūsu abonementi"
+      "your_subscriptions": "Jūsu abonementi",
+      "account_changed": "Konts mainījās abonementa sinhronizācijas laikā. Abonements tiks sinhronizēts vēlreiz savā kontā.",
+      "feed_truncated": "Plūsma tika pārtraukta pirms beigām. Nekas netika mainīts.",
+      "mass_removal": "Plūsmā uzreiz trūka {count} no {total} notikumiem. Tie tika paturēti, jo plūsma var būt bojāta."
     },
     "tasks": {
       "add_placeholder": "Pievienot uzdevumu…",
@@ -136,15 +154,26 @@
       "delete_error": "Neizdevās dzēst uzdevumu",
       "not_found": "Šis uzdevums vairs nav pieejams.",
       "save_error": "Neizdevās saglabāt uzdevumu",
-      "update_error": "Neizdevās atjaunināt uzdevumu"
+      "update_error": "Neizdevās atjaunināt uzdevumu",
+      "delete_confirm": "Dzēst šo uzdevumu?",
+      "mark_occurrence_done": "Atzīmēt šo dienu kā izpildītu",
+      "mark_occurrence_open": "Atzīmēt šo dienu kā neizpildītu",
+      "open_task": "Atvērt uzdevumu"
     },
     "views": {
       "schedule": "Grafiks",
-      "three_days": "3 dienas"
+      "three_days": "3 dienas",
+      "n_days": "{count, plural, zero {# dienu} one {# diena} other {# dienas}}"
     },
     "detail": {
-      "delete_confirm": "Vai dzēst šo pasākumu?"
-    }
+      "delete_confirm": "Vai dzēst šo pasākumu?",
+      "location_hint": "Atver atrašanās vietu; turiet nospiestu, lai to kopētu"
+    },
+    "a11y": {
+      "event_count": "{count, plural, zero {# notikumi} one {# notikums} other {# notikumi}}"
+    },
+    "account_changed": "Konts mainījās, kamēr kalendārs tika ielādēts vai saglabāts.",
+    "change_month_named": "{month}, mainīt mēnesi"
   },
   "common": {
     "add": "Pievienot",
@@ -160,6 +189,9 @@
     "retry": "Mēģināt vēlreiz",
     "undo": "Atsaukt",
     "update": "Atjaunināt"
+  },
+  "compose_send": {
+    "warning_external": "{count, plural, zero {# adresātu ir} one {# adresāts ir} other {# adresāti ir}} ārpus jūsu organizācijas:"
   },
   "contacts": {
     "address_books": {
@@ -255,7 +287,11 @@
       "into_address_book": "Importēt adrešu grāmatā",
       "into_named": "Importēt adrešu grāmatā: {name}",
       "no_address_book": "Pirms kontaktu importēšanas izveidojiet adrešu grāmatu.",
-      "picker_failed": "Neizdevās atvērt failu atlasītāju"
+      "picker_failed": "Neizdevās atvērt failu atlasītāju",
+      "replaces": "Aizstāj {name}",
+      "unnamed": "Kontakts bez vārda",
+      "update_existing": "Atjaunināt esošos",
+      "updated_count": "{count, plural, zero {# kontakti jau bija un ir atjaunināti.} one {# kontakts jau bija un ir atjaunināts.} other {# kontakti jau bija un ir atjaunināti.}}"
     },
     "no_tags_hint": "Tagu vēl nav. Ievadiet tagu augstāk.",
     "picker": {
@@ -265,11 +301,19 @@
     "rename_tag_hint_mobile": "Turiet nospiestu tagu, lai to pārdēvētu",
     "tag_name_placeholder": "Jaunā taga nosaukums",
     "unnamed": "Bez vārda",
-    "delete_confirm_title": "Dzēst kontaktu"
+    "delete_confirm_title": "Dzēst kontaktu",
+    "directory": {
+      "restricted_hint": "Jūsu pasta serveris rāda tikai tos kontus, ar kuriem jau sadarbojaties, piemēram, jūsu grupas un cilvēkus, kas kaut ko kopīgo ar jums.",
+      "restricted_queries_off": "Jūsu pasta serveris rāda tikai tos kontus, ar kuriem jau sadarbojaties, piemēram, jūsu grupas un cilvēkus, kas kaut ko kopīgo ar jums. Administrators var ieslēgt kataloga vaicājumus, lai tiktu rādīti visi."
+    }
   },
   "context_menu": {
     "color_tag": "Tags",
-    "remove_color": "Noņemt tagu"
+    "remove_color": "Noņemt tagu",
+    "emails_selected": "{count, plural, zero {Atlasītas # vēstules} one {Atlasīta # vēstule} other {Atlasītas # vēstules}}",
+    "rules": {
+      "login_changed": "Jūs pārslēdzāt kontu, tāpēc noteikums netika saglabāts"
+    }
   },
   "device_sync": {
     "auth_problem_text": "Serveris vairs nepieņem konta {account} pierakstīšanos, tāpēc tā kontakti un kalendāri šajā ierīcē vairs netiek sinhronizēti. Lai turpinātu, pierakstieties vēlreiz. Šajā ierīcē veiktās izmaiņas tiek saglabātas.",
@@ -284,7 +328,10 @@
     "signing_out": "Sinhronizētie kontakti un kalendāri tiek noņemti no šīs ierīces…"
   },
   "email_composer": {
+    "attach_bulwark_files": "Bulwark faili",
     "attach_camera": "Kamera",
+    "attach_gallery": "Galerija",
+    "attach_this_device": "Šī ierīce",
     "attachment_reminder_body": "Jūsu ziņojumā minēts \"{keyword}\", bet nav pievienots neviens fails. Vai tomēr sūtīt?",
     "attachment_reminder_title": "Aizmirsāt pielikumu?",
     "attachments_too_large_total": "Pielikumi pārsniegtu {max}, ko šis serveris atļauj vienam ziņojumam.",
@@ -360,7 +407,38 @@
     "uploading_pct": "Augšupielādē {pct}%",
     "validation": {
       "subject_required": "Pievienojiet tematu"
-    }
+    },
+    "format_plain_text": "Pārslēgt uz vienkāršu tekstu",
+    "format_rich_text": "Pārslēgt uz formatētu tekstu (HTML)",
+    "login_switched_attach_body": "Jūs sākāt šo vēstuli kontā {account}. Lai pievienotu failus, pārslēdzieties atpakaļ uz šo kontu.",
+    "login_switched_body": "Jūs sākāt šo vēstuli kontā {account}. Lai to nosūtītu, pārslēdzieties atpakaļ uz šo kontu.",
+    "login_switched_save_body": "Jūs sākāt šo vēstuli kontā {account}. Lai to saglabātu, pārslēdzieties atpakaļ uz šo kontu.",
+    "login_switched_title": "Konts pārslēgts",
+    "option_encrypt": "Šifrēt",
+    "option_encrypt_hint": "To var izlasīt tikai saņēmēji (un jūs); katram saņēmējam vajadzīga atslēga",
+    "option_security": "Paraksts un šifrēšana",
+    "option_sign": "Parakstīt",
+    "option_sign_pgp_hint": "Pievienot OpenPGP parakstu ar jūsu atslēgu",
+    "option_sign_smime_hint": "Pievienot S/MIME parakstu ar jūsu sertifikātu",
+    "request_read_receipt": "Pieprasīt izlasīšanas apstiprinājumu",
+    "secure_failed_title": "Nevar parakstīt vai šifrēt",
+    "secure_missing_keys": "Nav atslēgas: {recipients}. Importējiet to sadaļā Iestatījumi → Šifrēšana.",
+    "secure_no_key": "Šajā ierīcē nav atslēgas adresei {email}. Importējiet to sadaļā Iestatījumi → Šifrēšana.",
+    "secure_offline": "Parakstītas vai šifrētas vēstules nevar gaidīt mapē Izsūtne. Nosūtiet vēstuli, kad būsiet tiešsaistē.",
+    "secure_unlock_reason": "Jūsu atslēga paraksta šo vēstuli.",
+    "send_unconfirmed_body": "Serveris neapstiprināja nosūtīšanu. Pirms sūtāt vēlreiz, pārbaudiet mapi Nosūtītie. Jūsu melnraksts ir saglabāts.",
+    "send_unconfirmed_title": "Nosūtīšana nav apstiprināta",
+    "toolbar": {
+      "insert_image": "Ievietot attēlu"
+    },
+    "undo_send_other_login": "Šī vēstule tika nosūtīta no cita konta",
+    "undo_send_other_login_body": "Pārslēdzieties atpakaļ uz {account}, lai to atsauktu vai nosūtītu tagad. Tā tiks nosūtīta, kad beigsies aizture.",
+    "upload_login_switched": "Nav augšupielādēts: konts tika pārslēgts",
+    "use_template": "Veidne",
+    "draft_kept_title": "Saglabāts šajā ierīcē",
+    "draft_kept_body": "Tas nonāks melnrakstos, kad atkal būsiet pierakstījies un tiešsaistē.",
+    "rescued_draft_title": "Saglabāts melnrakstos",
+    "rescued_draft_body": "Ziņojumu, ko rakstījāt, iepriekš neizdevās saglabāt. Tagad tas ir melnrakstos."
   },
   "email_list": {
     "cross_account_move_offline": "Pārvietošanai starp kontiem nepieciešams savienojums",
@@ -419,6 +497,7 @@
       "open": "Atvērt",
       "preview": "Priekšskatīt",
       "save": "Saglabāt",
+      "save_as": "Saglabāt kā…",
       "share": "Kopīgot"
     },
     "attachment_failed": "Neizdevās atvērt pielikumu",
@@ -447,6 +526,7 @@
     },
     "export_failed": "Eksportēšana neizdevās",
     "forwarded": "Pārsūtīts",
+    "import_email": "Importēt .eml vai .zip",
     "load_failed": "Neizdevās ielādēt vēstuli",
     "preview": {
       "open_external": "Atvērt lietotnē",
@@ -488,7 +568,14 @@
     "view_dark_mode": "Skatīt tumšajā režīmā",
     "view_light_mode": "Skatīt gaišajā režīmā",
     "not_spam_short": "Nav spams",
-    "spam_short": "Spams"
+    "spam_short": "Spams",
+    "quick_reply_login_switched": "Šī vēstule ir citā kontā. Lai atbildētu, pārslēdzieties atpakaļ uz to.",
+    "quick_reply_unconfirmed": "Serveris neapstiprināja nosūtīšanu. Pirms sūtāt vēlreiz, pārbaudiet mapi Nosūtītie.",
+    "package_handoff": {
+      "title": "Lietotnes pakotne no e-pasta",
+      "message": "“{name}” ir Android lietotnes pakotne. No e-pasta instalēta lietotne var pārņemt šo ierīci. Turpiniet tikai tad, ja gaidījāt šo failu.",
+      "continue": "Turpināt"
+    }
   },
   "files": {
     "delete_cascade_hint": "Mapes tiek dzēstas kopā ar visu to saturu. To nevar atsaukt.",
@@ -527,11 +614,33 @@
     "upload_failed": "{count, plural, one {Neizdevās augšupielādēt # failu} other {Neizdevās augšupielādēt # failus}}",
     "upload_unavailable": "Failu atlasītājs šajā būvējumā nav instalēts. Lai iespējotu augšupielādi, pārbūvējiet lietotni.",
     "uploading_progress": "Augšupielādē {current}/{total} · {name}",
-    "batch_delete_confirm_message": "Vai tiešām vēlaties dzēst {count, plural, one {1 elementu} other {# elementus}}?",
-    "batch_delete_success": "Izdzēsts {count, plural, one {1 elements} other {# elementi}}",
+    "batch_delete_confirm_message": "Vai tiešām vēlaties dzēst {count, plural, zero {# elementus} one {# elementu} other {# elementus}}?",
+    "batch_delete_success": "Izdzēsts {count, plural, zero {# elementu} one {# elements} other {# elementi}}",
     "delete_confirm_message": "Vai tiešām vēlaties dzēst «{name}»? Šo darbību nevar atcelt.",
     "delete_confirm_title": "Dzēst resursu",
-    "delete_success": "Sekmīgi izdzēsts"
+    "delete_success": "Sekmīgi izdzēsts",
+    "name_trash": "\".Trash\" ir atkritnes mapes nosaukums jūsu failu augšējā līmenī. Izvēlieties citu nosaukumu.",
+    "settings_behavior": "Darbība",
+    "settings_colored_icons": "Krāsainas ikonas",
+    "settings_colored_icons_desc": "Izmantot krāsainas ikonas melnbalto vietā",
+    "settings_default_sort": "Noklusējuma kārtošana",
+    "settings_default_sort_desc": "Izvēlieties failu kārtošanas veidu",
+    "settings_default_view": "Noklusējuma skats",
+    "settings_default_view_desc": "Izvēlieties starp režģi un sarakstu",
+    "settings_display": "Attēlošana",
+    "settings_icons": "Ikonas",
+    "settings_show_hidden": "Rādīt slēptos failus",
+    "settings_show_hidden_desc": "Rādīt failus un mapes, kas sākas ar punktu",
+    "settings_show_icons": "Rādīt failu ikonas",
+    "settings_show_icons_desc": "Rādīt ikonas blakus failiem un mapēm",
+    "settings_show_thumbnails": "Rādīt sīktēlus",
+    "settings_show_thumbnails_desc": "Rādīt attēlu priekšskatījumus ikonu vietā",
+    "settings_sort_direction": "Kārtošanas virziens",
+    "settings_sort_direction_desc": "Augošā vai dilstošā secībā",
+    "share_remove_confirm": "Noņemt piekļuvi?",
+    "share_remove_for": "Noņemt piekļuvi: {name}",
+    "trash_unavailable_message": "{count, plural, =1 {Šo vienumu} zero {Šos # vienumus} one {Šo # vienumu} other {Šos # vienumus}} nevar pārvietot uz atkritni. Vai tā vietā dzēst neatgriezeniski? To nevar atsaukt.",
+    "upload": "Augšupielādēt"
   },
   "identities": {
     "badge": {
@@ -585,7 +694,7 @@
       "err_pair_connect_detail": "Parādiet jaunu kodu datorā un skenējiet vēlreiz.",
       "err_pair_connect_title": "Pierakstījāties, bet neizdevās izveidot savienojumu ar {host}",
       "err_pair_insecure_detail": "{host} vēlas izmantot nešifrētu savienojumu.",
-      "err_pair_network_detail": "Pārbaudiet savienojumu un to, vai tālrunis var piekļūt tīmekļa pastam, un mēģiniet vēlreiz.",
+      "err_pair_network_detail": "Pārbaudiet savienojumu un to, vai šī ierīce var piekļūt tīmekļa pastam, un mēģiniet vēlreiz.",
       "err_pair_rate_detail": "Uzgaidiet minūti un mēģiniet vēlreiz.",
       "err_pair_server_detail": "Mēģiniet vēlreiz ar jaunu kodu. Ja tas joprojām neizdodas, sazinieties ar administratoru.",
       "err_pair_server_title": "Tīmekļa pasts nevarēja pabeigt pierakstīšanos",
@@ -654,7 +763,28 @@
       "unencrypted": "Nešifrēts savienojums",
       "use_password": "Tā vietā pierakstīties ar paroli",
       "username_label": "E-pasts vai lietotājvārds",
-      "your_server": "jūsu serveris"
+      "your_server": "jūsu serveris",
+      "cancel_sign_in": "Atcelt pierakstīšanos",
+      "err_client_rejected_detail": "Serveris atteicās pieņemt Bulwark kā pierakstīšanās klientu. Lūdziet administratoram to atļaut vai pierakstieties ar lietotnes paroli.",
+      "err_client_rejected_title": "{host} nepieņēma lietotni",
+      "err_handoff_expired_detail": "Pārlūks atdeva pierakstīšanos atpakaļ, kad tās derīgums jau bija beidzies. Pierakstieties vēlreiz.",
+      "err_handoff_expired_title": "Pierakstīšanās ilga pārāk ilgi",
+      "err_handoff_network_detail": "Pēc pierakstīšanās tīmekļa pasts nebija sasniedzams. Pārbaudiet savienojumu un pierakstieties vēlreiz.",
+      "err_handoff_network_title": "Neizdevās pabeigt pierakstīšanos",
+      "err_handoff_rate_detail": "Uzgaidiet dažas minūtes un pierakstieties vēlreiz.",
+      "err_handoff_refused_detail": "Pierakstīšanās saite jau tika izmantota vai nav no šīs pierakstīšanās. Pierakstieties vēlreiz.",
+      "err_handoff_refused_title": "Tīmekļa pasts nepieņēma šo pierakstīšanos",
+      "err_handoff_server_detail": "Pierakstieties vēlreiz. Ja tas joprojām neizdodas, sazinieties ar administratoru.",
+      "err_handoff_server_title": "Tīmekļa pasts nevarēja pabeigt pierakstīšanos",
+      "err_password_expired_detail": "Nomainiet to servera tīmekļa saskarnē un pēc tam pierakstieties ar jauno.",
+      "err_password_expired_title": "Jūsu parolei ir beidzies derīgums",
+      "err_token_exchange_title": "{host} nesāka sesiju",
+      "reauth_detail": "Serveris vairs nepieņem saglabāto pierakstīšanos kontam {account}. Pierakstieties vēlreiz, lai turpinātu lietot šo kontu.",
+      "reauth_title": "Pierakstīties vēlreiz",
+      "server_cert_active": "Pierakstīšanās ar klienta sertifikātu “{alias}”. Pieskarieties, lai izvēlētos citu.",
+      "server_cert_clear": "Pierakstīties bez sertifikāta",
+      "server_cert_failed": "Neizdevās izvēlēties sertifikātu",
+      "server_cert_hint": "Vai jūsu serveris pieprasa klienta sertifikātu? Izvēlieties kādu, kas instalēts šajā ierīcē."
     }
   },
   "offline": {
@@ -691,7 +821,15 @@
     "keep_scheduled": "Paturēt ieplānotu",
     "no_longer_scheduled": "Šis ziņojums vairs nav ieplānots.",
     "reschedule_failed": "Pārplānošana neizdevās",
-    "send_now_failed": "Neizdevās nosūtīt tagad"
+    "send_now_failed": "Neizdevās nosūtīt tagad",
+    "actions": "Darbības",
+    "cancel_to_drafts_body": "Ziņojums netiks nosūtīts. Tas atgriežas mapē Melnraksti.",
+    "cancelled_not_moved": "Sūtīšana atcelta, bet ziņojums nav pārvietots uz mapi Melnraksti",
+    "cancelled_not_moved_body": "Ziņojums netiks nosūtīts. Tas joprojām ir mapē Nosūtītie.",
+    "login_switched": "Šie ieplānotie ziņojumi pieder citam kontam. Lai tos mainītu, pārslēdzieties atpakaļ uz to.",
+    "reschedule_lost": "Ziņojums vairs nav ieplānots. Pirms sūtāt to vēlreiz, pārbaudiet mapes Melnraksti un Nosūtītie.",
+    "reschedule_lost_drafts": "Ziņojums vairs nav ieplānots. Tas atkal ir mapē Melnraksti, no kurienes to var nosūtīt vēlreiz.",
+    "send_cancelled": "Sūtīšana atcelta"
   },
   "settings": {
     "account": {
@@ -734,13 +872,18 @@
         "system_default": "Sistēmas noklusējums"
       },
       "toolbar_labels": {
-        "description_mobile": "Rādīt teksta aprakstus blakus rīkjoslas ikonām."
-      }
+        "description_mobile": "Rādīt teksta aprakstus blakus rīkjoslas un navigācijas ikonām."
+      },
+      "accessibility_link": {
+        "description_mobile": "Teksta lielums, samazināta kustība un pieejamības sagataves ir lapā Pieejamība."
+      },
+      "description_mobile": "Pielāgojiet lietotnes izskatu"
     },
     "badges": {
       "experimental": "Eksperimentāls",
       "not_implemented": "Nav ieviests",
-      "unavailable": "Nav pieejams"
+      "unavailable": "Nav pieejams",
+      "not_on_server": "Nav šajā serverī"
     },
     "contacts": {
       "book_count": "{count, plural, zero {# kontakti} one {# kontakts} other {# kontakti}}",
@@ -817,6 +960,8 @@
       "remove_message": "Konta kontakti un kalendāri tiks noņemti no šīs ierīces. Šeit veiktās izmaiņas, kas nav nonākušas serverī, tiks zaudētas.",
       "remove_title": "Vai noņemt no šīs ierīces?",
       "review_deletions": "Pārskatīt dzēšanas",
+      "separate_books_desc": "Kontaktu lietotnes tad katru sinhronizēto adrešu grāmatu rāda atsevišķi, tāpēc katru no tām tur varat parādīt vai paslēpt.",
+      "separate_books_label": "Katra adrešu grāmata kā atsevišķs konts",
       "shared_by": "Kopīgoja: {name}",
       "sign_in_again": "Pierakstīties vēlreiz",
       "status_auth": "Serveris vairs nepieņem pierakstīšanos. Pierakstieties vēlreiz, lai turpinātu sinhronizāciju.",
@@ -872,6 +1017,12 @@
       "attachment_click_action": {
         "description_mobile": "Kas notiek, kad pieskaraties pielikumam."
       },
+      "attachment_position": {
+        "below-header": "Zem galvenes",
+        "beside-sender": "Blakus sūtītājam",
+        "description": "Kur rādīt pielikumus vēstules galvenē",
+        "label": "Pielikumu novietojums"
+      },
       "auto_select_reply_identity": {
         "description_mobile": "Atbildes vienmēr tiek sūtītas no identitātes, uz kuru ziņojums tika nosūtīts. Ja šī opcija ir ieslēgta, atbilde uz citu adresi jūsu domēnos (catch-all aizstājvārds) arī tiek sūtīta no šīs adreses."
       },
@@ -913,12 +1064,16 @@
       "disable_threading": {
         "description": "Rādīt vēstules kā atsevišķus ziņojumus, nevis sērijveidā",
         "label": "Izslēgt sarunu grupēšanu"
+      },
+      "recipient_mentions": {
+        "description_mobile": "Rakstot @ vēstulē, tiek piedāvāti tās saņēmēji un ievietots izvēlētā saņēmēja vārds."
       }
     },
     "experimental": {
       "title": "Eksperimentāla funkcija"
     },
     "filters": {
+      "apply_existing_regex": "Noteikumu ar regulāro izteiksmi nevar lietot esošajiem ziņojumiem.",
       "remove_action": "Noņemt darbību",
       "remove_condition": "Noņemt nosacījumu",
       "sieve_editor": {
@@ -946,7 +1101,8 @@
       "save_failed": "Saglabāšana neizdevās",
       "system_folder_delete": "Sistēmas mapes nevar noņemt.",
       "system_folder_rename": "Sistēmas mapes nevar pārdēvēt.",
-      "top_level": "Augstākais līmenis"
+      "top_level": "Augstākais līmenis",
+      "parent_folder": "Augstāka līmeņa mape"
     },
     "identities": {
       "cannot_delete": "Galveno identitāti nevar noņemt.",
@@ -982,7 +1138,8 @@
         "scan": "Meklēt tagus pastkastē"
       },
       "reset_confirm": "Aizstāt tagu sarakstu ar noklusējuma tagiem? Vēstulēm jau piešķirtie tagi paliek serverī.",
-      "reset_defaults": "Atiestatīt noklusējumus"
+      "reset_defaults": "Atiestatīt noklusējumus",
+      "delete_confirm_title": "Dzēst tagu “{label}”?"
     },
     "layout": {
       "description": "Pielāgojiet vēstuļu saraksta mijiedarbību mobilajā ierīcē.",
@@ -995,6 +1152,12 @@
         "spam": "Mēstule",
         "star": "Pievienot zvaigznīti",
         "tag": "Tags"
+      },
+      "reading_pane": {
+        "auto": "Blakus sarakstam, ja ir vieta",
+        "description": "Planšetdatorā vai atvērtā salokāmā tālrunī atvērto ziņojumu rāda blakus pasta sarakstam. Tikai šajā ierīcē.",
+        "label": "Lasīšanas rūts",
+        "off": "Izslēgta: ziņojumi atveras pilnekrānā"
       },
       "show_avatars_in_junk": "Rādīt sūtītāju avatarus mēstuļu mapē",
       "show_avatars_in_junk_description": "Ielādēt sūtītāju logotipus vēstulēm mēstuļu mapē. Ja izslēgts, ar mēstuļu sūtītājiem netiek veidots savienojums.",
@@ -1026,12 +1189,14 @@
       "email": {
         "app_icon_badge": "Nelasīto skaits uz lietotnes ikonas",
         "app_icon_badge_desc": "Rādīt iesūtnes nelasīto vēstuļu skaitu kā emblēmu uz lietotnes ikonas.",
-        "sound_channel_hint": "Pasta paziņojumu skaņu un vibrāciju nosaka Android paziņojumu kanāls: turiet nospiestu paziņojumu vai atveriet sistēmas lietotnes iestatījumus."
+        "sound_channel_hint": "Pasta paziņojumu skaņu un vibrāciju nosaka Android paziņojumu kanāls: turiet nospiestu paziņojumu vai atveriet sistēmas lietotnes iestatījumus.",
+        "mute_account": "Izslēgt šī konta paziņojumus",
+        "mute_account_desc": "Nav brīdinājumu par jaunu pastu šajā kontā. Lai atsevišķi izslēgtu vai ieslēgtu kādas mapes paziņojumus, turiet to nospiestu sānu joslā."
       },
       "push": {
         "confirm_disable_message_mobile": "Šī ierīce vairs nesaņems paziņojumus par jaunu pastu šim kontam.",
         "description_mobile": "Saņemt sistēmas paziņojumus par jaunu pastu, kad lietotne ir aizvērta. Piegādā Bulwark push relejs; relejs nekad neredz pasta saturu.",
-        "err_android_only": "Push paziņojumi ir pieejami tikai Android ierīcēs.",
+        "err_fcm_unavailable": "Push paziņojumi caur Firebase šajā lietotnes versijā nav pieejami.",
         "err_fcm_empty": "Firebase atgrieza tukšu ierīces tokenu.",
         "err_fcm_token": "Firebase nevarēja izsniegt ierīces tokenu ({detail}). Lai izmantotu push ar FCM, šajā ierīcē nepieciešami Google Play pakalpojumi.",
         "err_fcm_token_up": "Firebase nevarēja izsniegt ierīces tokenu ({detail}). Lai izmantotu push ar FCM, šajā ierīcē nepieciešami Google Play pakalpojumi. Šajā ierīcē ir instalēts UnifiedPush izplatītājs – tā vietā pārslēdziet piegādes veidu uz UnifiedPush.",
@@ -1060,14 +1225,20 @@
         "relay_invalid": "Ievadiet derīgu https:// URL",
         "setup_failed": "Iestatīšana neizdevās",
         "shared_mailboxes_no_push": "Pastkastes, ko ar jums kopīgo citi, nesūta fona paziņojumus.",
-        "status_android_only": "Fona paziņojumi ir pieejami tikai Android ierīcēs.",
+        "status_unavailable": "Šī lietotnes versija nevar saņemt push paziņojumus.",
         "transport_desc": "Kā paziņojumi nonāk šajā ierīcē: ar Google Firebase Cloud Messaging vai ar UnifiedPush izplatītāja lietotni (piemēram, ntfy) bez Google.",
         "transport_fcm": "Google (FCM)",
         "transport_label": "Piegādes veids",
         "transport_unifiedpush": "UnifiedPush",
         "up_distributor_desc": "Ir instalētas vairākas UnifiedPush izplatītāja lietotnes – izvēlieties, kurai jāpiegādā paziņojumi.",
         "up_distributor_label": "Izplatītājs",
-        "up_no_distributor": "Šajā ierīcē nav instalēta neviena UnifiedPush izplatītāja lietotne. Instalējiet kādu (piemēram, ntfy) un mēģiniet vēlreiz."
+        "up_no_distributor": "Šajā ierīcē nav instalēta neviena UnifiedPush izplatītāja lietotne. Instalējiet kādu (piemēram, ntfy) un mēģiniet vēlreiz.",
+        "accounts_desc_mobile": "Katra šajā ierīcē pierakstītā konta fona paziņojumi. Pārslēdzieties uz kontu, lai tam tos ieslēgtu vai izslēgtu.",
+        "err_account_changed": "Konts mainījās, kamēr tika iestatīti push paziņojumi. Mēģiniet vēlreiz.",
+        "err_apns_empty": "iOS atgrieza tukšu push marķieri.",
+        "err_apns_token": "iOS nevarēja izsniegt push marķieri ({detail}).",
+        "err_relay_no_apns": "Push relejs adresē {url} vēl nepiegādā paziņojumus uz iPhone un iPad.",
+        "err_url_refused": "Pasta serveris atsakās sūtīt paziņojumus relejam adresē {url}. Tas pieņem tikai https adreses ar publisku domēna vārdu, nevis privātu IP adresi vai lokālu nosaukumu, piemēram, localhost, .local vai .lan. Izmantojiet mitināto releju vai piešķiriet savam relejam publisku domēna vārdu."
       },
       "calendar": {
         "invitation_parsing": "Atpazīt uzaicinājumus e-pastā",
@@ -1082,6 +1253,7 @@
       "clear_title": "Notīrīt bezsaistes pastu",
       "days_ago": "pirms {count} d.",
       "description": "Lejupielādēt jaunākās vēstules, lai tās atvērtos uzreiz un būtu lasāmas bez savienojuma. Tikai vēstuļu saturs — pielikumi joprojām tiek ielādēti pēc pieprasījuma.",
+      "description_account": "Glabājiet konta {account} jaunākās vēstules šajā ierīcē, lai tās atvērtos arī bez savienojuma. Katram kontam ir savs periods un izmērs.",
       "downloading": "Lejupielādē {completed}/{total}…",
       "enabled": "Saglabāt jaunāko pastu kešatmiņā",
       "enabled_desc": "Ja ieslēgts, lietotne šajā ierīcē glabā vēstuļu saturu par izvēlēto periodu.",
@@ -1102,7 +1274,15 @@
       "window": "Periods",
       "window_24h": "Pēdējās 24 stundas",
       "window_days": "Pēdējās {count} dienas",
-      "window_desc": "Cik tālu pagātnē saglabāt, pēc vēstules saņemšanas datuma."
+      "window_desc": "Cik tālu pagātnē saglabāt, pēc vēstules saņemšanas datuma.",
+      "description_short": "Glabājiet jaunākās vēstules šajā ierīcē, lai tās atvērtos arī bez savienojuma.",
+      "keep_24h": "24 stundas",
+      "keep_days": "{count, plural, zero {# dienu} one {# diena} other {# dienas}}",
+      "keep_from": "Periods",
+      "messages_offline": "{count, plural, zero {# vēstules bezsaistē} one {# vēstule bezsaistē} other {# vēstules bezsaistē}}",
+      "synced": "Sinhronizēts {when}",
+      "use_at_most": "Maksimālais izmērs",
+      "used_of": "{used} no {limit} MB"
     },
     "plugins": {
       "mobile_description": "Spraudņi darbojas tīmekļa pastā un paplašina to pārlūkā.",
@@ -1120,7 +1300,10 @@
         "not_set": "Nav iestatīts",
         "pick": "Izvēlēties sertifikātu",
         "pick_failed": "Izvēle neizdevās",
-        "title": "TLS klienta sertifikāts"
+        "title": "TLS klienta sertifikāts",
+        "clear_message_ios": "Jaunie pieprasījumi vairs neuzrādīs sertifikātu. Sertifikāts tiek noņemts no lietotnes; lai to izmantotu vēlreiz, atkal izvēlieties failu.",
+        "description_ios": "Importē sertifikāta failu autentifikācijai serverī TLS rokasspiediena laikā. Noderīgi, ja reversais starpniekserveris pieprasa mTLS.",
+        "hint_ios": "Izvēlieties sertifikāta failu (.p12 vai .pfx) lietotnē Faili un ievadiet tā paroli."
       },
       "credentials": {
         "allowed_ips": "Atļautās IP (neobligāti)",
@@ -1140,7 +1323,8 @@
         "error_title": "Atjaunināšana neizdevās"
       },
       "encryption": {
-        "no_keys": "Vispirms pievienojiet publisko atslēgu – krātuves šifrēšanai tā ir nepieciešama."
+        "no_keys": "Vispirms pievienojiet publisko atslēgu – krātuves šifrēšanai tā ir nepieciešama.",
+        "turned_off_on_server": "Krātuves šifrēšana bija ieslēgta, un serverī tā tika izslēgta, kā to dara atjauninājums uz Stalwart 1.0.2. Jaunais pasts tiek glabāts nešifrēts, līdz jūs to šeit atkal ieslēgsiet."
       },
       "load_error": "Neizdevās ielādēt drošības iestatījumus.",
       "not_supported": "Konta drošības pārvaldībai nepieciešams Stalwart serveris. Šīs funkcijas šim kontam nav pieejamas.",
@@ -1153,7 +1337,10 @@
         "error": "Neizdevās mainīt paroli.",
         "mismatch": "Paroles nesakrīt.",
         "toggle_visibility": "Rādīt vai slēpt paroli",
-        "too_short": "Jaunajai parolei jābūt vismaz 8 rakstzīmes garai."
+        "too_short": "Jaunajai parolei jābūt vismaz 8 rakstzīmes garai.",
+        "changed_sign_in_again": "Jūsu konta parole tika atjaunināta. Pierakstieties vēlreiz ar jauno paroli.",
+        "session_ended": "Paroles maiņa beidza šo sesiju. Pierakstieties vēlreiz ar jauno paroli.",
+        "session_ended_title": "Pierakstīties vēlreiz"
       },
       "public_keys": {
         "add_error": "Neizdevās pievienot publisko atslēgu",
@@ -1183,7 +1370,15 @@
         "no_app_title": "Nav autentifikācijas lietotnes",
         "open_app": "Pievienot autentifikācijas lietotnei",
         "password_required": "Ievadiet pašreizējo paroli.",
-        "section_title": "Divfaktoru autentifikācija"
+        "section_title": "Divfaktoru autentifikācija",
+        "disable_hint_code": "Lai izslēgtu divfaktoru autentifikāciju, ievadiet paroli un kodu no autentifikācijas lietotnes."
+      },
+      "restricted": "Jūsu serveris ļauj mainīt paroli, divfaktoru pierakstīšanos, lietotņu paroles un API atslēgas tikai administratora apstiprinātām lietotnēm. Bulwark pierakstījās bez šāda apstiprinājuma, tāpēc pasts, kontakti, kalendāri un faili darbojas, bet šie iestatījumi ne. Mainiet tos sava servera tīmekļa saskarnē vai Bulwark tīmekļa pastā.",
+      "restricted_sign_in_again": "Bulwark pierakstījās, pirms jūsu serveris ļāva lietotnēm pārvaldīt šos iestatījumus. Pierakstieties vēlreiz, lai šeit pārvaldītu paroli, divfaktoru pierakstīšanos, lietotņu paroles un API atslēgas.",
+      "screen_privacy": {
+        "block_screenshots": "Bloķēt ekrānuzņēmumus",
+        "block_screenshots_description": "Neļauj veidot lietotnes ekrānuzņēmumus un ekrāna ierakstus un paslēpj tās saturu neseno lietotņu skatā.",
+        "title": "Ekrāna privātums"
       }
     },
     "sidebar_apps": {
@@ -1207,6 +1402,23 @@
       "mobile_description": "Parakstiet un šifrējiet pastu ar S/MIME sertifikātiem.",
       "mobile_explainer": "S/MIME mobilajā lietotnē vēl nav pieejams. Pārvaldiet atslēgas un sertifikātus tīmekļa pastā; parakstītie ziņojumi šeit tiek rādīti bez pārbaudes."
     },
+    "sync": {
+      "account": "Glabāt kontā",
+      "account_desc": "Visas lietotnes iestatījumus glabā viens konts.",
+      "description": "Glabājiet iestatījumus savā e-pasta kontā, lai citās ierīcēs būtu tie paši.",
+      "enabled": "Sinhronizēt iestatījumus",
+      "enabled_desc": "Izvēles, kas der tikai vienai ierīcei, piemēram, lasīšanas rūts un bezsaistes pasts, paliek šajā ierīcē.",
+      "keep_mine": "Izmantot šīs ierīces",
+      "replaced": "{count, plural, zero {# iestatījumu šajā ierīcē tagad seko jūsu kontam.} one {# iestatījums šajā ierīcē tagad seko jūsu kontam.} other {# iestatījumi šajā ierīcē tagad seko jūsu kontam.}}",
+      "reset_everywhere": "Iestatījumu sinhronizēšana ir ieslēgta, tāpēc tie tiek atiestatīti arī jūsu citās ierīcēs.",
+      "status_full": "Kontā iestatījumiem vairs nav vietas.",
+      "status_signed_out": "Konts, kurā glabājās jūsu iestatījumi, ir atteikts. Izvēlieties kontu, kurā tos glabāt.",
+      "status_syncing": "Sinhronizē…",
+      "status_unreachable": "Nevarēja sazināties ar kontu. Mēģinās vēlreiz.",
+      "status_unsupported": "Šī konta pasta serveris nevar glabāt iestatījumus.",
+      "title": "Iestatījumu sinhronizēšana",
+      "too_large": "{count, plural, zero {# garu sarakstu paliek šajā ierīcē: kontā nav vietas vairāk.} one {# garš saraksts paliek šajā ierīcē: kontā nav vietas vairāk.} other {# gari saraksti paliek šajā ierīcē: kontā nav vietas vairāk.}}"
+    },
     "tabs": {
       "plugins": "Spraudņi",
       "updates": "Atjauninājumi",
@@ -1218,7 +1430,10 @@
       "layout": "Izkārtojums",
       "sidebar_apps": "Sānu joslas lietotnes",
       "templates": "Veidnes",
-      "themes": "Tēmas"
+      "themes": "Tēmas",
+      "about": "Par lietotni",
+      "storage": "Krātuve un dublēšana",
+      "troubleshooting": "Problēmu novēršana"
     },
     "templates": {
       "delete_confirm": "Neatgriezeniski dzēst \"{name}\"?",
@@ -1230,7 +1445,8 @@
       "imported_count": "{count, plural, zero {Pievienotas # veidnes.} one {Pievienota # veidne.} other {Pievienotas # veidnes.}}",
       "is_html": "Pamatteksts ir HTML",
       "placeholders_hint": "Vietturi: {{recipient_name}}, {{company}}, {{date}}, {{day_of_week}}, {{sender_name}}",
-      "share_unavailable": "Nevar kopīgot"
+      "share_unavailable": "Nevar kopīgot",
+      "import_json_label": "Veidnes JSON formātā"
     },
     "themes": {
       "default_description": "Noklusējuma gaišās un tumšās paletes.",
@@ -1239,6 +1455,18 @@
     "vacation": {
       "warnings": {
         "date_format": "Datumiem jābūt formātā \"YYYY-MM-DD\" vai \"YYYY-MM-DD HH:MM\""
+      },
+      "date_range": {
+        "description": "Pēc izvēles ierobežojiet automātisko atbildi uz noteiktu periodu",
+        "title": "Datumu diapazons"
+      },
+      "message": {
+        "description": "Vēstule, kas tiks nosūtīta kā atbilde",
+        "title": "Automātiskās atbildes teksts"
+      },
+      "status": {
+        "ended": "Beidzies",
+        "scheduled": "Ieplānots"
       }
     },
     "composer": {
@@ -1258,6 +1486,125 @@
       "appearance": "Izskats",
       "general": "Vispārīgi",
       "privacy": "Privātums un drošība"
+    },
+    "about": {
+      "check_now": "Pārbaudīt tagad",
+      "checked_at": "Pārbaudīts {when}",
+      "licences": "Atvērtā pirmkoda licences",
+      "licences_desc": "AGPL-3.0 lietotnei un tās izmantotajām bibliotēkām",
+      "never_checked": "Vēl nav pārbaudīts",
+      "privacy": "Privātums",
+      "privacy_desc": "Kas paliek šajā ierīcē un kas tiek sūtīts uz jūsu serveri",
+      "report_problem": "Ziņot par problēmu",
+      "report_problem_desc": "Atver problēmas pieteikumu GitHub ar jau aizpildītu versiju",
+      "server": "Serveris",
+      "server_value": "{host} · pierakstījies kā {user}",
+      "source_code": "Pirmkods",
+      "this_device": "Šī ierīce",
+      "this_device_desc": "Kam lietotne ir pievienota un kur saņemt palīdzību.",
+      "up_to_date": "Jaunākā versija",
+      "updates": "Atjauninājumi"
+    },
+    "accessibility": {
+      "cvd_palette": {
+        "description_mobile": "Izmanto tagu un kalendāru krāsas, kas paliek atšķiramas arī sarkanzaļā vai zilidzeltenā krāsu akluma gadījumā."
+      },
+      "font": {
+        "description_ios": "Atkinson Hyperlegible un Lexend ir veidoti tā, lai burtus būtu viegli atšķirt; OpenDyslexic palīdz dažiem cilvēkiem ar disleksiju. Šajā ierīcē fonts tiek izmantots vienkārša teksta vēstulēm."
+      },
+      "plain_language": {
+        "description_mobile": "Vienkāršāki formulējumi iestatījumos un kļūdu ziņojumos. Pieejams angļu, vācu un vjetnamiešu valodā.",
+        "label": "Vienkārša valoda"
+      },
+      "presets": {
+        "applied_mobile": "{name} mainīja {count, plural, zero {# iestatījumus} one {# iestatījumu} other {# iestatījumus}}",
+        "apply": "Lietot",
+        "apply_named": "Lietot: {name}",
+        "dyslexia": {
+          "description_mobile": "Atkinson Hyperlegible kā fonts, arī vienkārša teksta vēstulēm."
+        },
+        "low-vision": {
+          "description_mobile": "Teksts 150% apmērā un uzraksti zem rīkjoslas ikonām."
+        },
+        "motion": {
+          "description_mobile": "Bez animācijām un slīdošām pārejām."
+        },
+        "screen-reader": {
+          "description_mobile": "Bez grupēšanas sarunās, tāpēc katra vēstule ir atsevišķā rindā."
+        }
+      },
+      "reduce_motion": {
+        "description_mobile": "Izslēdz slīdošos paneļus un pārejas. Lietotne to dara arī tad, ja ierīces iestatījumos ir ieslēgta samazināta kustība."
+      },
+      "text_size": {
+        "description_mobile": "Mērogo lietotnes tekstu papildus ierīces teksta lielumam. 100% ir ierīces teksta lielums."
+      },
+      "toast_duration": {
+        "automatic": "Automātiski (ilgāk ar ekrāna lasītāju)"
+      }
+    },
+    "backup": {
+      "description": "Pārnesiet iestatījumus uz citu ierīci vai tīmekļa pastu.",
+      "export_import": "Eksportēt vai importēt",
+      "export_import_desc": "JSON fails tādā pašā formātā kā tīmekļa pastā",
+      "reset": "Atiestatīt",
+      "reset_desc": "Atpakaļ uz noklusējumiem; pasts paliek",
+      "title": "Iestatījumu dublējums"
+    },
+    "licences": {
+      "app_desc": "Lietotne ir brīva programmatūra, ko izplata saskaņā ar {licence}. Jūs varat to lietot, pētīt, kopīgot un mainīt.",
+      "libraries": "Bibliotēkas",
+      "libraries_desc": "Atvērtā pirmkoda kods, no kā veidota lietotne.",
+      "read_licence": "Lasīt pilnu licences tekstu"
+    },
+    "privacy": {
+      "favicons": "Uzņēmumu vēstuļu sūtītāju ikonas tiek iegūtas no DuckDuckGo ikonu pakalpojuma, kas redz sūtītāja domēnu. Tās var izslēgt sadaļā Izskats → Sūtītāju ikonas.",
+      "no_tracking": "Lietotnē nav analītikas un reklāmu.",
+      "other_title": "Citi savienojumi",
+      "phone_backup": "Nekas no tā netiek iekļauts Android mākoņa dublējumā.",
+      "phone_secure": "Jūsu pierakstīšanās dati tiek glabāti sistēmas drošajā krātuvē. Iestatījumi, bezsaistes pasta kešatmiņa un izmaiņas, kas gaida sinhronizāciju, tiek glabāti pašas lietotnes krātuvē.",
+      "phone_title": "Šajā ierīcē",
+      "push_apple": "Kad paziņojumi ir ieslēgti, jūsu serveris paziņo push relejam ({relay}), ka kaut kas ir mainījies, un relejs pamodina lietotni ar šī pakalpojuma starpniecību: Apple push pakalpojums. Relejs redz ierīces marķieri un izmaiņu atzīmi, bet nekad jūsu pastu. Sadaļā Paziņojumi varat izmantot savu releju.",
+      "push_google": "Kad paziņojumi ir ieslēgti, jūsu serveris paziņo push relejam ({relay}), ka kaut kas ir mainījies, un relejs pamodina lietotni ar šī pakalpojuma starpniecību: Google push pakalpojums. Relejs redz ierīces marķieri un izmaiņu atzīmi, bet nekad jūsu pastu. Sadaļā Paziņojumi varat izmantot savu releju.",
+      "push_title": "Push paziņojumi",
+      "server": "Pasts, kalendāri, kontakti un faili tiek ielādēti no jūsu servera un saglabāti atpakaļ tajā. Izņemot tālāk minētos savienojumus, lietotne sazinās tikai ar jūsu serveri.",
+      "server_title": "Jūsu pasta serveris",
+      "updates": "Lietotne vaicā GitHub par jaunāko laidienu, lai paziņotu jums par atjauninājumiem.",
+      "updates_android": "Lietotne vaicā GitHub par jaunāko laidienu, lai paziņotu jums par atjauninājumiem. To var izslēgt sadaļā Atjauninājumi."
+    },
+    "summary": {
+      "accessibility": "Teksta lielums, kustība, apstiprinājumi",
+      "composing": "Paraksts, sūtīšanas aizture, melnraksti",
+      "contacts": "Adrešu grāmatas, kārtošana",
+      "content_senders": "Attālie attēli, uzticamie sūtītāji",
+      "downloads": "Saglabātā pasta failu nosaukumi",
+      "events_off": "notikumi izslēgti",
+      "events_on": "notikumi ieslēgti",
+      "files": "Skats, kārtošana, sīktēli",
+      "filters": "Noteikumi ienākošajam pastam",
+      "first_day": "{firstDay, plural, =0 {Svētdiena} =6 {Sestdiena} other {Pirmdiena}}",
+      "folders": "Izveide, pārdēvēšana, lomas",
+      "identities": "Adreses, no kurām sūtāt",
+      "keywords": "Tagu nosaukumi un krāsas",
+      "layout": "Ātrās darbības, vilkšana, saraksta secība",
+      "mail_off": "Pasts izslēgts",
+      "mail_on": "Pasts ieslēgts",
+      "offline_off": "Bezsaistes pasts izslēgts",
+      "offline_on": "Bezsaistes pasts ieslēgts · {days, plural, zero {# dienas} one {# diena} other {# dienas}}, {mb} MB",
+      "reading": "Lasīšanas statuss, dzēšana, pielikumi",
+      "security": "Parole, divfaktoru autentifikācija, lietotņu paroles",
+      "sidebar_apps": "Tīmekļa lietotnes sānu izvēlnē",
+      "templates": "Atkārtoti izmantojamas vēstules",
+      "updates": "Instalēt jaunas versijas",
+      "vacation": "Automātiska atbilde prombūtnes laikā",
+      "version": "Versija {version}",
+      "week_starts": "nedēļa sākas: {day}"
+    },
+    "troubleshooting": {
+      "cache_desc": "Ja saraksts izskatās novecojis vai nepareizs.",
+      "cache_title": "Kešatmiņas dati",
+      "row_desc": "Atsvaidzināt kešatmiņas datus, atkļūdošanas žurnāls",
+      "title": "Problēmu novēršana"
     }
   },
   "sharing": {
@@ -1272,7 +1619,14 @@
     "remove_account_message": "Izrakstīties no konta {account} šajā ierīcē. Jūsu pasts paliek serverī.",
     "remove_account_title": "Noņemt kontu?",
     "show_unread": "Rādīt nelasītās",
-    "tab_unavailable": "{name} (nav pieejams)"
+    "tab_unavailable": "{name} (nav pieejams)",
+    "account_sign_in_again": "Pierakstīties vēlreiz",
+    "account_unread": "Nelasīti: {count}",
+    "sign_out_all_confirm_message": "Visi konti tiek noņemti no šīs ierīces. Jūs varat jebkurā laikā pierakstīties vēlreiz.",
+    "sign_out_all_confirm_title": "Izrakstīties no visiem kontiem?",
+    "sign_out_confirm_message": "Konts tiek noņemts no šīs ierīces. Jūs varat jebkurā laikā pierakstīties vēlreiz.",
+    "sign_out_confirm_title": "Izrakstīties?",
+    "sign_out_confirm_title_account": "Izrakstīties no {account}?"
   },
   "unified_mailbox": {
     "accounts_failed": "{count, plural, zero {Neizdevās ielādēt # kontus} one {Neizdevās ielādēt # kontu} other {Neizdevās ielādēt # kontus}}"
@@ -1323,5 +1677,316 @@
     "severity_security": "Drošība",
     "title": "Lietotnes atjauninājumi",
     "verifying": "Pārbauda…"
+  },
+  "deep_link": {
+    "open_failed": "Neizdevās to atvērt"
+  },
+  "delegates": {
+    "remove_for": "Noņemt piekļuvi: {name}"
+  },
+  "encryption": {
+    "armored_key": "ASCII formāta atslēga",
+    "banner": {
+      "checking": "Pārbauda šifrēšanu un parakstu…",
+      "decrypted": "Atšifrēts ({kind})",
+      "failed": "Neizdevās atšifrēt: {reason}",
+      "invalid": "Nederīgs paraksts ({kind})",
+      "invalid_reason": "Nederīgs paraksts ({kind}): {reason}",
+      "locked": "Šifrēts ({kind}). Atbloķējiet savu atslēgu, lai to izlasītu.",
+      "no_key": "Šifrēts ({kind}) ar atslēgu, kuras šajā ierīcē nav.",
+      "self_signed": "Sertifikāts ir pašparakstīts, to nav izdevusi zināma sertificēšanas iestāde.",
+      "signed": "Derīgs paraksts ({kind})",
+      "signed_by": "Derīgs paraksts ({kind}), parakstītājs: {signer}",
+      "signer_mismatch": "Parakstītājs nav laukā No norādītais sūtītājs.",
+      "unknown_key": "Parakstīts ({kind}) ar atslēgu, kuru neesat importējis.",
+      "unsupported": "Šifrēts ar {algorithm}, ko lietotne nevar atšifrēt.",
+      "key_offered": "Ziņojumā ir publiskā atslēga adresei {email}. Pirkstu nospiedums: {fingerprint}",
+      "save_key": "Saglabāt atslēgu adresei {email}",
+      "save_key_failed": "Atslēgu neizdevās saglabāt"
+    },
+    "check_description": "Šajā ierīcē palaiž visus algoritmus, ko izmanto PGP un S/MIME.",
+    "check_run": "Palaist pārbaudi",
+    "check_title": "Pārbaudīt šifrēšanas atbalstu",
+    "delete_private_message": "{key} un tās privātā atslēga tiek noņemta no šīs ierīces. Šai atslēgai šifrētu pastu šeit vairs nevarēs izlasīt, ja vien to neimportēsiet vēlreiz.",
+    "delete_public_message": "{key} tiek noņemta no šīs ierīces.",
+    "delete_title": "Dzēst atslēgu?",
+    "expired": "Derīgums beidzās {date}",
+    "expires": "Beidzas {date}",
+    "find_key": "Meklēt atslēgu vietnē keys.openpgp.org",
+    "import": "Importēt",
+    "import_cert": "Importēt sertifikātu",
+    "import_p12": "Importēt S/MIME sertifikātu (.p12)",
+    "import_pgp_file": "Importēt PGP atslēgas failu",
+    "import_public_file": "Importēt publiskās atslēgas failu",
+    "imported": "Importēta: {key}",
+    "lock": "Bloķēt",
+    "lock_all": "Bloķēt visas atslēgas",
+    "lock_all_description": "Aizmirst atbloķētās atslēgas, līdz atkal ievadīsiet to paroles.",
+    "locked": "Bloķēta",
+    "locked_all": "Atslēgas bloķētas",
+    "lookup_confirm": "Pirms importējat, salīdziniet šo nospiedumu ar to, ko jums iedeva īpašnieks (klātienē, pa tālruni).",
+    "lookup_none": "Atslēga nav atrasta.",
+    "lookup_placeholder": "E-pasta adrese vai nospiedums",
+    "lookup_search": "Meklēt",
+    "lookup_verified": "Atslēgai ir meklētais nospiedums.",
+    "no_other_keys": "Vēl nav.",
+    "no_own_keys": "Atslēgu vēl nav.",
+    "not_a_key": "Tā nav atslēga vai sertifikāts, ko lietotne var nolasīt.",
+    "others_description": "Publiskās atslēgas un sertifikāti, ar kuriem šifrēt un pārbaudīt parakstus. Tiek izmantotas arī atslēgas no parakstītām vēstulēm un jūsu kontaktos esošās atslēgas.",
+    "others_title": "Citu cilvēku atslēgas",
+    "own_description": "Parakstiet un atšifrējiet pastu ar OpenPGP vai S/MIME. Privātās atslēgas paliek šīs ierīces drošajā krātuvē, un tās atbloķē ar paroli vienu reizi lietotnes sesijā.",
+    "own_title": "Jūsu atslēgas",
+    "p12_password_message": "Ievadiet paroli, ar kuru tika eksportēts .p12 fails. Tā būs vajadzīga atkal, lai atbloķētu atslēgu pēc lietotnes restartēšanas.",
+    "p12_password_title": "Sertifikāta parole",
+    "passphrase": "Parole",
+    "passphrase_message": "Ievadiet šīs atslēgas paroli. Tā tiek pārbaudīta tagad un vēlreiz pieprasīta vienu reizi lietotnes sesijā.",
+    "passphrase_title": "Atslēgas parole",
+    "password": "Parole",
+    "paste_pgp": "Ielīmēt PGP atslēgu",
+    "paste_public": "Ielīmēt publisko atslēgu",
+    "share_cert": "Kopīgot sertifikātu",
+    "share_key": "Kopīgot publisko atslēgu",
+    "tab": "Šifrēšana",
+    "title": "Šifrēšana",
+    "unlock": "Atbloķēt",
+    "unlock_pgp_message": "Ievadiet savas PGP atslēgas {key} paroli.",
+    "unlock_read_reason": "Vēstule ir šifrēta ar šo atslēgu.",
+    "unlock_smime_message": "Ievadiet sava S/MIME sertifikāta {key} paroli.",
+    "unlock_title": "Atbloķēt atslēgu",
+    "unlocked": "Atbloķēta",
+    "unlocking": "Atbloķē…",
+    "wrong_passphrase": "Parole nav pareiza."
+  },
+  "notifications": {
+    "vacation_filters_off": "Prombūtnes iestatījumi saglabāti, taču jūsu filtri ir izslēgti. Saglabājiet vēlreiz, lai tos atkal ieslēgtu."
+  },
+  "offlineWipe": {
+    "hidden_until_sign_in": "Serveris vairs nepieņem saglabāto pierakstīšanos kontam {account}. Tā pasts šajā ierīcē paliek paslēpts, līdz pierakstīsieties vēlreiz."
+  },
+  "outbox": {
+    "discard": "Atmest",
+    "discard_body": "Tā netiks nosūtīta, un tās teksts tiks zaudēts.",
+    "discard_title": "Atmest šo vēstuli?",
+    "failed_count": "{count, plural, zero {# vēstules nav nosūtītas} one {# vēstule nav nosūtīta} other {# vēstules nav nosūtītas}}",
+    "move_failed_body": "Vēstule paliek mapē Izsūtne. Mēģiniet vēlreiz, kad savienojums būs atjaunots.",
+    "move_failed_title": "Neizdevās pārvietot uz mapi Melnraksti",
+    "move_to_drafts": "Pārvietot uz mapi Melnraksti",
+    "open_hint": "Atver mapi Izsūtne",
+    "queued_body": "Tā tiks nosūtīta, tiklīdz būsiet atkal tiešsaistē.",
+    "queued_title": "Saglabāts mapē Izsūtne",
+    "retry": "Mēģināt vēlreiz",
+    "send_failed": "Vienu vēstuli no mapes Izsūtne neizdevās nosūtīt",
+    "sent": "Vēstule no mapes Izsūtne nosūtīta",
+    "status_failed": "Nav nosūtīts",
+    "status_failed_reason": "Nav nosūtīts: {reason}",
+    "status_offline": "Gaida savienojumu",
+    "status_retrying": "Gaida nosūtīšanu",
+    "status_sending": "Sūta…",
+    "title": "Izsūtne",
+    "waiting": "{count, plural, zero {# vēstules} one {# vēstule} other {# vēstules}} mapē Izsūtne",
+    "already_sent": "Šis ziņojums jau ir nosūtīts"
+  },
+  "push": {
+    "ios": {
+      "more_messages": "un vēl {count}",
+      "no_subject": "(bez temata)"
+    }
+  },
+  "widgets": {
+    "attachments": {
+      "empty": "Nav nesenu pielikumu",
+      "from_mail": "no vēstules",
+      "title": "Pielikumi",
+      "unknown_sender": "Nezināms sūtītājs"
+    },
+    "birthdays": {
+      "empty": "Tuvākajā laikā nav dzimšanas dienu",
+      "empty_body": "Dzimšanas dienas tiek ņemtas no jūsu kontaktiem.",
+      "in_days": "{count, plural, zero {pēc # dienām} one {pēc # dienas} other {pēc # dienām}}",
+      "send_wishes": "Nosūtīt apsveikumu",
+      "title": "Dzimšanas dienas",
+      "wishes_subject": "Daudz laimes dzimšanas dienā!"
+    },
+    "calendar": {
+      "agenda": "Darba kārtība",
+      "agenda_more": "{day}: {events}",
+      "all_day": "Visu dienu",
+      "join": "Pievienoties",
+      "join_named": "Pievienoties: {name}",
+      "more_this_week": "{count, plural, zero {Vēl # šonedēļ} one {Vēl # šonedēļ} other {Vēl # šonedēļ}}",
+      "no_more_today": "Šodien vairs nav notikumu",
+      "nothing_planned": "Kalendārā nekā nav",
+      "now": "Tagad",
+      "open": "Atvērt",
+      "running_late": "Kavēju",
+      "running_late_body": "Es dažas minūtes kavēšos uz: {title}.",
+      "running_late_subject": "Kavēju: {title}",
+      "today": "Šodien",
+      "tomorrow": "Rīt",
+      "unit_days": "{count, plural, zero {dienas} one {diena} other {dienas}}",
+      "unit_hours": "{count, plural, zero {stundas} one {stunda} other {stundas}}",
+      "unit_minutes": "{count, plural, zero {min} one {min} other {min}}",
+      "unsupported": "Kalendārs šajā serverī nav pieejams",
+      "untitled": "(bez nosaukuma)",
+      "video_call": "Videozvans"
+    },
+    "countdown": {
+      "days": "{count, plural, zero {dienas} one {diena} other {dienas}}",
+      "empty": "Nav gaidāmu notikumu"
+    },
+    "draft": {
+      "edited_at": "Rediģēts {when}",
+      "edited_minutes": "{count, plural, zero {Rediģēts pirms # min} one {Rediģēts pirms # min} other {Rediģēts pirms # min}}",
+      "edited_now": "Rediģēts tikko",
+      "empty": "Nav melnrakstu",
+      "empty_body": "Šeit gaida vēstules, ko sākāt rakstīt, bet nenosūtījāt.",
+      "keep_writing": "Turpināt rakstīt",
+      "title": "Melnraksti"
+    },
+    "files": {
+      "empty": "Failu vēl nav",
+      "recent": "Nesen mainīti",
+      "unsupported": "Faili šajā serverī nav pieejami"
+    },
+    "free": {
+      "busy_until": "Aizņemts līdz {time}",
+      "free_rest": "Brīvs līdz dienas beigām",
+      "free_until": "Brīvs līdz {time}",
+      "mail": "Nosūtīt manus brīvos laikus",
+      "mail_subject": "Mani brīvie laiki šonedēļ",
+      "no_calendar": "Šajā kontā nav kalendāra",
+      "then": "pēc tam {title}",
+      "then_free": "pēc tam brīvs"
+    },
+    "hub": {
+      "all_clear": "Viss padarīts",
+      "mail_unread": "Pasts · {count} nelasītas",
+      "next": "Nākamais",
+      "next_on": "Nākamais · {day}",
+      "no_events": "Nav gaidāmu notikumu",
+      "now": "Tagad",
+      "tasks_due": "Uzdevumi · {count} ar termiņu"
+    },
+    "invites": {
+      "accept": "Pieņemt",
+      "decline": "Noraidīt",
+      "empty": "Nav gaidošu uzaicinājumu",
+      "label": "Uzaicinājums · {name}",
+      "label_plain": "Uzaicinājums",
+      "maybe": "Varbūt",
+      "position": "{index} no {count}"
+    },
+    "mail": {
+      "all_accounts": "Visi konti",
+      "all_caught_up": "Viss izlasīts",
+      "archive": "Arhivēt",
+      "delete": "Dzēst",
+      "empty_all_accounts": "Jūsu iesūtnes ir tukšas",
+      "empty_inbox": "Jūsu iesūtne ir tukša",
+      "folders": "Mapes",
+      "changes_waiting": "{count, plural, zero {# izmaiņas gaida} one {# izmaiņa gaida} other {# izmaiņas gaida}}",
+      "changes_waiting_short": "{count} gaida",
+      "inbox": "Iesūtne",
+      "more_unread": "vēl +{count} nelasītas",
+      "no_folders": "Nav mapju, ko rādīt",
+      "no_starred": "Nav vēstuļu ar zvaigznīti",
+      "no_starred_body": "Atzīmējiet vēstuli ar zvaigznīti, lai tā būtu šeit.",
+      "no_subject": "(bez temata)",
+      "no_unread": "Jūsu iesūtnē nav nelasītu vēstuļu.",
+      "position": "{index} no {count}",
+      "reply": "Atbildēt",
+      "scheduled": "Ieplānots",
+      "starred": "Ar zvaigznīti",
+      "unread": "nelasītas"
+    },
+    "notice": {
+      "archive": "Neizdevās arhivēt. Pieskarieties, lai mēģinātu vēlreiz.",
+      "mark_read": "Neizdevās atzīmēt kā izlasītu. Pieskarieties, lai mēģinātu vēlreiz.",
+      "rsvp": "Neizdevās nosūtīt jūsu atbildi. Pieskarieties, lai mēģinātu vēlreiz.",
+      "task": "Neizdevās atjaunināt “{title}”. Pieskarieties, lai mēģinātu vēlreiz.",
+      "trash": "Neizdevās dzēst. Pieskarieties, lai mēģinātu vēlreiz."
+    },
+    "people": {
+      "empty": "Izlasē vēl nav neviena",
+      "empty_body": "Šeit parādās cilvēki, no kuriem saņemat visvairāk vēstuļu.",
+      "favourites": "Izlase"
+    },
+    "relative": {
+      "days": "{count, plural, zero {pēc # dienām} one {pēc # dienas} other {pēc # dienām}}",
+      "hours": "pēc {count} st.",
+      "minutes": "pēc {count} min",
+      "now": "tagad"
+    },
+    "scheduled": {
+      "day_at": "{day}, {time}",
+      "empty": "Nekas nav ieplānots",
+      "empty_body": "Šeit parādās vēstules, kuru nosūtīšanu ieplānojat vēlākam laikam.",
+      "no_recipient": "(nav saņēmēja)",
+      "sending": "Sūta tagad",
+      "to": "Kam: {name}",
+      "today_at": "Šodien, {time}",
+      "tomorrow_at": "Rīt, {time}",
+      "waiting": "Gaida tīklu",
+      "waiting_body": "Bezsaistē veiktās izmaiņas tiks nosūtītas, kad būsiet atkal tiešsaistē."
+    },
+    "search": {
+      "no_recent": "Šeit parādās jūsu nesenie meklējumi.",
+      "placeholder": "Meklēt pastā…",
+      "recent": "Nesenie meklējumi"
+    },
+    "shortcuts": {
+      "calendar": "Kalendārs",
+      "compose": "Rakstīt",
+      "contacts": "Kontakti",
+      "files": "Faili"
+    },
+    "state": {
+      "error": "Neizdevās parādīt šo logrīku",
+      "loading": "Ielādē…",
+      "open_app": "Ja šeit paliek tukšs, vienreiz atveriet lietotni.",
+      "open_to_load": "Atveriet Bulwark, lai to ielādētu",
+      "signed_out": "Pierakstieties Bulwark"
+    },
+    "storage": {
+      "no_limit": "Nav krātuves ierobežojuma",
+      "title": "Krātuve",
+      "unavailable": "Nav kvotas informācijas",
+      "used_of": "{used} no {total}"
+    },
+    "tag": {
+      "empty": "Tagu vēl nav",
+      "empty_body": "Šeit parādās tagi, ko pievienojat lietotnē.",
+      "messages": "{count, plural, zero {vēstules} one {vēstule} other {vēstules}}",
+      "total": "{count, plural, zero {# vēstules} one {# vēstule} other {# vēstules}}"
+    },
+    "tasks": {
+      "all_done": "Viss paveikts",
+      "empty": "Nav atvērtu uzdevumu",
+      "mark_complete": "Atzīmēt kā izpildītu",
+      "mark_incomplete": "Atzīmēt kā neizpildītu",
+      "no_title": "(bez nosaukuma)",
+      "off": "Uzdevumi ir izslēgti",
+      "off_body": "Ieslēdziet uzdevumus lietotnes kalendāra iestatījumos",
+      "open_count": "{count} atvērti",
+      "overdue": "Kavētie",
+      "still_open": "Vēl atvērti: {count}",
+      "title": "Uzdevumi",
+      "today": "Šodien",
+      "tomorrow": "Rīt"
+    },
+    "vacation": {
+      "active": "Aktīva",
+      "inactive": "Neaktīva",
+      "subject": "Temats: {subject}",
+      "title": "Prombūtne",
+      "unsupported": "Prombūtnes atbildes nav pieejamas",
+      "until": "Līdz {date}"
+    }
+  },
+  "server_status": {
+    "unreachable": "Nevar sasniegt {host}. Jaunie e-pasti var nepienākt.",
+    "server_error": "{host} ir problēmas. Jaunie e-pasti var nepienākt.",
+    "rate_limited": "{host} ierobežo pieprasījumus. Jaunie e-pasti var kavēties.",
+    "sign_in_failing": "Pierakstīšanos {host} nevar atjaunot. Jaunie e-pasti nepienāks, kamēr tā netiks atjaunota."
   }
 }

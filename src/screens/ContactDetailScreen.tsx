@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useHeaderBesideWindowControls } from '../lib/window-controls';
 import { useInPane } from '../navigation/pane';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -27,6 +27,8 @@ import {
 } from '../lib/contact-utils';
 import { inlineContactMedia, inlineContactMediaForExport } from '../lib/contact-media';
 import { contactToVCard } from '../lib/vcard';
+import { isContactReadOnly } from '../lib/contact-read-only';
+import { findRelatedContact } from '../lib/contact-related';
 import SenderAvatar from '../components/SenderAvatar';
 import ContactPhoto from '../components/contacts/ContactPhoto';
 import Dialog from '../components/Dialog';
@@ -35,6 +37,7 @@ import AddressBookPickerSheet from '../components/contacts/AddressBookPickerShee
 import { spacing, radius, typography, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
 import { useLocaleStore, type TranslateFn } from '../stores/locale-store';
+import { useCollectionNames } from '../lib/use-collection-names';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
 import { useSheetInsets } from '../lib/use-layout';
 import { SafeAreaModal } from '../components/SafeAreaModal';
@@ -132,16 +135,20 @@ function buildAddressLines(a: {
 }
 
 export default function ContactDetailScreen() {
+  const besideControls = useHeaderBesideWindowControls();
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const t = useLocaleStore((s) => s.t);
+  // Birthdays and anniversaries in the UI language (#1616).
+  const uiLocale = useLocaleStore((s) => s.locale);
   const inPane = useInPane();
   const { contactId } = route.params;
 
   const contact = useContactsStore((s) => s.contacts.find((c) => c.id === contactId));
   const addressBooks = useContactsStore((s) => s.addressBooks);
+  const collectionNames = useCollectionNames();
   const allContacts = useContactsStore((s) => s.contacts);
   const deleteContact = useContactsStore((s) => s.deleteContact);
   const createContact = useContactsStore((s) => s.createContact);
@@ -168,7 +175,7 @@ export default function ContactDetailScreen() {
   if (!contact) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
+        <View style={besideControls(styles.header)}>
           <Pressable
             onPress={() => navigation.goBack()}
             style={styles.headerBtn}
@@ -215,8 +222,9 @@ export default function ContactDetailScreen() {
   const cryptoKeys = contact.cryptoKeys ? Object.values(contact.cryptoKeys) : [];
   const bookIds = Object.keys(contact.addressBookIds || {}).filter((k) => contact.addressBookIds[k]);
   const bookNames = bookIds
-    .map((id) => addressBooks.find((b) => b.id === id)?.name)
-    .filter(Boolean) as string[];
+    .map((id) => addressBooks.find((b) => b.id === id))
+    .filter((book) => !!book?.name)
+    .map((book) => collectionNames.addressBook(book!));
   // On an organization card the org name is already the heading; don't repeat it.
   const subtitleParts = [jobTitles[0]?.name, org === name ? undefined : org].filter(Boolean) as string[];
   const hasGender = !!(contact.speakToAs && (contact.speakToAs.grammaticalGender || contact.speakToAs.pronouns));
@@ -340,6 +348,8 @@ export default function ContactDetailScreen() {
     }
   };
 
+  // In an address book shared read-only: no Edit, Move or Delete.
+  const readOnly = isContactReadOnly(contact, addressBooks);
   const moreItems = [
     !isGroup(contact) && {
       icon: <Copy size={16} color={c.text} />,
@@ -351,7 +361,7 @@ export default function ContactDetailScreen() {
       label: t('contacts.context_menu.add_to_group', 'Add to group'),
       onPress: () => setGroupPickerOpen(true),
     },
-    addressBooks.length > 0 && {
+    !readOnly && addressBooks.length > 0 && {
       icon: <FolderInput size={16} color={c.text} />,
       label: t('contacts.bulk.move_to_address_book', 'Move to address book'),
       onPress: () => setMoveOpen(true),
@@ -361,8 +371,8 @@ export default function ContactDetailScreen() {
       label: t('contacts.context_menu.export_vcard', 'Export as vCard'),
       onPress: () => { void doShare(); },
     },
-    { separator: true },
-    {
+    !readOnly && { separator: true },
+    !readOnly && {
       icon: <Trash2 size={16} color={c.error} />,
       label: t('contacts.context_menu.delete', 'Delete'),
       onPress: () => setConfirmDelete(true),
@@ -372,7 +382,7 @@ export default function ContactDetailScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <View style={[styles.header, inPane && styles.headerInPane]}>
+      <View style={besideControls([styles.header, inPane && styles.headerInPane])}>
         {/* In a split view's pane the list is right next to it: no back. */}
         {!inPane && (
           <Pressable
@@ -389,15 +399,17 @@ export default function ContactDetailScreen() {
           {isGroup(contact) ? t('contacts.group', 'Group') : t('contacts.contact', 'Contact')}
         </Text>
         <View style={styles.headerActions}>
-          <Pressable
-            onPress={() => navigation.navigate('ContactForm', { contactId: contact.id })}
-            style={styles.headerBtn}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('contacts.context_menu.edit', 'Edit')}
-          >
-            <Pencil size={18} color={c.text} />
-          </Pressable>
+          {!readOnly && (
+            <Pressable
+              onPress={() => navigation.navigate('ContactForm', { contactId: contact.id })}
+              style={styles.headerBtn}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('contacts.context_menu.edit', 'Edit')}
+            >
+              <Pencil size={18} color={c.text} />
+            </Pressable>
+          )}
           <Pressable
             onPress={() => setMoreOpen(true)}
             style={styles.headerBtn}
@@ -570,7 +582,7 @@ export default function ContactDetailScreen() {
                   : t('contacts.detail.anniversary_other', 'Other');
                 return (
                   <DetailRow key={`an-${i}`} label={kindLabel} icon={<Cake size={14} color={c.textMuted} />}>
-                    <Text style={styles.value}>{formatPartialDate(a.date)}{suffix}</Text>
+                    <Text style={styles.value}>{formatPartialDate(a.date, uiLocale)}{suffix}</Text>
                   </DetailRow>
                 );
               })}
@@ -681,9 +693,22 @@ export default function ContactDetailScreen() {
                 const relType = rel.relation
                   ? Object.keys(rel.relation).find((k) => rel.relation![k])
                   : undefined;
+                // The key is the related card's uid. A value no card has (a
+                // name, a URL from an import) is shown as stored.
+                const related = findRelatedContact(uri, contact, allContacts);
+                const relatedName = related ? getContactDisplayName(related) : '';
                 return (
                   <DetailRow key={`rel-${i}`} label={relType}>
-                    <Text style={styles.value} numberOfLines={2}>{uri}</Text>
+                    {related && relatedName ? (
+                      <Pressable
+                        onPress={() => navigation.push('ContactDetail', { contactId: related.id })}
+                        accessibilityRole="link"
+                      >
+                        <Text style={[styles.value, styles.linkText]} numberOfLines={2}>{relatedName}</Text>
+                      </Pressable>
+                    ) : (
+                      <Text style={styles.value} numberOfLines={2}>{uri}</Text>
+                    )}
                   </DetailRow>
                 );
               })}
@@ -1021,10 +1046,10 @@ function makeStyles(c: ThemePalette) {
       alignItems: 'center',
       gap: spacing.xs,
     },
+    // As stored: a label of the user's own ("Chess club") keeps its capitals.
     detailLabel: {
       ...typography.caption,
       color: c.textMuted,
-      textTransform: 'lowercase',
     },
     value: { ...typography.body, color: c.text },
     subValue: { ...typography.caption, color: c.textMuted, marginTop: 2 },

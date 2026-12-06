@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, Pressable, ScrollView, TextInput, Alert,
   KeyboardAvoidingView, Platform, Modal,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../lib/window-controls';
 import { usePreventRemove, useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
@@ -20,7 +20,7 @@ import {
   getContactKeywords, getContactDisplayName, getContactPrimaryEmail, getContactPhotoRef,
   stringToPartialDate, type ContactPhotoRef,
 } from '../lib/contact-utils';
-import { blankForm, contactToForm, formToPatch, type FormState } from '../lib/contact-form';
+import { blankForm, contactToForm, formToPatch, PHONE_LABEL, type FormState } from '../lib/contact-form';
 import { ContactMediaUnreadError, mediaForFormSave } from '../lib/contact-media';
 import { splitMailbox } from '../lib/rfc5322-mailbox';
 import Dialog from '../components/Dialog';
@@ -120,6 +120,15 @@ async function processPickedImage(asset: ImagePicker.ImagePickerAsset): Promise<
   const mime = asset.mimeType || 'image/jpeg';
   if (asset.base64) return { uri: `data:${mime};base64,${asset.base64}`, mediaType: mime };
   return { uri: asset.uri, mediaType: mime };
+}
+
+/**
+ * The options plus a value the card had that they don't offer, such as a
+ * phone's "car" context or its own label, so the row shows it as stored.
+ */
+function withStored(options: Option[], value: string | undefined, label?: string): Option[] {
+  if (!value || options.some((o) => o.value === value)) return options;
+  return [...options, { value, label: label || value }];
 }
 
 function Pills({
@@ -315,6 +324,11 @@ export default function ContactFormScreen() {
   const [datePickerIndex, setDatePickerIndex] = React.useState<number | null>(null);
   const [memberPickerOpen, setMemberPickerOpen] = React.useState(false);
 
+  // The form as it was filled from the card. A save compares each row with
+  // it to tell what the user touched; the card itself may be refreshed while
+  // the form is open.
+  const filledForm = React.useRef<FormState | undefined>(existing ? form : undefined);
+
   // An edit link can open the form before the contacts have loaded: the
   // card's fields go in when it arrives, unless the user has typed already.
   const filledFromExisting = React.useRef(!!existing);
@@ -325,7 +339,9 @@ export default function ContactFormScreen() {
     const members = asGroup
       ? selectGroupMembers({ contacts: allContacts }, existing.id).map((m) => m.id)
       : [];
-    setForm(contactToForm(existing, members));
+    const filled = contactToForm(existing, members);
+    filledForm.current = filled;
+    setForm(filled);
   }, [existing, dirty, asGroup, allContacts]);
 
   React.useEffect(() => {
@@ -334,6 +350,10 @@ export default function ContactFormScreen() {
       if (fallback) setForm((f) => ({ ...f, addressBookId: fallback }));
     }
   }, [addressBooks, form.addressBookId, getDefaultAddressBookId]);
+
+  /** A list row as the card had it when the form opened. */
+  const storedRow = <K extends 'emails' | 'phones' | 'addresses'>(list: K, key: string | undefined) =>
+    (key ? filledForm.current?.[list].find((r) => r.key === key) : undefined) as FormState[K][number] | undefined;
 
   const updateForm = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setDirty(true);
@@ -427,7 +447,7 @@ export default function ContactFormScreen() {
     }
     setSaving(true);
     try {
-      const patch = formToPatch(form, existing, !!asGroup || existing?.kind === 'group', allContacts);
+      const patch = formToPatch(form, existing, !!asGroup || existing?.kind === 'group', allContacts, filledForm.current);
       // `media` goes out only when the photo changed, built on the card as the
       // server has it now: a blobId from an older copy of the card, say of a
       // logo changed elsewhere since, makes Stalwart 1.0 refuse the whole
@@ -518,7 +538,7 @@ export default function ContactFormScreen() {
             style={[styles.pill, form.addressBookId === book.id && styles.pillActive]}
           >
             <Text style={[styles.pillText, form.addressBookId === book.id && styles.pillTextActive]}>
-              {addressBookLabel(book)}
+              {addressBookLabel(book, t('uxs_wording.default_address_book', 'Contacts'))}
             </Text>
           </Pressable>
         ))}
@@ -547,7 +567,7 @@ export default function ContactFormScreen() {
             value={n.note}
             onChangeText={(v) => {
               const next = [...form.notes];
-              next[i] = { note: v };
+              next[i] = { ...n, note: v };
               updateForm('notes', next);
             }}
           />
@@ -919,10 +939,10 @@ export default function ContactFormScreen() {
                         style={[styles.input, { flex: 1 }]}
                         placeholder={t('contacts.form.nickname_placeholder', 'Nickname')}
                         placeholderTextColor={c.textMuted}
-                        value={nick}
+                        value={nick.name}
                         onChangeText={(v) => {
                           const next = [...form.nicknames];
-                          next[i] = v;
+                          next[i] = { ...nick, name: v };
                           updateForm('nicknames', next);
                         }}
                       />
@@ -940,8 +960,8 @@ export default function ContactFormScreen() {
                     </View>
                   </Field>
                 ))}
-                {form.nicknames.every((n) => n.trim()) && (
-                  <AddButton label={t('contacts.form.add_nickname', 'Add nickname')} onPress={() => updateForm('nicknames', [...form.nicknames, ''])} />
+                {form.nicknames.every((n) => n.name.trim()) && (
+                  <AddButton label={t('contacts.form.add_nickname', 'Add nickname')} onPress={() => updateForm('nicknames', [...form.nicknames, { name: '' }])} />
                 )}
               </>
             )}
@@ -986,7 +1006,7 @@ export default function ContactFormScreen() {
                 />
                 <Pills
                   value={e.context}
-                  options={opts.contexts}
+                  options={withStored(opts.contexts, storedRow('emails', e.key)?.context)}
                   onChange={(v) => {
                     const next = [...form.emails];
                     next[i] = { ...e, context: v };
@@ -1023,7 +1043,12 @@ export default function ContactFormScreen() {
                 />
                 <Pills
                   value={p.feature}
-                  options={opts.phoneFeatures}
+                  options={withStored(
+                    opts.phoneFeatures,
+                    storedRow('phones', p.key)?.feature,
+                    storedRow('phones', p.key)?.feature === PHONE_LABEL && p.key
+                      ? existing?.phones?.[p.key]?.label : undefined,
+                  )}
                   onChange={(v) => {
                     const next = [...form.phones];
                     next[i] = { ...p, feature: v };
@@ -1032,7 +1057,7 @@ export default function ContactFormScreen() {
                 />
                 <Pills
                   value={p.context}
-                  options={opts.contexts}
+                  options={withStored(opts.contexts, storedRow('phones', p.key)?.context)}
                   onChange={(v) => {
                     const next = [...form.phones];
                     next[i] = { ...p, context: v };
@@ -1211,7 +1236,7 @@ export default function ContactFormScreen() {
                 </View>
                 <Pills
                   value={a.context}
-                  options={opts.contexts}
+                  options={withStored(opts.contexts, storedRow('addresses', a.key)?.context)}
                   onChange={(v) => {
                     const next = [...form.addresses];
                     next[i] = { ...a, context: v };

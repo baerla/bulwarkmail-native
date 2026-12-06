@@ -2,22 +2,32 @@ import React from 'react';
 import {
   View, Text, StyleSheet, FlatList, ActivityIndicator, Pressable, TextInput, Alert, AppState,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useHeaderBesideWindowControls } from '../lib/window-controls';
 import { useDensity, useTypography } from '../theme/dynamic';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  ArrowLeft, Star, Paperclip, AlertTriangle, Search, X, Square, SquareCheck,
-  Mail as MailIcon, MailOpen, Archive, Trash2, ShieldAlert, ShieldCheck, Folder,
+  Menu, Star, Paperclip, AlertTriangle, Search, X, Square, SquareCheck,
+  Mail as MailIcon, MailOpen, Archive, Trash2, ShieldAlert, ShieldCheck, Folder, Eraser,
 } from '../components/icons';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/types';
 import SenderAvatar from '../components/SenderAvatar';
+import MessagePane from '../components/MessagePane';
+import SidebarDrawer from '../components/SidebarDrawer';
 import { SwipeableRow } from '../components/SwipeableRow';
+import { SwipeLockedFlatList } from '../components/SwipeLockedFlatList';
+import { usePullRefresh } from '../lib/pull-refresh';
+import { refreshWithSession } from '../lib/session-recovery';
+import { ROW_PRESS_DELAY_MS } from '../components/swipe-gesture';
+import { RowHoverActions, useRowHoverList } from '../components/RowHoverActions';
+import { rowHoverActions, type RowHoverAction } from '../lib/row-hover-actions';
 import {
-  fetchUnifiedInbox, patchUnifiedKeywords, moveUnifiedEmails, deleteUnifiedEmails, isInUnifiedTrash,
+  fetchUnifiedInbox, patchUnifiedKeywords, moveUnifiedEmails, deleteUnifiedEmails, isInUnifiedTrash, emptyUnifiedRole,
+  unifiedCanArchive,
   unifiedSnippetStamp, type UnifiedEmail, type UnifiedRole, type CrossView, type UnifiedInboxResult,
 } from '../api/unified-inbox';
 import { withSearchSnippets } from '../lib/search-snippet';
+import { toast } from '../stores/toast-store';
 import { SearchSnippetText } from '../components/email/SearchSnippetText';
 import { useAccountStore } from '../stores/account-store';
 import { useAuthStore } from '../stores/auth-store';
@@ -36,11 +46,27 @@ import { confirmMailRemoval } from '../lib/mail-removal-confirm';
 import { onStateChangeType } from '../lib/state-change-bus';
 import { describeSenderVerification, senderWarningOf } from '../lib/email-headers';
 import { brandIndicatorDomain } from '../lib/avatar-bimi';
+import { useInternalMailDomains } from '../lib/avatar-internal-domains';
 import { createUnifiedReloadTracker } from '../lib/unified-reload';
+import { mailLayoutFor, useLayout } from '../lib/use-layout';
+import { listBackStep } from '../lib/list-back';
+import { useBackWhileFocused } from '../lib/use-back-while-focused';
+import { showMailFolders } from '../navigation/unified-view';
+import { rowAfterRemoval, useMessagePane } from '../lib/use-message-pane';
 import { spacing, typography, componentSizes, radius, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
 
-type Props = NativeStackScreenProps<RootStackParamList, 'UnifiedInbox'>;
+interface Props {
+  navigation: NativeStackNavigationProp<RootStackParamList, 'MainTabs'>;
+  /** Per-role unified view ("All Sent", ...); the inbox when no `view` is set. */
+  role?: UnifiedRole;
+  /** Cross-folder view: every included folder, unread only, starred only. */
+  view?: CrossView;
+  /** Room for the list and the reading pane: the Mail tab less a docked folder list. */
+  width: number;
+  /** The folder list is docked next to this one, so there is no drawer to open. */
+  sidebarDocked: boolean;
+}
 
 const PAGE_SIZE = 25;
 
@@ -62,16 +88,18 @@ function rowKey(e: UnifiedEmail): string {
   return `${e.sourceAccountId}:${e.jmapAccountId}:${e.id}`;
 }
 
-export default function UnifiedInboxScreen({ navigation, route }: Props) {
+/**
+ * A unified view, shown by the Mail tab in place of the folder list (#119):
+ * the tab bar stays, and the menu button opens the same folder drawer.
+ */
+export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, width, sidebarDocked }: Props) {
+  const besideControls = useHeaderBesideWindowControls();
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
-  const insets = useSafeAreaInsets();
   const dyn = useTypography();
   const density = useDensity();
   const showPreview = useSettingsStore((s) => s.showPreview);
-  const role: UnifiedRole = route.params?.role ?? 'inbox';
-  const view: CrossView | undefined = route.params?.view;
   const accounts = useAccountStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const switchAccount = useAuthStore((s) => s.switchAccount);
@@ -88,8 +116,18 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
   const swipeMode = useSettingsStore((s) => s.swipeMode);
   const showAvatarsInJunk = useSettingsStore((s) => s.showAvatarsInJunk);
   const locale = useLocaleStore((s) => s.locale);
+  const readingPane = useSettingsStore((s) => s.readingPane);
+  // Where there is room a message opens next to the list, as in the Mail tab
+  // (#97), and the reader keeps its minimum width there (#104). The Mail tab
+  // has already docked the folder list or not (and waited for the reading
+  // pane setting): `width` is the room right of it.
+  const layout = mailLayoutFor({ ...useLayout(), hasSidebar: false }, readingPane, width);
+  const pane = useMessagePane(navigation, layout.isSplit, readingPane === 'off');
+  const { show: showInPane, close: closePane, openRef: paneRef, setActiveKey: setPaneActiveKey } = pane;
 
   const [emails, setEmails] = React.useState<UnifiedEmail[]>([]);
+  const emailsRef = React.useRef(emails);
+  emailsRef.current = emails;
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
@@ -97,6 +135,7 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
   const [searchInput, setSearchInput] = React.useState('');
   const [query, setQuery] = React.useState('');
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  const [drawerOpen, setDrawerOpen] = React.useState(false);
   const positionsRef = React.useRef<Record<string, number>>({});
   const hasMoreRef = React.useRef(false);
   const loadSeq = React.useRef(0);
@@ -108,15 +147,29 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
   );
   // Account-bounded by default (the active account + its shared/group
   // folders); every signed-in account only with the cross-account opt-in.
+  // Keyed on the ids alone: opening a message of another account switches to
+  // it, which refreshes the account objects (and, across accounts, changes
+  // nothing the list depends on), and the list must not reload under the
+  // message open next to it.
+  const allAccountIds = accounts.map((a) => a.id).join('\n');
+  const scopeAccountId = crossAccount ? null : activeAccountId;
   const accountIds = React.useMemo(() => {
-    if (crossAccount || !activeAccountId) return accounts.map((a) => a.id);
-    return accounts.some((a) => a.id === activeAccountId) ? [activeAccountId] : accounts.map((a) => a.id);
-  }, [accounts, activeAccountId, crossAccount]);
+    const ids = allAccountIds ? allAccountIds.split('\n') : [];
+    if (!scopeAccountId) return ids;
+    return ids.includes(scopeAccountId) ? [scopeAccountId] : ids;
+  }, [allAccountIds, scopeAccountId]);
 
   const fetchOpts = React.useMemo(
     () => ({ includeGroup, query, role, view }),
     [includeGroup, query, role, view],
   );
+
+  // Another account's mail starts at the top of the list, not at the offset
+  // the last account's was left at.
+  const listRef = React.useRef<FlatList<UnifiedEmail>>(null);
+  React.useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [accountIds]);
 
   // A search page's highlights, once they land, while that search is still
   // the one on screen (a new load bumps `loadSeq`).
@@ -127,13 +180,17 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
     });
   }, []);
 
-  const load = React.useCallback(async () => {
+  // `quiet`: refresh the rows in place, without the pull-to-refresh spinner.
+  // A quiet refresh fetches as many rows of each account as are loaded, so a
+  // message open in the pane from a later page keeps its place.
+  const load = React.useCallback(async (opts?: { quiet?: boolean }) => {
     const seq = ++loadSeq.current;
     const active = useAuthStore.getState().activeAccountId;
     reloadTracker.loaded([accountIds, fetchOpts], active, accountIds.some((id) => id !== active));
-    setLoading(true);
+    if (!opts?.quiet) setLoading(true);
+    const limit = opts?.quiet ? Math.max(PAGE_SIZE, ...Object.values(positionsRef.current)) : PAGE_SIZE;
     try {
-      const result = await fetchUnifiedInbox(accountIds, PAGE_SIZE, { ...fetchOpts, positions: {} });
+      const result = await fetchUnifiedInbox(accountIds, limit, { ...fetchOpts, positions: {} });
       if (seq !== loadSeq.current) return;
       positionsRef.current = result.positions;
       hasMoreRef.current = result.hasMore;
@@ -144,6 +201,9 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
       if (seq === loadSeq.current) setLoading(false);
     }
   }, [accountIds, fetchOpts, reloadTracker, highlight]);
+
+  // A pull also brings a session that failed to come up back (#172).
+  const pullRefresh = usePullRefresh(() => refreshWithSession(load));
 
   const loadMore = React.useCallback(async () => {
     if (loading || loadingMore || !hasMoreRef.current) return;
@@ -183,6 +243,9 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
   React.useEffect(() => {
     const offEmail = onStateChangeType('Email', () => {
       if (reloadTracker.changeArrived()) void load();
+      // With a message open in the pane the list never loses focus, so there is
+      // no coming back to reload on: show a read, move or delete at once.
+      else if (paneRef.current) void load({ quiet: true });
     });
     // The event stream is closed in the background: changes made meanwhile
     // are never reported.
@@ -193,7 +256,13 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
       offEmail();
       appState.remove();
     };
-  }, [load, reloadTracker]);
+  }, [load, reloadTracker, paneRef]);
+
+  // Another view (unified folder, cross view, account scope): its rows have
+  // nothing to do with the message on show.
+  React.useEffect(() => {
+    closePane();
+  }, [role, view, crossAccount, closePane]);
 
   // Search on submit / after a pause (2+ chars), like the folder list.
   React.useEffect(() => {
@@ -204,8 +273,9 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
     return () => clearTimeout(id);
   }, [searchInput, query]);
 
-  const onOpen = React.useCallback(
-    (email: UnifiedEmail) => {
+  // `rows` is the list the message is in, for the viewer's pager.
+  const openRow = React.useCallback(
+    (email: UnifiedEmail, rows: UnifiedEmail[]) => {
       if (opening) return;
       setOpening(true);
       // The thread screen marks it read: show that when coming back.
@@ -214,12 +284,15 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
         try {
           const auth = useAuthStore.getState();
           if (auth.activeAccountId !== email.sourceAccountId) {
+            // The viewer in the pane reads the active account: never let it
+            // show the open message against the next one's account.
+            closePane();
             await switchAccount(email.sourceAccountId);
             if (useAuthStore.getState().activeAccountId !== email.sourceAccountId) return;
           }
           // Page over the rows of the same account the user is looking at
           // (ids are only unique per JMAP account, so never mix accounts).
-          const pages = emails
+          const pages = rows
             .filter((e) => e.sourceAccountId === email.sourceAccountId && e.jmapAccountId === email.jmapAccountId);
           // Group/shared messages live under another JMAP account in the
           // same session; pass it so the thread opens against the right one.
@@ -227,20 +300,54 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
           // The viewer paints these rows' headers, and starts on the body now.
           rememberRows(pages, jmapAccountId);
           prefetchMessage(email, jmapAccountId);
-          navigation.navigate('EmailThread', {
+          const params = {
             emailId: email.id,
             threadId: email.threadId,
             subject: email.subject,
             jmapAccountId,
             emailIds: pages.map((e) => e.id),
-          });
+          };
+          if (layout.isSplit) {
+            showInPane({ params, rowKey: rowKey(email), index: Math.max(0, rows.indexOf(email)) });
+          } else {
+            navigation.navigate('EmailThread', params);
+          }
         } finally {
           setOpening(false);
         }
       })();
     },
-    [opening, switchAccount, navigation, emails, reloadTracker],
+    [opening, switchAccount, navigation, reloadTracker, layout.isSplit, showInPane, closePane],
   );
+  const onOpen = (email: UnifiedEmail) => openRow(email, emails);
+
+  // The message in the pane left the list (deleted, archived, moved, marked
+  // spam): drop its row and show the nearest one of the same account, as the
+  // viewer's Prev/Next do. Moving on to another account's message would switch
+  // the active account while the viewer's action may still be under way.
+  const showNextAfterRemoval = React.useCallback(() => {
+    const current = paneRef.current;
+    if (!current) return;
+    // A message the viewer opened itself is known only by its id, in the
+    // active account.
+    const active = useAuthStore.getState().activeAccountId;
+    const gone = (e: UnifiedEmail) => rowKey(e) === current.rowKey
+      || (e.id === current.params.emailId && e.sourceAccountId === active);
+    const removed = emailsRef.current.find(gone);
+    const rows = emailsRef.current.filter((e) => !gone(e));
+    setEmails(rows);
+    const sameAccount = (e: UnifiedEmail) => e.sourceAccountId === active
+      && (!removed || e.jmapAccountId === removed.jmapAccountId);
+    const next = rowAfterRemoval(rows, current, rowKey, sameAccount);
+    if (next) openRow(next, rows);
+    else closePane();
+  }, [paneRef, openRow, closePane]);
+
+  const onPaneActiveChange = React.useCallback((id: string) => {
+    const active = useAuthStore.getState().activeAccountId;
+    const row = emailsRef.current.find((e) => e.id === id && e.sourceAccountId === active);
+    setPaneActiveKey(row ? rowKey(row) : null);
+  }, [setPaneActiveKey]);
 
   // ── Actions (routed to each message's own account) ────────────────────
   const removeRows = (targets: UnifiedEmail[]) => {
@@ -321,6 +428,12 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
   };
 
   const selectionMode = selected.size > 0;
+  const rowHoverListProps = useRowHoverList(emails);
+  // No quick actions while rows are being picked: a click picks the row. No
+  // Archive on a row whose account has no Archive folder.
+  const hoverActionsFor = (email: UnifiedEmail): RowHoverAction[] => (selectionMode
+    ? []
+    : rowHoverActions(archiveEnabled && role !== 'archive' && unifiedCanArchive(email)));
   const selectedEmails = React.useMemo(
     () => emails.filter((e) => selected.has(rowKey(e))),
     [emails, selected],
@@ -333,13 +446,51 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
       return next;
     });
   };
-  const clearSelection = () => setSelected(new Set());
+  const clearSelection = React.useCallback(() => setSelected(new Set()), []);
+  // Back first leaves the selection, then the search, as in the folder list;
+  // then it leads to the folder this view was opened over.
+  const backStep = listBackStep({ selecting: selected.size > 0, searching: searchInput.length > 0 || query.length > 0 });
+  const handleBack = React.useCallback(() => {
+    if (backStep === 'clear-selection') {
+      clearSelection();
+    } else if (backStep === 'clear-search') {
+      setSearchInput('');
+      setQuery('');
+    } else {
+      showMailFolders();
+    }
+  }, [backStep, clearSelection]);
+  useBackWhileFocused(true, handleBack);
   const allRead = selectedEmails.length > 0 && selectedEmails.every((e) => !!e.keywords?.$seen);
   const allStarred = selectedEmails.length > 0 && selectedEmails.every((e) => !!e.keywords?.$flagged);
 
   const errorCount = Object.keys(errors).length;
   const showRecipient = role === 'sent' || role === 'drafts';
+  const canEmpty = !view && (role === 'trash' || role === 'junk') && emails.length > 0;
+  const onEmpty = () => {
+    const emptied = role === 'junk' ? 'junk' : 'trash';
+    Alert.alert(
+      t('email_list.empty_folder.confirm_title', 'Empty folder'),
+      t('email_list.empty_folder.confirm_message', 'All emails in this folder will be permanently deleted. This action cannot be undone.'),
+      [
+        { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: t('email_list.empty_folder.confirm_button', 'Empty folder'),
+          style: 'destructive',
+          onPress: () => {
+            void emptyUnifiedRole(accountIds, emptied, { includeGroup })
+              .then(({ failed }) => {
+                if (failed > 0) toast.error(t('mailbox_context_menu.toast_error_empty', 'Failed to empty folder'));
+              })
+              .catch(() => toast.error(t('mailbox_context_menu.toast_error_empty', 'Failed to empty folder')))
+              .finally(() => { void load(); });
+          },
+        },
+      ],
+    );
+  };
   const formatAddress = useOwnDomainAddress();
+  const internalDomains = useInternalMailDomains();
   const title = view
     ? t(`sidebar.unified_all_${view === 'all' ? 'mail' : view}`, { all: 'All mail', unread: 'All unread', starred: 'All starred' }[view])
     : role === 'inbox'
@@ -351,8 +502,14 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
     const unread = !item.keywords?.$seen;
     const starred = !!item.keywords?.$flagged;
     const isSelected = selected.has(rowKey(item));
+    const isActive = layout.isSplit && pane.activeKey === rowKey(item);
     // Sent and Drafts rows show the recipient: the check says nothing about them.
     const verification = showRecipient ? null : senderWarningOf(item);
+    const rowName = senderName(item, showRecipient, t('email_viewer.unknown_sender', 'Unknown'), formatAddress);
+    const selectLabel = t('email_list.batch_actions.select_row', 'Select {sender}: {subject}', {
+      sender: rowName,
+      subject: singleLine(item.subject) || t('email_viewer.no_subject', '(No Subject)'),
+    });
     return (
       <SwipeableRow
         leftAction={selectionMode ? 'none' : swipeLeftAction}
@@ -361,88 +518,121 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
         context={{ unread, starred, pinned: !!item.keywords?.$pinned, inJunk: role === 'junk' }}
         onAction={(action) => handleSwipe(item, action)}
       >
-        <Pressable
-          onPress={() => (selectionMode ? toggleSelect(item) : onOpen(item))}
-          onLongPress={() => toggleSelect(item)}
-          delayLongPress={300}
-          style={({ pressed }) => [
-            styles.row,
-            { paddingVertical: density.rowPaddingVertical },
-            pressed && styles.rowPressed,
-            isSelected && styles.rowSelected,
-          ]}
+        <RowHoverActions
+          actions={hoverActionsFor(item)}
+          unread={unread}
+          starred={starred}
+          onAction={(action) => handleSwipe(item, action)}
         >
-          {unread && <View style={styles.unreadDot} />}
-          {selectionMode && (
-            <View style={styles.checkbox}>
-              {isSelected ? <SquareCheck size={16} color={c.primary} /> : <Square size={16} color={c.textMuted} />}
-            </View>
-          )}
-          {density.showAvatar && <View style={styles.avatarWrap}>
-            <SenderAvatar
-              name={senderName(item, showRecipient, t('email_viewer.unknown_sender', 'Unknown'), formatAddress)}
-              email={showRecipient ? item.to?.[0]?.email : item.from?.[0]?.email}
-              size={componentSizes.avatarMd}
-              disableImages={role === 'junk' && !showAvatarsInJunk}
-              senderWarning={verification ? describeSenderVerification(verification, t).label : undefined}
-              brandDomain={showRecipient ? undefined : brandIndicatorDomain(item)}
-            />
-            {acc && accountIds.length > 1 && (
-              <View style={[styles.accountDot, { backgroundColor: acc.avatarColor }]} />
-            )}
-          </View>}
-          <View style={styles.content}>
-            <View style={styles.line}>
-              <Text style={[styles.sender, dyn.bodyMedium, unread && styles.bold]} numberOfLines={1}>
-                {senderName(item, showRecipient, t('email_viewer.unknown_sender', 'Unknown'), formatAddress)}
-              </Text>
-              {starred && <Star size={12} color={c.starred} fill={c.starred} />}
-              {item.hasAttachment && <Paperclip size={12} color={c.textMuted} />}
-              <Text style={[styles.time, dyn.caption]}>{formatListDate(item.receivedAt, { dateFormat, timeFormat, locale, t })}</Text>
-            </View>
-            <Text style={[styles.subject, dyn.body, unread && styles.bold]} numberOfLines={1}>
-              {item.searchSnippet?.subject
-                ? <SearchSnippetText snippet={item.searchSnippet.subject} />
-                : singleLine(item.subject) || t('email_viewer.no_subject', '(No Subject)')}
-            </Text>
-            <View style={styles.line}>
-              {acc && accountIds.length > 1 && (
-                <Text style={styles.account} numberOfLines={1}>
-                  {acc.email || acc.username}
-                </Text>
+          {(hovered) => (
+            <Pressable
+              onPress={() => (selectionMode ? toggleSelect(item) : onOpen(item))}
+              onLongPress={() => toggleSelect(item)}
+              delayLongPress={300}
+              unstable_pressDelay={ROW_PRESS_DELAY_MS}
+              style={({ pressed }) => [
+                styles.row,
+                { paddingVertical: density.rowPaddingVertical },
+                hovered && styles.rowHovered,
+                pressed && styles.rowPressed,
+                isActive && styles.rowActive,
+                isSelected && styles.rowSelected,
+              ]}
+            >
+              {unread && <View style={styles.unreadDot} />}
+              {selectionMode && (
+                <View style={styles.checkbox}>
+                  {isSelected ? <SquareCheck size={16} color={c.primary} /> : <Square size={16} color={c.textMuted} />}
+                </View>
               )}
-              {item.isShared && (
-                <View style={styles.sharedBadge}>
-                  <Text style={styles.sharedBadgeText} numberOfLines={1}>
-                    {item.sharedLabel || t('sidebar.shared', 'Shared')}
+              {!density.showAvatar && !selectionMode && (
+                // Extra compact has no avatar: the row's left edge picks it instead (#91).
+                <Pressable
+                  onPress={() => toggleSelect(item)}
+                  style={styles.selectGutter}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: isSelected }}
+                  accessibilityLabel={selectLabel}
+                  testID="unified-row-select-gutter"
+                />
+              )}
+              {density.showAvatar && <Pressable
+                // A tap on the avatar picks the row and starts selection mode,
+                // like a long press (#91).
+                onPress={() => toggleSelect(item)}
+                hitSlop={4}
+                style={styles.avatarWrap}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: isSelected }}
+                accessibilityLabel={selectLabel}
+                testID="unified-row-avatar"
+              >
+                <SenderAvatar
+                  name={rowName}
+                  email={showRecipient ? item.to?.[0]?.email : item.from?.[0]?.email}
+                  size={componentSizes.avatarMd}
+                  disableImages={role === 'junk' && !showAvatarsInJunk}
+                  senderWarning={verification ? describeSenderVerification(verification, t).label : undefined}
+                  brandDomain={showRecipient ? undefined : brandIndicatorDomain(item, internalDomains)}
+                />
+                {acc && accountIds.length > 1 && (
+                  <View style={[styles.accountDot, { backgroundColor: acc.avatarColor }]} />
+                )}
+              </Pressable>}
+              <View style={styles.content}>
+                <View style={styles.line}>
+                  <Text style={[styles.sender, dyn.bodyMedium, unread && styles.bold]} numberOfLines={1}>
+                    {senderName(item, showRecipient, t('email_viewer.unknown_sender', 'Unknown'), formatAddress)}
                   </Text>
+                  {starred && <Star size={12} color={c.starred} fill={c.starred} />}
+                  {item.hasAttachment && <Paperclip size={12} color={c.textMuted} />}
+                  <Text style={[styles.time, dyn.caption]}>{formatListDate(item.receivedAt, { dateFormat, timeFormat, locale, t })}</Text>
                 </View>
-              )}
-              {item.sourceFolder && (
-                <View style={styles.sharedBadge}>
-                  <Folder size={10} color={c.mutedForeground} />
-                  <Text style={styles.sharedBadgeText} numberOfLines={1}>{item.sourceFolder}</Text>
+                <Text style={[styles.subject, dyn.body, unread && styles.bold]} numberOfLines={1}>
+                  {item.searchSnippet?.subject
+                    ? <SearchSnippetText snippet={item.searchSnippet.subject} />
+                    : singleLine(item.subject) || t('email_viewer.no_subject', '(No Subject)')}
+                </Text>
+                <View style={styles.line}>
+                  {acc && accountIds.length > 1 && (
+                    <Text style={styles.account} numberOfLines={1}>
+                      {acc.email || acc.username}
+                    </Text>
+                  )}
+                  {item.isShared && (
+                    <View style={styles.sharedBadge}>
+                      <Text style={styles.sharedBadgeText} numberOfLines={1}>
+                        {item.sharedLabel || t('sidebar.shared', 'Shared')}
+                      </Text>
+                    </View>
+                  )}
+                  {item.sourceFolder && (
+                    <View style={styles.sharedBadge}>
+                      <Folder size={10} color={c.mutedForeground} />
+                      <Text style={styles.sharedBadgeText} numberOfLines={1}>{item.sourceFolder}</Text>
+                    </View>
+                  )}
                 </View>
-              )}
-            </View>
-            {/* Same settings as the folder list: preview on/off, density, text size. */}
-            {(item.searchSnippet?.preview || item.preview) && showPreview && density.showPreview ? (
-              <Text style={[styles.preview, dyn.body]} numberOfLines={2}>
-                {item.searchSnippet?.preview
-                  ? <SearchSnippetText snippet={item.searchSnippet.preview} />
-                  : singleLine(cleanPreview(item.preview))}
-              </Text>
-            ) : null}
-          </View>
-        </Pressable>
+                {/* Same settings as the folder list: preview on/off, density, text size. */}
+                {(item.searchSnippet?.preview || item.preview) && showPreview && density.showPreview ? (
+                  <Text style={[styles.preview, dyn.body]} numberOfLines={2}>
+                    {item.searchSnippet?.preview
+                      ? <SearchSnippetText snippet={item.searchSnippet.preview} />
+                      : singleLine(cleanPreview(item.preview))}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          )}
+        </RowHoverActions>
       </SwipeableRow>
     );
   };
 
-  return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+  const listColumn = (
+    <>
       {selectionMode ? (
-        <View style={styles.header}>
+        <View style={besideControls(styles.header)}>
           <Pressable
             onPress={clearSelection}
             style={styles.headerBtn}
@@ -508,17 +698,33 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
           </Pressable>
         </View>
       ) : (
-        <View style={styles.header}>
-          <Pressable
-            onPress={() => navigation.goBack()}
-            style={styles.headerBtn}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('common.back', 'Back')}
-          >
-            <ArrowLeft size={22} color={c.text} />
-          </Pressable>
+        <View style={besideControls(styles.header)}>
+          {!sidebarDocked && (
+            <Pressable
+              onPress={() => setDrawerOpen(true)}
+              style={styles.headerBtn}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('sidebar.mobile.toggle_menu', 'Toggle menu')}
+            >
+              <Menu size={20} color={c.textMuted} />
+            </Pressable>
+          )}
           <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
+          {canEmpty && (
+            // All Trash / All Junk: empty that folder in every account the view
+            // covers, after one confirm (webmail #1540).
+            <Pressable
+              onPress={onEmpty}
+              style={styles.headerBtn}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={t('mailbox_context_menu.empty_folder', 'Empty folder')}
+              testID="unified-empty"
+            >
+              <Eraser size={20} color={c.text} />
+            </Pressable>
+          )}
           <View style={styles.headerBtn}>
             {opening ? <ActivityIndicator size="small" color={c.primary} /> : null}
           </View>
@@ -577,27 +783,57 @@ export default function UnifiedInboxScreen({ navigation, route }: Props) {
           </Text>
         </View>
       ) : (
-        <FlatList
+        <SwipeLockedFlatList
+          ref={listRef}
           data={emails}
           keyExtractor={rowKey}
           renderItem={renderItem}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
-          refreshing={loading}
-          onRefresh={() => { void load(); }}
+          refreshing={pullRefresh.refreshing}
+          onRefresh={pullRefresh.onRefresh}
           onEndReached={() => { void loadMore(); }}
           onEndReachedThreshold={0.3}
           ListFooterComponent={loadingMore ? <ActivityIndicator style={{ padding: spacing.md }} color={c.primary} /> : undefined}
-          // A stack screen has no tab bar: the list ends clear of the gesture bar.
-          contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+          contentContainerStyle={styles.listContent}
+          {...rowHoverListProps}
         />
       )}
-    </SafeAreaView>
+      {!sidebarDocked && <SidebarDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} />}
+    </>
+  );
+
+  if (!layout.isSplit) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        {listColumn}
+      </SafeAreaView>
+    );
+  }
+  // The viewer keeps clear of the top and right edges itself.
+  return (
+    <View style={[styles.container, styles.split]}>
+      <SafeAreaView style={[styles.listPane, { width: layout.listWidth }]} edges={['top', 'left']}>
+        {listColumn}
+      </SafeAreaView>
+      <View style={styles.detailPane}>
+        <MessagePane
+          message={pane.open}
+          navigation={navigation}
+          onRemoved={showNextAfterRemoval}
+          onReplace={pane.replace}
+          onActiveChange={onPaneActiveChange}
+        />
+      </View>
+    </View>
   );
 }
 
 function makeStyles(c: ThemePalette) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: c.background },
+    split: { flexDirection: 'row' },
+    listPane: { borderRightWidth: 1, borderRightColor: c.border },
+    detailPane: { flex: 1 },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -637,6 +873,7 @@ function makeStyles(c: ThemePalette) {
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
     loadingText: { ...typography.body, color: c.textSecondary },
     separator: { height: StyleSheet.hairlineWidth, backgroundColor: c.border },
+    listContent: { paddingBottom: 40 },
     row: {
       flexDirection: 'row',
       gap: spacing.md,
@@ -644,8 +881,17 @@ function makeStyles(c: ThemePalette) {
       paddingVertical: spacing.md,
       backgroundColor: c.background,
     },
+    // Under a mouse pointer.
+    rowHovered: { backgroundColor: c.muted },
     rowPressed: { backgroundColor: c.surfaceHover },
     rowSelected: { backgroundColor: c.selection },
+    // The message open in the pane, as in the folder list.
+    rowActive: {
+      backgroundColor: c.selection,
+      borderLeftWidth: 2,
+      borderLeftColor: c.primary,
+      paddingLeft: spacing.lg - 2,
+    },
     checkbox: { width: 16, height: componentSizes.avatarMd, alignItems: 'center', justifyContent: 'center' },
     // Same unread indicator as the mailbox list (and the webmail): an 8px
     // filled circle in the start gutter (#27). Anchored on the row's *first*
@@ -661,6 +907,8 @@ function makeStyles(c: ThemePalette) {
       backgroundColor: c.unread,
     },
     avatarWrap: { position: 'relative' },
+    // A strip over the row's left padding (extra compact, no avatar).
+    selectGutter: { position: 'absolute', left: 0, top: 0, bottom: 0, width: spacing.lg + spacing.sm, zIndex: 1 },
     accountDot: {
       position: 'absolute',
       right: -2, bottom: -2,

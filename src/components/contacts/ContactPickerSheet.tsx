@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, Pressable, TextInput, FlatList,
   Animated, Dimensions, Easing,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { Search, X, Check } from '../icons';
 import type { ContactCard } from '../../api/types';
 import {
@@ -120,7 +120,7 @@ export default function ContactPickerSheet({
               >
                 <X size={20} color={c.text} />
               </Pressable>
-              <Text style={styles.headerTitle}>{title ?? t('contacts.picker.title', 'Add Contact')}</Text>
+              <Text style={styles.headerTitle}>{title ?? t('contacts.picker.title', 'Add contact')}</Text>
               {multi && (
                 <Pressable
                   onPress={confirm}

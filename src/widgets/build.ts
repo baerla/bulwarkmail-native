@@ -16,6 +16,7 @@ import { getEventEndDate, getEventStartDate } from '../lib/calendar-utils';
 import { getUserParticipantId, getUserStatus } from '../lib/calendar-participants';
 import { getBirthday, getContactDisplayName, getDateParts } from '../lib/contact-utils';
 import { notificationLocale } from '../lib/push-background-task';
+import { readArchiveEnabled } from '../lib/archive-gate';
 import { useSettingsStore } from '../stores/settings-store';
 import { useKeywordsStore, keywordToken } from '../stores/keywords-store';
 import { LIGHT_COLORS } from '../theme/tokens';
@@ -46,7 +47,10 @@ interface RegistryAccount {
   displayName?: string;
   username?: string;
   avatarColor?: string;
+  webmailUrl?: string;
 }
+
+export { readArchiveEnabled } from '../lib/archive-gate';
 
 export async function readRegistry(): Promise<{ accounts: RegistryAccount[]; activeAccountId: string | null }> {
   try {
@@ -390,6 +394,7 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
     hour12: timeFormat === '12h',
     weekStart: calendarFirstDayOfWeek === 0 ? 0 : 1,
     activeAccountId,
+    archiveEnabled: await readArchiveEnabled(accounts.find((a) => a.id === activeAccountId)),
   };
   if (previous.activeAccountId !== activeAccountId) {
     // Nothing of another account's data may linger in a widget.

@@ -10,7 +10,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock('react-native', () => ({ AppState: { addEventListener: vi.fn() } }));
 vi.mock('../../api/jmap-client', () => ({ jmapClient: h.client }));
-vi.mock('../../api/calendar-event-notifications', () => ({
+vi.mock('../../api/calendar-event-notifications', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/calendar-event-notifications')>()),
   getCalendarEventNotifications: h.list,
   destroyCalendarEventNotifications: h.destroy,
 }));
@@ -71,6 +72,17 @@ describe('the toast for a calendar event notification', () => {
       .toEqual({ type: 'warning', title: 'Land cancelled "Planning"', message: 'Sorry, ill' });
   });
 
+  it('says cancelled, as a warning, when the organizer cancels (an update setting status cancelled)', () => {
+    // What Stalwart 1.0.1 sends the attendee after CalendarEvent/set destroy
+    // with sendSchedulingMessages; 0.16.27 sends the whole event as the patch.
+    expect(eventNotificationToast(note('4', { eventPatch: { sequence: null, status: 'cancelled' } as never }), t))
+      .toEqual({ type: 'warning', title: 'Land cancelled "Planning"', message: undefined });
+    expect(eventNotificationToast(note('5', { event: null, eventPatch: { title: 'Planning', status: 'cancelled' } }), t)!.type)
+      .toBe('warning');
+    // Any other change stays an update.
+    expect(eventNotificationToast(note('6', { eventPatch: { title: 'Planning v2' } }), t)!.type).toBe('info');
+  });
+
   it('falls back to the address, then "Someone", and to an untitled event', () => {
     expect(eventNotificationToast(note('1', { changedBy: { email: 'x@example.org' }, event: null }), t)!.title)
       .toBe('x@example.org updated "Untitled event"');
@@ -92,6 +104,16 @@ describe('pulling calendar event notifications', () => {
     expect(h.refresh).toHaveBeenCalledTimes(1);
     // Drafts are acknowledged too, as the webmail does.
     expect(h.destroy).toHaveBeenCalledWith(['a', 'b', 'c']);
+  });
+
+  // #1567: a script writing into many calendars left a stack of toasts.
+  it('sums up more than three at once in one toast and still acknowledges all of them', async () => {
+    h.list.mockResolvedValue([note('a'), note('b', { type: 'created' }), note('c', { type: 'destroyed' }), note('d'), note('e', { isDraft: true })]);
+    await pullCalendarEventNotifications();
+    expect(h.toast.info).toHaveBeenCalledTimes(1);
+    expect(h.toast.info).toHaveBeenCalledWith('Changes to events you take part in: 4', undefined);
+    expect(h.toast.warning).not.toHaveBeenCalled();
+    expect(h.destroy).toHaveBeenCalledWith(['a', 'b', 'c', 'd', 'e']);
   });
 
   it('does not show one again when the server still lists it', async () => {

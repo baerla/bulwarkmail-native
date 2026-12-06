@@ -23,6 +23,7 @@ import { isTransientNetworkError } from '../lib/network-error';
 import { LIST_AUTH_RESULTS_PROPERTY } from '../lib/email-headers';
 import { messagePriorityHeaders, type MessagePriority } from '../lib/message-priority';
 import { submissionEnvelopeParameters } from '../lib/submission-options';
+import { outgoingTagKeywordMap } from '../lib/compose-tags';
 
 const EMAIL_SUMMARY_PROPERTIES = [
   'id', 'threadId', 'mailboxIds', 'keywords', 'size',
@@ -168,6 +169,105 @@ async function emailSetBatched(
   return out;
 }
 
+// A Mailbox/get without ids over maxObjectsInGet: Stalwart 0.16 cuts the list
+// at the limit without saying so, 1.0 answers requestTooLarge (RFC 8620 §5.1).
+function mailboxListCapped(response: readonly unknown[] | undefined, maxObjects: number): boolean {
+  if (!response) return false;
+  const [name, body] = response as [string, Record<string, any>];
+  if (name === 'Mailbox/get') return Array.isArray(body?.list) && body.list.length >= maxObjects;
+  return name === 'error' && body?.type === 'requestTooLarge';
+}
+
+// Every new message or flag change moves the Mailbox state (the counts), so a
+// paged load is retried a few times before the refresh gives up.
+const MAILBOX_TREE_ATTEMPTS = 3;
+
+class MailboxListChangedError extends Error {
+  constructor() {
+    super('Mailbox list changed while it was being loaded');
+  }
+}
+
+/**
+ * Every folder of `accountId` through Mailbox/query pages and a get per page,
+ * for an account whose plain Mailbox/get hit the server's limit. A list that
+ * changes mid-load is read again from the start, up to three times.
+ * `pageSize` defaults to maxObjectsInGet; the live tests pass a small one.
+ */
+export async function fetchMailboxTree(
+  accountId: string,
+  opts: { pageSize?: number } = {},
+): Promise<{ list: Mailbox[]; state: string }> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetchMailboxTreeOnce(accountId, opts.pageSize ?? maxInGet());
+    } catch (error) {
+      if (!(error instanceof MailboxListChangedError) || attempt >= MAILBOX_TREE_ATTEMPTS) throw error;
+    }
+  }
+}
+
+async function fetchMailboxTreeOnce(accountId: string, pageSize: number): Promise<{ list: Mailbox[]; state: string }> {
+  const mailboxes: Mailbox[] = [];
+  const seenIds = new Set<string>();
+  let position = 0;
+  let total: number | undefined;
+  let queryState: string | undefined;
+  let mailboxState: string | undefined;
+  const combined = jmapClient.getMaxCallsInRequest() > 1;
+  const incomplete = () => new Error('Failed to load the complete mailbox list');
+
+  let hasMorePages = true;
+  while (hasMorePages) {
+    const queryCall: JMAPMethodCall = ['Mailbox/query', {
+      accountId,
+      position,
+      limit: pageSize,
+      calculateTotal: position === 0,
+    }, 'query'];
+    const res = await jmapClient.request(combined ? [queryCall, ['Mailbox/get', {
+      accountId,
+      properties: MAILBOX_PROPERTIES,
+      '#ids': { resultOf: 'query', name: 'Mailbox/query', path: '/ids' },
+    }, 'get']] : [queryCall]);
+    const query = requireMethodResult(res, 'query', 'Mailbox/query');
+    const ids = query.ids as unknown;
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string') || typeof query.queryState !== 'string') {
+      throw incomplete();
+    }
+    // Result references can't cross requests: a single-call server gets the
+    // page's ids in a second request.
+    const got = combined
+      ? requireMethodResult(res, 'get', 'Mailbox/get')
+      : requireMethodResult(await jmapClient.request([['Mailbox/get', {
+        accountId, ids, properties: MAILBOX_PROPERTIES,
+      }, 'get']]), 'get', 'Mailbox/get');
+    const page = got.list as Mailbox[] | undefined;
+    if (!Array.isArray(page) || (got.notFound as unknown[] | undefined)?.length || page.length !== ids.length) {
+      throw incomplete();
+    }
+    if (queryState !== undefined && query.queryState !== queryState) throw new MailboxListChangedError();
+    const pageState = typeof got.state === 'string' ? got.state : undefined;
+    if (mailboxState !== undefined && pageState !== undefined && pageState !== mailboxState) {
+      throw new MailboxListChangedError();
+    }
+    queryState = query.queryState;
+    if (pageState !== undefined) mailboxState = pageState;
+    for (const id of ids as string[]) {
+      if (seenIds.has(id)) throw new Error('Mailbox/query returned duplicate ids');
+      seenIds.add(id);
+    }
+    mailboxes.push(...page);
+    if (typeof query.total === 'number') total = query.total;
+    position += ids.length;
+    hasMorePages = ids.length > 0 && (total === undefined || position < total);
+  }
+  if (total !== undefined && seenIds.size !== total) {
+    throw new Error(`Mailbox/query returned ${seenIds.size} of ${total} mailboxes`);
+  }
+  return { list: mailboxes, state: mailboxState ?? '' };
+}
+
 export async function getMailboxes(accountId?: string): Promise<Mailbox[]> {
   return (await getMailboxesWithState(accountId)).list;
 }
@@ -182,7 +282,12 @@ export async function getMailboxesWithState(
   const res = await jmapClient.request(
     [['Mailbox/get', { accountId, properties: MAILBOX_PROPERTIES }, '0']],
   );
-  const body = requireMethodResult(res, '0', 'Mailbox/get');
+  // Over the server's get limit the list is cut (0.16) or refused (1.0):
+  // read it in query pages instead (webmail #1502).
+  const first = res?.methodResponses?.find((r) => r[2] === '0');
+  const body = mailboxListCapped(first, maxInGet())
+    ? await fetchMailboxTree(accountId)
+    : requireMethodResult(res, '0', 'Mailbox/get');
   const list = ((body.list as Mailbox[]) ?? []).map((m) =>
     tagMailbox(m, accountId, jmapClient.getAccountName(accountId), isShared),
   );
@@ -194,7 +299,8 @@ export async function getMailboxesWithState(
  * into the sidebar next to the user's own. One request carrying a Mailbox/get
  * per account, chunked to the server's maxCallsInRequest. An account that
  * errors (revoked access, server hiccup) is skipped rather than sinking the
- * whole list.
+ * whole list. An account whose get hit the server's limit is read again in
+ * query pages.
  */
 export async function getSharedMailboxes(): Promise<Mailbox[]> {
   const accounts = jmapClient.getSharedMailAccounts();
@@ -211,10 +317,19 @@ export async function getSharedMailboxes(): Promise<Mailbox[]> {
         String(idx),
       ]),
     );
-    for (const [name, body, callId] of res.methodResponses) {
-      if (name !== 'Mailbox/get') continue;
+    for (const [name, response, callId] of res.methodResponses) {
       const acc = chunk[Number(callId)];
       if (!acc) continue;
+      let body = response as Record<string, any>;
+      if (mailboxListCapped([name, response], maxInGet())) {
+        try {
+          body = await fetchMailboxTree(acc.id);
+        } catch {
+          continue;
+        }
+      } else if (name !== 'Mailbox/get') {
+        continue;
+      }
       for (const m of (body.list as Mailbox[]) ?? []) {
         out.push(tagMailbox(m, acc.id, acc.name, true));
       }
@@ -1190,7 +1305,8 @@ export async function markAsSpam(
   ids: string[],
   junkMailboxId: string,
   accountIdOverride?: string,
-  opts?: { markRead?: boolean },
+  /** `keywords`: set as well, such as `$phishing` for a phishing report. */
+  opts?: { markRead?: boolean; keywords?: string[] },
 ): Promise<void> {
   if (ids.length === 0) return;
   const accountId = accountIdOverride ?? jmapClient.accountId;
@@ -1201,6 +1317,7 @@ export async function markAsSpam(
       [keywordPointer('$junk')]: true,
       [keywordPointer('$notjunk')]: null,
       ...(opts?.markRead ? { [keywordPointer('$seen')]: true } : {}),
+      ...Object.fromEntries((opts?.keywords ?? []).map((k) => [keywordPointer(k), true])),
     };
   }
   await emailSetBatched(accountId, { update });
@@ -1585,6 +1702,16 @@ export interface OutgoingEmail {
   requestReadReceipt?: boolean;
   /** Importance / X-Priority headers (webmail #970); normal writes none. */
   priority?: MessagePriority;
+  /** Tag keywords (`$label:<id>`) for the draft and the sent copy (webmail #1610). */
+  keywords?: string[];
+  /**
+   * Classification label headers as JMAP create properties (lib/classification-labels):
+   * SIO-Label, Sensitivity and the admin's extra header on a send, the
+   * X-Bulwark-Label marker on a draft.
+   */
+  labelHeaders?: Record<string, string>;
+  /** The send's label headers as raw lines, for a signed or encrypted message's MIME. */
+  labelHeaderLines?: string[];
   /**
    * SMTP MAIL FROM when it must differ from the header From - a catch-all
    * alias on an owned domain is sent through the identity's envelope while
@@ -1697,6 +1824,7 @@ function buildEmailCreate(email: OutgoingEmail): Record<string, unknown> {
 
   // Drafts carry it too, so a re-opened draft reads its priority back.
   Object.assign(emailCreate, messagePriorityHeaders(email.priority));
+  if (email.labelHeaders) Object.assign(emailCreate, email.labelHeaders);
 
   return emailCreate;
 }
@@ -1754,6 +1882,13 @@ export interface SendEmailOptions {
   requestDsn?: boolean;
   /** Refuse delivery over an unencrypted hop (RFC 8689 REQUIRETLS). */
   requireTls?: boolean;
+  /**
+   * A complete message already uploaded as a blob (a signed or encrypted
+   * PGP / S/MIME message, #58): it is added with Email/import instead of
+   * built with Email/set, and the envelope always names every recipient,
+   * since Bcc is not in its headers. The webmail's sendRawEmail.
+   */
+  rawBlobId?: string;
 }
 
 export async function sendEmail(
@@ -1767,15 +1902,23 @@ export async function sendEmail(
   opts?: SendEmailOptions,
 ): Promise<SendEmailResult> {
   const accountId = opts?.accountId ?? jmapClient.accountId;
-  const emailCreate = buildEmailCreate(email);
+  const raw = !!opts?.rawBlobId;
+  const emailCreate: Record<string, unknown> = raw ? { blobId: opts!.rawBlobId } : buildEmailCreate(email);
   const viaDrafts = !!opts?.draftsMailboxId;
   if (viaDrafts) {
     emailCreate.mailboxIds = { [opts!.draftsMailboxId!]: true };
-    emailCreate.keywords = { $seen: true, $draft: true };
+    emailCreate.keywords = { ...outgoingTagKeywordMap(email.keywords), $seen: true, $draft: true };
   } else {
+    // No Drafts folder: created in Sent, but still with `$draft` until the
+    // submission succeeds, so a copy whose submission was refused (with the
+    // answer lost) never passes for a sent message. The send queue takes a
+    // copy without `$draft` as proof the message went out (verdictFromCopies).
     emailCreate.mailboxIds = { [sentMailboxId]: true };
-    emailCreate.keywords = { $seen: true };
+    emailCreate.keywords = { ...outgoingTagKeywordMap(email.keywords), $seen: true, $draft: true };
   }
+  const createCall: [string, Record<string, unknown>, string] = raw
+    ? ['Email/import', { accountId, emails: { draft: emailCreate } }, '0']
+    : ['Email/set', { accountId, create: { draft: emailCreate } }, '0'];
 
   const submissionCreate: Record<string, unknown> = { emailId: '#draft', identityId };
   // For a deferred send the envelope must be set explicitly so the HOLDFOR
@@ -1791,7 +1934,7 @@ export async function sendEmail(
   );
   const hasMailFromParams = Object.keys(parameters.mailFrom).length > 0;
   const hasRcptToParams = Object.keys(parameters.rcptTo).length > 0;
-  if (hasMailFromParams || hasRcptToParams || email.envelopeMailFrom) {
+  if (hasMailFromParams || hasRcptToParams || email.envelopeMailFrom || raw) {
     const rcptTo = [...email.to, ...(email.cc ?? []), ...(email.bcc ?? [])]
       .map((r) => r.email.trim())
       .filter(Boolean)
@@ -1807,18 +1950,15 @@ export async function sendEmail(
     accountId,
     create: { 'sub-1': submissionCreate },
   };
-  if (viaDrafts) {
-    submissionArgs.onSuccessUpdateEmail = {
-      '#sub-1': {
-        mailboxIds: { [sentMailboxId]: true },
-        [keywordPointer('$draft')]: null,
-      },
-    };
-  }
+  submissionArgs.onSuccessUpdateEmail = {
+    '#sub-1': viaDrafts
+      ? { mailboxIds: { [sentMailboxId]: true }, [keywordPointer('$draft')]: null }
+      : { [keywordPointer('$draft')]: null },
+  };
 
   let res = await jmapClient.request(
     [
-      ['Email/set', { accountId, create: { draft: emailCreate } }, '0'],
+      createCall,
       ['EmailSubmission/set', submissionArgs, '1'],
       // Which recipients the server took. A refused one is lost without a
       // bounce while the create succeeds and files the message in Sent.
@@ -1830,7 +1970,7 @@ export async function sendEmail(
   // Stalwart 1.0 refuses a submission once the account holds `maxSubmissions`
   // records (overQuota). The message exists by then, so make room and submit
   // that copy once more instead of failing the send.
-  const copyCreated = res.methodResponses.find(([name, , callId]) => name === 'Email/set' && callId === '0');
+  const copyCreated = res.methodResponses.find(([name, , callId]) => (name === 'Email/set' || name === 'Email/import') && callId === '0');
   const copyId = (copyCreated?.[1] as { created?: Record<string, { id?: string }> } | undefined)?.created?.draft?.id;
   if (copyCreated && copyId && submissionCreateError(res, 'sub-1')?.type === 'overQuota') {
     await makeRoomForSubmission(accountId);
@@ -1871,7 +2011,7 @@ export async function sendEmail(
       failure = new Error((result as { description?: string }).description ?? 'Send failed');
       break;
     }
-    if (methodName === 'Email/set') {
+    if (methodName === 'Email/set' || methodName === 'Email/import') {
       const notCreated = (result as { notCreated?: Record<string, { description?: string; type?: string; properties?: string[] }> }).notCreated?.draft;
       if (notCreated) {
         const props = notCreated.properties?.length ? ` (properties: ${notCreated.properties.join(', ')})` : '';
@@ -2034,7 +2174,7 @@ export async function saveDraftVersion(
   const accountId = accountIdOverride ?? jmapClient.accountId;
   const emailCreate = buildEmailCreate(email);
   emailCreate.mailboxIds = { [draftsMailboxId]: true };
-  emailCreate.keywords = { $seen: true, $draft: true };
+  emailCreate.keywords = { ...outgoingTagKeywordMap(email.keywords), $seen: true, $draft: true };
   const res = await jmapClient.request([
     ['Email/set', { accountId, create: { draft: emailCreate } }, '0'],
     // `#draft` is the creation id (RFC 8620 §5.3). Stalwart 0.16 does not

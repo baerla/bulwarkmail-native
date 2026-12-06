@@ -403,6 +403,79 @@ describe('email-store', () => {
       expect(useEmailStore.getState().emails).toHaveLength(2);
     });
 
+    // A page asked for before a new search started landed in the new
+    // results, and the list kept showing it was loading (webmail fa7c58ca0).
+    it('drops a page whose search changed meanwhile and stops loading', async () => {
+      useEmailStore.setState({
+        currentMailboxId: 'mb-1',
+        emails: [{ id: 'e1' } as any],
+        totalEmails: 2,
+        loading: false,
+        searchQuery: '',
+      });
+      let answer!: (page: unknown) => void;
+      mockQueryEmailPage.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+
+      const loading = useEmailStore.getState().loadMoreEmails();
+      expect(useEmailStore.getState().loading).toBe(true);
+      useEmailStore.setState({ searchQuery: 'invoice', emails: [{ id: 'hit' } as any] });
+      answer({ ids: ['e2'], total: 2, list: [{ id: 'e2', subject: 'old page' }], threads: [] });
+      await loading;
+
+      expect(useEmailStore.getState().emails.map((e) => e.id)).toEqual(['hit']);
+      expect(useEmailStore.getState().loading).toBe(false);
+      useEmailStore.setState({ searchQuery: '' });
+    });
+
+    it("leaves the loading flag to a list load that took it over", async () => {
+      useEmailStore.setState({ currentMailboxId: 'mb-1', emails: [{ id: 'e1' } as any], totalEmails: 2, loading: false });
+      let answer!: (page: unknown) => void;
+      mockQueryEmailPage.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const loading = useEmailStore.getState().loadMoreEmails();
+      // The folder changes and its own load is still running.
+      let folderAnswer!: (page: unknown) => void;
+      mockQueryEmailPage.mockReturnValueOnce(new Promise((resolve) => { folderAnswer = resolve; }));
+      useEmailStore.setState({ currentMailboxId: 'mb-2' });
+      const refreshing = useEmailStore.getState().refreshEmails();
+      answer({ ids: ['e2'], total: 2, list: [{ id: 'e2' }], threads: [] });
+      await loading;
+      expect(useEmailStore.getState().loading).toBe(true);
+      folderAnswer({ ids: [], total: 0, list: [], threads: [] });
+      await refreshing.catch(() => undefined);
+      useEmailStore.setState({ currentMailboxId: 'mb-1', loading: false });
+    });
+
+    // A folder switch whose list load waits behind a running refresh: the
+    // old folder's page landing meanwhile cleared the new folder's spinner.
+    it('keeps the spinner of a folder switched to while an older page loads', async () => {
+      useEmailStore.setState({ currentMailboxId: 'mb-1', emails: [{ id: 'e1' } as any], totalEmails: 2, loading: false });
+      const answers: Record<string, (page: unknown) => void> = {};
+      mockQueryEmailPage.mockImplementation((mailboxId: string, opts: { position?: number }) => new Promise((resolve) => {
+        answers[`${mailboxId}@${opts?.position ?? 0}`] = resolve;
+      }));
+      // A refresh of the folder is under way and has given the flag back.
+      const refreshing = useEmailStore.getState().refreshEmails();
+      await vi.waitFor(() => expect(answers['mb-1@0']).toBeDefined());
+      useEmailStore.setState({ loading: false });
+      const more = useEmailStore.getState().loadMoreEmails();
+      await vi.waitFor(() => expect(answers['mb-1@1']).toBeDefined());
+
+      const switching = useEmailStore.getState().selectMailbox('mb-2');
+      expect(useEmailStore.getState().loading).toBe(true);
+      answers['mb-1@1']({ ids: ['e2'], total: 2, list: [{ id: 'e2' }], threads: [] });
+      await more;
+
+      expect(useEmailStore.getState().currentMailboxId).toBe('mb-2');
+      expect(useEmailStore.getState().loading).toBe(true);
+      answers['mb-1@0']({ ids: [], total: 0, list: [], threads: [] });
+      await refreshing.catch(() => undefined);
+      await vi.waitFor(() => expect(answers['mb-2@0']).toBeDefined());
+      answers['mb-2@0']({ ids: [], total: 0, list: [], threads: [] });
+      await switching.catch(() => undefined);
+      await vi.waitFor(() => expect(useEmailStore.getState().loading).toBe(false));
+      useEmailStore.setState({ currentMailboxId: 'mb-1', loading: false });
+    });
+
     // #1364: a server that sends no `total` must not stop the list after
     // its first page; full pages keep it going, a short one ends it.
     it('keeps paging while full pages come back without a total', async () => {
@@ -1510,6 +1583,59 @@ describe('email-store', () => {
       await vi.waitFor(() => expect(useEmailStore.getState().threadCounts).toEqual({ t1: 3, t2: 2 }));
       expect(mockGetThreads).toHaveBeenCalledWith(['t2'], undefined);
       expect(mockQueryEmailPage).not.toHaveBeenCalled();
+    });
+
+    it('reads every row\'s thread size again when mail outside the rows came or went', async () => {
+      // A reply draft discarded in Drafts: Inbox's rows didn't change, but
+      // the conversation of one of them got smaller (thread count 2 stayed).
+      const mockGetEmailChanges = emailApi.getEmailChanges as ReturnType<typeof vi.fn>;
+      const rows = page.list as any[];
+      useEmailStore.setState({
+        currentMailboxId: 'mb-1',
+        emails: rows,
+        totalEmails: 2,
+        queryState: 'q-1',
+        emailStates: { 'mb-1': 'em-1' },
+        threadCounts: { t1: 2, t2: 1 },
+        mailboxSnapshots: { 'mb-1': { emails: rows, total: 2, queryState: 'q-1' } },
+      });
+      mockGetEmailQueryChanges.mockResolvedValue({
+        oldQueryState: 'q-1', newQueryState: 'q-2', total: 2, removed: [], added: [],
+      });
+      mockGetEmailChanges.mockResolvedValue({
+        oldState: 'em-1', newState: 'em-2', hasMoreChanges: false, created: [], updated: [], destroyed: ['draft1'],
+      });
+      mockGetThreads.mockResolvedValueOnce([{ id: 't1', emailIds: ['e1'] }, { id: 't2', emailIds: ['e2'] }]);
+
+      await useEmailStore.getState().refreshEmails();
+
+      await vi.waitFor(() => expect(useEmailStore.getState().threadCounts).toEqual({ t1: 1, t2: 1 }));
+      expect(mockGetThreads).toHaveBeenCalledWith(['t1', 't2'], undefined);
+    });
+
+    it('asks for no thread sizes it has when only rows on screen changed', async () => {
+      const mockGetEmailChanges = emailApi.getEmailChanges as ReturnType<typeof vi.fn>;
+      const rows = page.list as any[];
+      useEmailStore.setState({
+        currentMailboxId: 'mb-1',
+        emails: rows,
+        totalEmails: 2,
+        queryState: 'q-1',
+        emailStates: { 'mb-1': 'em-1' },
+        threadCounts: { t1: 2, t2: 1 },
+        mailboxSnapshots: { 'mb-1': { emails: rows, total: 2, queryState: 'q-1' } },
+      });
+      mockGetEmailQueryChanges.mockResolvedValue({
+        oldQueryState: 'q-1', newQueryState: 'q-2', total: 2, removed: [], added: [],
+      });
+      mockGetEmailChanges.mockResolvedValue({
+        oldState: 'em-1', newState: 'em-2', hasMoreChanges: false, created: [], updated: ['e1'], destroyed: [],
+      });
+      mockGetEmailsWithState.mockResolvedValue({ list: [rows[0]], state: 'em-2' });
+
+      await useEmailStore.getState().refreshEmails();
+
+      expect(mockGetThreads).not.toHaveBeenCalled();
     });
 
     it('drops the thread sizes when another folder opens', async () => {

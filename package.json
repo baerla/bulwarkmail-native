@@ -1,6 +1,6 @@
 {
   "name": "bulwark-mobile",
-  "version": "0.1.88",
+  "version": "0.1.97",
   "license": "AGPL-3.0-only",
   "main": "index.ts",
   "scripts": {
@@ -47,16 +47,22 @@
     "jszip": "^3.10.2",
     "openpgp": "^6.3.2",
     "pkijs": "^3.4.3",
-    "postal-mime": "^4.2.0",
+    "postal-mime": "^4.2.1",
     "pvtsutils": "^1.3.6",
     "react": "19.3.0",
     "react-native": "0.88.0",
     "react-native-android-widget": "0.22.1",
-    "react-native-safe-area-context": "~5.10.1",
+    "react-native-gesture-handler": "^2.33.1",
+    "react-native-nitro-modules": "^0.37.2",
+    "react-native-quick-base64": "^3.0.1",
+    "react-native-quick-crypto": "^1.1.9",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "^5.11.1",
     "react-native-screens": "~4.30.0",
     "react-native-sse": "^1.2.1",
     "react-native-svg": "15.16.0",
     "react-native-webview": "14.0.1",
+    "react-native-worklets": "0.13.0",
     "webcrypto-liner": "^1.4.3",
     "zustand": "^5.0.16"
   },
@@ -66,5 +72,14 @@
     "typescript": "~6.0.3",
     "vitest": "^5.0.5"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-file-system"
+        ]
+      }
+    }
+  }
 }

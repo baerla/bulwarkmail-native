@@ -23,6 +23,9 @@ describe('settings-store', () => {
       expect(s.autoSelectReplyIdentity).toBe(false);
       expect(s.replyIdentityMatch).toBe('domain');
       expect(s.showBirthdayCalendar).toBe(false);
+      // Webmail 1.21: tasks are on by default.
+      expect(s.enableCalendarTasks).toBe(true);
+      expect(s.showTasksOnCalendar).toBe(true);
       expect(s.attachmentReminderKeywords).toContain('anhang');
       expect(s.attachmentReminderKeywords).toContain('添付');
     });
@@ -36,6 +39,16 @@ describe('settings-store', () => {
   });
 
   describe('mergeWithDefaults', () => {
+    it('keeps a chosen theme and the trusted senders book choice across a restart', () => {
+      // Both default to null, so there is no default shape to compare with.
+      const out = mergeWithDefaults({ activeThemeId: 'builtin-nord', trustedSendersAddressBook: false } as never);
+      expect(out.activeThemeId).toBe('builtin-nord');
+      expect(out.trustedSendersAddressBook).toBe(false);
+      const bad = mergeWithDefaults({ activeThemeId: 7, trustedSendersAddressBook: 'yes' } as never);
+      expect(bad.activeThemeId).toBeNull();
+      expect(bad.trustedSendersAddressBook).toBeNull();
+    });
+
     it('rejects values outside the allowed set', () => {
       const out = mergeWithDefaults({
         density: 'x' as never,
@@ -46,7 +59,7 @@ describe('settings-store', () => {
       });
       expect(out.density).toBe('regular');
       expect(out.swipeLeftAction).toBe('archive');
-      expect(out.sendDelaySeconds).toBe(0);
+      expect(out.sendDelaySeconds).toBe(5);
       expect(out.emailsPerPage).toBe(25);
       expect(out.theme).toBe('dark');
     });
@@ -85,17 +98,34 @@ describe('settings-store', () => {
   });
 
   describe('export / import', () => {
+    it('keeps the theme and the trusted senders book choice when a file is imported', () => {
+      // The import runs the whole state through mergeWithDefaults, also for keys the file doesn't have.
+      const store = useSettingsStore.getState();
+      store.updateSetting('activeThemeId', 'builtin-nord');
+      store.updateSetting('trustedSendersAddressBook', true);
+      expect(store.importSettings(JSON.stringify({ showPreview: false }))).toBe(true);
+      expect(useSettingsStore.getState()).toMatchObject({
+        showPreview: false, activeThemeId: 'builtin-nord', trustedSendersAddressBook: true,
+      });
+      // And a file that carries them brings them in.
+      expect(store.importSettings(JSON.stringify({ activeThemeId: 'builtin-solarized', trustedSendersAddressBook: false }))).toBe(true);
+      expect(useSettingsStore.getState()).toMatchObject({ activeThemeId: 'builtin-solarized', trustedSendersAddressBook: false });
+    });
+
     it('renames keys to the webmail names and drops device-local keys', () => {
       const shape = toExportShape({
         ...useSettingsStore.getState(),
         calendarFirstDayOfWeek: 0,
         emailExportTemplate: 'x',
         swipeMode: 'reveal',
+        readingPane: 'off',
       } as never);
       expect(shape.firstDayOfWeek).toBe(0);
       expect(shape.emailDownloadTemplate).toBe('x');
       expect(shape).not.toHaveProperty('calendarFirstDayOfWeek');
       expect(shape).not.toHaveProperty('swipeMode');
+      // The reading pane is a choice per device (a foldable, a tablet), #93.
+      expect(shape).not.toHaveProperty('readingPane');
       expect(shape).not.toHaveProperty('offlineCacheDays');
     });
 
@@ -112,7 +142,7 @@ describe('settings-store', () => {
       const s = useSettingsStore.getState();
       expect(s.calendarFirstDayOfWeek).toBe(0);
       expect(s.density).toBe('compact');
-      expect(s.sendDelaySeconds).toBe(0);
+      expect(s.sendDelaySeconds).toBe(5);
       expect(s.swipeMode).toBe('instant');
     });
 

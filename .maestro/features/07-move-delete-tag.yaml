@@ -7,7 +7,7 @@ tags:
 ---
 - runFlow: ../subflows/signed-in.yaml
 
-# Move via More → Move to...
+# Move via More → Move to
 - runFlow:
     file: ../subflows/open-message.yaml
     env:
@@ -17,9 +17,11 @@ tags:
     visible: "More actions"
     timeout: 10000
 - takeScreenshot: actions-01-more
-- tapOn: "Move to..."
+# Both the menu row and the sheet title read "Move to" (webmail catalog),
+# so wait for the folder list instead of the title.
+- tapOn: "Move to"
 - extendedWaitUntil:
-    visible: "Move to..."
+    visible: "Projects"
     timeout: 10000
 - tapOn:
     text: "Projects"
@@ -72,19 +74,31 @@ tags:
     timeout: 10000
 - takeScreenshot: actions-04-selected
 # Star (or Unstar, when an earlier run left it starred), then toggle back.
-- tapOn: "Star|Unstar"
-# A bulk action ends selection mode by itself.
+# On a tablet the list column is narrow and Star sits in the More menu.
 - runFlow:
     when:
-      visible: "Clear selection"
+      notVisible: "Star|Unstar"
     commands:
-      - tapOn: "Clear selection"
+      - tapOn: "More actions.*"
+- tapOn: "Star|Unstar"
+# A bulk action ends selection mode by itself once the server has the
+# change, so the bar stays up for a moment: wait for it to go rather than
+# tap Clear selection (the tap can land after the bar is gone).
+- extendedWaitUntil:
+    notVisible: "Clear selection"
+    timeout: 15000
 - longPressOn:
     id: email-row
     text: ".*Grüße aus München.*"
-- tapOn: "Unstar|Star"
+- extendedWaitUntil:
+    visible: "Clear selection"
+    timeout: 10000
 - runFlow:
     when:
-      visible: "Clear selection"
+      notVisible: "Unstar|Star"
     commands:
-      - tapOn: "Clear selection"
+      - tapOn: "More actions.*"
+- tapOn: "Unstar|Star"
+- extendedWaitUntil:
+    notVisible: "Clear selection"
+    timeout: 15000

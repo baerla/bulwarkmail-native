@@ -3,7 +3,10 @@
     "after": "Na",
     "before": "Voor",
     "no_attachment": "Zonder bijlage",
-    "not_starred": "Zonder ster"
+    "not_starred": "Zonder ster",
+    "advanced_filters_count": "{name}, {count} actief",
+    "larger_than_kb": "Groter dan {size} KB",
+    "smaller_than_kb": "Kleiner dan {size} KB"
   },
   "calendar": {
     "alerts": {
@@ -26,7 +29,8 @@
       "copy_link_short": "Link",
       "export_ics_short": ".ics",
       "nothing_planned": "Niets gepland. Tik om aan te maken.",
-      "tap_to_create": "Tik op + om er een te maken"
+      "tap_to_create": "Tik op + om er een te maken",
+      "copy_title_short": "Titel"
     },
     "fab": {
       "event": "Afspraak",
@@ -40,7 +44,7 @@
     "import": {
       "file_too_large_max": "Dat bestand is te groot (max. {size} MB).",
       "imported_count": "{count, plural, one {# evenement geïmporteerd.} other {# evenementen geïmporteerd.}}",
-      "no_calendar": "Maak een agenda aan voordat u evenementen importeert.",
+      "no_calendar": "Maak een agenda aan voordat je evenementen importeert.",
       "no_calendar_title": "Geen agenda",
       "picker_error": "Kon de bestandskiezer niet openen",
       "picker_unavailable": "De bestandskiezer is niet geïnstalleerd in deze build. Bouw de app opnieuw om importeren mogelijk te maken.",
@@ -54,7 +58,7 @@
       "add_error": "Kon het evenement niet toevoegen",
       "add_to_calendar": "Toevoegen aan agenda",
       "added": "Toegevoegd aan agenda",
-      "already_in_calendar": "Staat al in uw agenda",
+      "already_in_calendar": "Staat al in je agenda",
       "cancelled": "Dit evenement is geannuleerd",
       "decline": "Nee",
       "join_video": "Deelnemen aan videogesprek",
@@ -62,7 +66,7 @@
       "organizer": "Organisator",
       "reading": "Uitnodiging lezen…",
       "reply": "Een deelnemer heeft op deze uitnodiging gereageerd",
-      "response_error": "Kon uw reactie niet verzenden",
+      "response_error": "Kon je reactie niet verzenden",
       "response_sent": "Reactie verzonden",
       "tentative": "Misschien",
       "title": "Agenda-uitnodiging",
@@ -70,7 +74,11 @@
       "trust_authentication_missing": "De afzender kon niet worden geverifieerd.",
       "trust_sender_mismatch": "De afzender is niet de organisator van het evenement.",
       "trust_sender_mismatch_unverified": "De afzender komt niet overeen met de organisator en het bericht is niet geauthenticeerd.",
-      "trust_verified": "Afzender geverifieerd"
+      "trust_verified": "Afzender geverifieerd",
+      "cancel_outdated": "Je agenda bevat een nieuwere versie van dit evenement dan deze annulering.",
+      "remove_error": "Kan het evenement niet verwijderen",
+      "remove_from_calendar": "Uit agenda verwijderen",
+      "removed_from_calendar": "Uit je agenda verwijderd."
     },
     "management": {
       "clear_confirm": "Alles verwijderen",
@@ -80,7 +88,12 @@
       "delete_title": "Agenda verwijderen?",
       "description_placeholder": "Optioneel",
       "edit_calendar": "Agenda bewerken",
-      "new_calendar": "Nieuwe agenda"
+      "new_calendar": "Nieuwe agenda",
+      "color_invalid": "Voer een kleur in als zes hexadecimale cijfers, met of zonder #, zoals #3b82f6.",
+      "custom_color": "Eigen kleur (hex)",
+      "description_field": "Beschrijving",
+      "fewer_colors": "Minder kleuren",
+      "more_colors": "Meer kleuren"
     },
     "notifications": {
       "channel_name": "Agendaherinneringen",
@@ -91,7 +104,9 @@
     },
     "occurrence_not_found_again": "De wijziging is niet opgeslagen: de herhaling kon niet opnieuw op de server worden gevonden. Probeer het opnieuw.",
     "participants": {
-      "limit_warning": "Meer dan {max, plural, one {# deelnemer} other {# deelnemers}}, de organisator meegeteld: de server kan weigeren dit evenement op te slaan. Een beheerder kan de limiet verhogen."
+      "limit_warning": "Meer dan {max, plural, one {# deelnemer} other {# deelnemers}}, de organisator meegeteld: de server kan weigeren dit evenement op te slaan. Een beheerder kan de limiet verhogen.",
+      "group_members": "{count, plural, one {# lid} other {# leden}}",
+      "remove_named": "{name} verwijderen"
     },
     "recurrence": {
       "editor_occurrences_count": "{count, plural, one {herhaling} other {herhalingen}}",
@@ -103,13 +118,13 @@
       "until_date": "Tot {date}"
     },
     "settings": {
-      "device_sync_desc": "Toon uw agenda's in de Agenda-app en andere apps op dit apparaat. Wijzigingen worden in beide richtingen gesynchroniseerd.",
+      "device_sync_desc": "Toon je agenda's in de Agenda-app en andere apps op dit apparaat. Wijzigingen worden in beide richtingen gesynchroniseerd.",
       "device_sync_title": "Synchroniseren met dit apparaat",
       "show_week_numbers_mobile_desc": "Weeknummers weergeven in de maandweergave.",
       "time_zone": "Tijdzone",
       "time_zone_auto": "Tijdzone van apparaat",
       "time_zone_auto_zone": "Tijdzone van apparaat ({zone})",
-      "time_zone_desc": "Tijdzone voor nieuwe afspraken en voor het weergeven van de agenda. \"Tijdzone van apparaat\" volgt de telefoon."
+      "time_zone_desc": "Tijdzone voor nieuwe afspraken en voor het weergeven van de agenda. \"Tijdzone van apparaat\" volgt dit apparaat."
     },
     "share": {
       "add_people": "Personen toevoegen",
@@ -127,7 +142,10 @@
       "not_a_feed": "Die URL leverde geen iCalendar-feed op",
       "not_synced": "Nog niet gesynchroniseerd",
       "url_scheme_invalid": "De URL moet beginnen met https://, http://, webcal:// of webcals://",
-      "your_subscriptions": "Uw abonnementen"
+      "your_subscriptions": "Je abonnementen",
+      "account_changed": "Het account is gewijzigd terwijl het abonnement werd gesynchroniseerd. Het wordt opnieuw gesynchroniseerd in zijn eigen account.",
+      "feed_truncated": "De feed werd afgebroken voor het einde. Er is niets gewijzigd.",
+      "mass_removal": "De feed liet in één keer {count} van de {total} evenementen weg. Ze zijn bewaard voor het geval de feed defect is."
     },
     "tasks": {
       "add_placeholder": "Taak toevoegen…",
@@ -136,15 +154,26 @@
       "delete_error": "Taak verwijderen mislukt",
       "not_found": "Deze taak is niet meer beschikbaar.",
       "save_error": "Taak opslaan mislukt",
-      "update_error": "Taak bijwerken mislukt"
+      "update_error": "Taak bijwerken mislukt",
+      "delete_confirm": "Deze taak verwijderen?",
+      "mark_occurrence_done": "Deze dag markeren als klaar",
+      "mark_occurrence_open": "Deze dag markeren als niet klaar",
+      "open_task": "Taak openen"
     },
     "views": {
       "schedule": "Planning",
-      "three_days": "3 dagen"
+      "three_days": "3 dagen",
+      "n_days": "{count, plural, one {# dag} other {# dagen}}"
     },
     "detail": {
-      "delete_confirm": "Dit evenement verwijderen?"
-    }
+      "delete_confirm": "Dit evenement verwijderen?",
+      "location_hint": "Opent de locatie; lang indrukken om te kopiëren"
+    },
+    "a11y": {
+      "event_count": "{count, plural, one {# evenement} other {# evenementen}}"
+    },
+    "account_changed": "Het account is gewijzigd terwijl de agenda werd geladen of opgeslagen.",
+    "change_month_named": "{month}, maand wijzigen"
   },
   "common": {
     "add": "Toevoegen",
@@ -160,6 +189,9 @@
     "retry": "Opnieuw proberen",
     "undo": "Ongedaan maken",
     "update": "Bijwerken"
+  },
+  "compose_send": {
+    "warning_external": "{count, plural, one {Eén ontvanger valt} other {# ontvangers vallen}} buiten je organisatie:"
   },
   "contacts": {
     "address_books": {
@@ -254,8 +286,12 @@
       "import_count": "{count} importeren",
       "into_address_book": "Importeren in adresboek",
       "into_named": "Importeren in {name}",
-      "no_address_book": "Maak een adresboek aan voordat u contacten importeert.",
-      "picker_failed": "Kon de bestandskiezer niet openen"
+      "no_address_book": "Maak een adresboek aan voordat je contacten importeert.",
+      "picker_failed": "Kon de bestandskiezer niet openen",
+      "replaces": "Vervangt {name}",
+      "unnamed": "Naamloos contact",
+      "update_existing": "Bestaande bijwerken",
+      "updated_count": "{count, plural, one {# contact bestond al en is bijgewerkt.} other {# contacten bestonden al en zijn bijgewerkt.}}"
     },
     "no_tags_hint": "Nog geen categorieën. Typ er hierboven een.",
     "picker": {
@@ -265,32 +301,43 @@
     "rename_tag_hint_mobile": "Druk lang op een categorie om deze te hernoemen",
     "tag_name_placeholder": "Naam nieuwe categorie",
     "unnamed": "Naamloos",
-    "delete_confirm_title": "Contact verwijderen"
+    "delete_confirm_title": "Contact verwijderen",
+    "directory": {
+      "restricted_hint": "Je mailserver toont alleen de accounts waarmee je al werkt, zoals je groepen en de mensen die iets met je delen.",
+      "restricted_queries_off": "Je mailserver toont alleen de accounts waarmee je al werkt, zoals je groepen en de mensen die iets met je delen. Een beheerder kan adresboekzoekopdrachten inschakelen om iedereen te tonen."
+    }
   },
   "context_menu": {
     "color_tag": "Label",
-    "remove_color": "Label verwijderen"
+    "remove_color": "Label verwijderen",
+    "emails_selected": "{count, plural, one {# e-mail geselecteerd} other {# e-mails geselecteerd}}",
+    "rules": {
+      "login_changed": "Je hebt van account gewisseld, dus de regel is niet opgeslagen"
+    }
   },
   "device_sync": {
-    "auth_problem_text": "De server accepteert de aanmelding van {account} niet meer, dus de contacten en agenda's van dit account op dit apparaat worden niet meer gesynchroniseerd. Meld u opnieuw aan om verder te gaan. Wijzigingen op dit apparaat blijven behouden.",
-    "auth_problem_title": "Meld u opnieuw aan om te blijven synchroniseren",
+    "auth_problem_text": "De server accepteert de aanmelding van {account} niet meer, dus de contacten en agenda's van dit account op dit apparaat worden niet meer gesynchroniseerd. Meld je opnieuw aan om verder te gaan. Wijzigingen op dit apparaat blijven behouden.",
+    "auth_problem_title": "Meld je opnieuw aan om te blijven synchroniseren",
     "problem_channel": "Synchronisatieproblemen",
     "sign_out_anyway": "Afmelden",
-    "sign_out_pending_message": "{count, plural, one {# wijziging op dit apparaat heeft de server niet bereikt. Die gaat verloren als u zich nu afmeldt.} other {# wijzigingen op dit apparaat hebben de server niet bereikt. Die gaan verloren als u zich nu afmeldt.}}",
+    "sign_out_pending_message": "{count, plural, one {# wijziging op dit apparaat heeft de server niet bereikt. Die gaat verloren als je je nu afmeldt.} other {# wijzigingen op dit apparaat hebben de server niet bereikt. Die gaan verloren als je je nu afmeldt.}}",
     "sign_out_pending_title": "Toch afmelden?",
-    "sign_out_unknown_message": "Wijzigingen op dit apparaat hebben de server mogelijk niet bereikt. Ze gaan verloren als u zich nu afmeldt.",
-    "signed_out_text": "{account} is afgemeld, dus de contacten en agenda's van dit account op dit apparaat worden niet meer gesynchroniseerd. Meld u opnieuw aan om verder te gaan. Wijzigingen op dit apparaat blijven behouden.",
-    "signed_out_title": "Meld u aan om te blijven synchroniseren",
+    "sign_out_unknown_message": "Wijzigingen op dit apparaat hebben de server mogelijk niet bereikt. Ze gaan verloren als je je nu afmeldt.",
+    "signed_out_text": "{account} is afgemeld, dus de contacten en agenda's van dit account op dit apparaat worden niet meer gesynchroniseerd. Meld je opnieuw aan om verder te gaan. Wijzigingen op dit apparaat blijven behouden.",
+    "signed_out_title": "Meld je aan om te blijven synchroniseren",
     "signing_out": "Gesynchroniseerde contacten en agenda's worden van dit apparaat verwijderd…"
   },
   "email_composer": {
+    "attach_bulwark_files": "Bulwark-bestanden",
     "attach_camera": "Camera",
-    "attachment_reminder_body": "Uw bericht vermeldt \"{keyword}\" maar er is geen bestand bijgevoegd. Toch verzenden?",
+    "attach_gallery": "Galerij",
+    "attach_this_device": "Dit apparaat",
+    "attachment_reminder_body": "Je bericht vermeldt \"{keyword}\" maar er is geen bestand bijgevoegd. Toch verzenden?",
     "attachment_reminder_title": "Bijlage vergeten?",
     "attachments_too_large_total": "De bijlagen zouden de {max} overschrijden die deze server per bericht toestaat.",
-    "editor_unavailable": "Kon de inhoud van het bericht niet lezen. Kopieer uw tekst en sluit en open daarna het opstelvenster opnieuw.",
+    "editor_unavailable": "Kon de inhoud van het bericht niet lezen. Kopieer je tekst en sluit en open daarna het opstelvenster opnieuw.",
     "files_picker": {
-      "attach": "{count, plural, =0 {Bijvoegen} one {1 bestand bijvoegen} other {# bestanden bijvoegen}}",
+      "attach": "{count, plural, =0 {Bijvoegen} one {# bestand bijvoegen} other {# bestanden bijvoegen}}",
       "empty_folder": "Deze map is leeg",
       "load_failed": "Je bestanden konden niet worden geladen"
     },
@@ -336,7 +383,7 @@
     "remove_attachment": "Bijlage verwijderen",
     "save_draft": "Concept opslaan",
     "save_failed_no_drafts": "Er is geen map Concepten om dit concept in op te slaan.",
-    "save_failed_no_identity": "Uw afzenderidentiteiten konden niet worden geladen, dus dit concept kan niet worden opgeslagen. Controleer uw verbinding of kopieer uw tekst voordat u sluit.",
+    "save_failed_no_identity": "Je afzenderidentiteiten konden niet worden geladen, dus dit concept kan niet worden opgeslagen. Controleer je verbinding of kopieer je tekst voordat je sluit.",
     "schedule_custom": "Datum en tijd kiezen…",
     "schedule_in_1h": "Over 1 uur",
     "schedule_in_3h": "Over 3 uur",
@@ -348,20 +395,51 @@
     "schedule_too_late_title": "Te ver vooruit",
     "schedule_unsupported_body": "Deze mailserver ondersteunt gepland verzenden niet.",
     "schedule_unsupported_title": "Plannen niet beschikbaar",
-    "scheduled_body": "Uw bericht wordt verzonden op {time}.",
+    "scheduled_body": "Je bericht wordt verzonden op {time}.",
     "scheduled_title": "Gepland",
     "send_now": "Nu verzenden",
-    "send_timeout_body": "Het bericht is mogelijk al verzonden. Controleer uw map Verzonden voordat u het opnieuw verstuurt.",
+    "send_timeout_body": "Het bericht is mogelijk al verzonden. Controleer je map Verzonden voordat je het opnieuw verstuurt.",
     "send_timeout_title": "Geen antwoord van de server",
     "submission_limit": "De server weigerde het bericht te verzenden omdat een limiet is bereikt: {reason}",
-    "submission_quota": "De server bewaart te veel records van verzonden berichten voor dit account. Bulwark heeft verwijderd wat kon; blijft dit gebeuren, vraag uw beheerder dan de limiet voor e-mailverzendingen te verhogen.",
+    "submission_quota": "De server bewaart te veel records van verzonden berichten voor dit account. Bulwark heeft verwijderd wat kon; blijft dit gebeuren, vraag je beheerder dan de limiet voor e-mailverzendingen te verhogen.",
     "undo_send_label": "Verzenden over {seconds} s…",
     "upload_failed_short": "Uploaden mislukt",
     "uploading": "Uploaden...",
     "uploading_pct": "Uploaden {pct}%",
     "validation": {
       "subject_required": "Voeg een onderwerp toe"
-    }
+    },
+    "format_plain_text": "Overschakelen naar platte tekst",
+    "format_rich_text": "Overschakelen naar opgemaakte tekst (HTML)",
+    "login_switched_attach_body": "Je bent dit bericht begonnen in {account}. Ga terug naar dat account om bestanden toe te voegen.",
+    "login_switched_body": "Je bent dit bericht begonnen in {account}. Ga terug naar dat account om het te verzenden.",
+    "login_switched_save_body": "Je bent dit bericht begonnen in {account}. Ga terug naar dat account om het op te slaan.",
+    "login_switched_title": "Account gewisseld",
+    "option_encrypt": "Versleutelen",
+    "option_encrypt_hint": "Alleen de ontvangers (en jij) kunnen het lezen; elke ontvanger heeft een sleutel nodig",
+    "option_security": "Ondertekening en versleuteling",
+    "option_sign": "Ondertekenen",
+    "option_sign_pgp_hint": "Een OpenPGP-handtekening met je sleutel toevoegen",
+    "option_sign_smime_hint": "Een S/MIME-handtekening met je certificaat toevoegen",
+    "request_read_receipt": "Leesbevestiging vragen",
+    "secure_failed_title": "Kan niet ondertekenen of versleutelen",
+    "secure_missing_keys": "Geen sleutel voor {recipients}. Importeer er een onder Instellingen → Versleuteling.",
+    "secure_no_key": "Er staat geen sleutel voor {email} op dit apparaat. Importeer er een onder Instellingen → Versleuteling.",
+    "secure_offline": "Ondertekende of versleutelde berichten kunnen niet in Postvak UIT wachten. Verzend het wanneer je online bent.",
+    "secure_unlock_reason": "Je sleutel ondertekent dit bericht.",
+    "send_unconfirmed_body": "De server heeft het verzenden niet bevestigd. Controleer je map Verzonden voordat je opnieuw verzendt. Je concept is bewaard.",
+    "send_unconfirmed_title": "Verzenden niet bevestigd",
+    "toolbar": {
+      "insert_image": "Afbeelding invoegen"
+    },
+    "undo_send_other_login": "Dit bericht is verzonden vanuit een ander account",
+    "undo_send_other_login_body": "Ga terug naar {account} om het ongedaan te maken of nu te verzenden. Het gaat de deur uit wanneer de vertraging voorbij is.",
+    "upload_login_switched": "Niet geüpload: er is van account gewisseld",
+    "use_template": "Sjabloon",
+    "draft_kept_title": "Opgeslagen op dit apparaat",
+    "draft_kept_body": "Het gaat naar Concepten zodra je weer bent ingelogd en online bent.",
+    "rescued_draft_title": "Opgeslagen in Concepten",
+    "rescued_draft_body": "Een bericht dat je schreef, kon eerder niet worden opgeslagen. Het staat nu in Concepten."
   },
   "email_list": {
     "cross_account_move_offline": "Verplaatsen tussen accounts vereist een verbinding",
@@ -388,13 +466,13 @@
     "no_emails_in": "Geen e-mails in {folder}",
     "no_junk_folder": "Kon geen map Spam/Ongewenst vinden op de server.",
     "no_mailboxes": "Geen mappen gevonden",
-    "no_mailboxes_hint": "Controleer of uw JMAP-account e-mailfunctionaliteit heeft.",
+    "no_mailboxes_hint": "Controleer of je JMAP-account e-mailfunctionaliteit heeft.",
     "no_tags_defined": "Geen labels gedefinieerd. Voeg labels toe in Instellingen.",
-    "no_trash_folder": "Kon geen map Prullenbak vinden op de server. Controleer uw mapconfiguratie.",
+    "no_trash_folder": "Kon geen map Prullenbak vinden op de server. Controleer je mapconfiguratie.",
     "offline_nothing_cached": "Geen verbinding. Er wordt niets weergegeven omdat er nog geen e-mail in de cache staat.",
     "open_draft_failed": "Kon het concept niet openen.",
     "outbox_discard": "Verwijderen",
-    "outbox_failed": "{count} wijzigingen konden niet op de server worden opgeslagen.",
+    "outbox_failed": "{count, plural, one {# wijziging kon niet op de server worden opgeslagen.} other {# wijzigingen konden niet op de server worden opgeslagen.}}",
     "recent_searches": "Recente zoekopdrachten",
     "remove_filter": "Filter {label} verwijderen",
     "scope_all_folders": "Alle mappen",
@@ -420,6 +498,7 @@
       "open": "Openen",
       "preview": "Voorbeeld",
       "save": "Opslaan",
+      "save_as": "Opslaan als…",
       "share": "Delen"
     },
     "attachment_failed": "Kon bijlage niet openen",
@@ -448,6 +527,7 @@
     },
     "export_failed": "Exporteren mislukt",
     "forwarded": "Doorgestuurd",
+    "import_email": ".eml of .zip importeren",
     "load_failed": "E-mail laden mislukt",
     "preview": {
       "open_external": "Openen in app",
@@ -488,7 +568,15 @@
     },
     "view_dark_mode": "Weergeven in donkere modus",
     "view_light_mode": "Weergeven in lichte modus",
-    "not_spam_short": "Geen spam"
+    "not_spam_short": "Geen spam",
+    "quick_reply_login_switched": "Dit bericht staat in een ander account. Ga terug naar dat account om te antwoorden.",
+    "quick_reply_unconfirmed": "De server heeft het verzenden niet bevestigd. Controleer je map Verzonden voordat je opnieuw verzendt.",
+    "spam_short": "Spam",
+    "package_handoff": {
+      "title": "App-pakket uit een e-mail",
+      "message": "'{name}' is een Android-app-pakket. Een app die vanuit een e-mail wordt geïnstalleerd, kan dit apparaat overnemen. Ga alleen door als je dit bestand verwachtte.",
+      "continue": "Doorgaan"
+    }
   },
   "files": {
     "delete_cascade_hint": "Mappen worden samen met alles erin verwijderd. Dit kan niet ongedaan worden gemaakt.",
@@ -496,7 +584,7 @@
     "delete_items_title": "{count, plural, one {# item verwijderen?} other {# items verwijderen?}}",
     "done": "Klaar",
     "download_failed_status": "Downloaden mislukt (HTTP {status})",
-    "error_forbidden": "U hebt hier geen toestemming voor.",
+    "error_forbidden": "Je hebt hier geen toestemming voor.",
     "error_invalid_name": "De server accepteert deze naam niet.",
     "error_over_quota": "Het maximumaantal bestanden of mappen is bereikt. Verwijder er enkele en probeer het opnieuw.",
     "error_too_deep": "Mappen kunnen niet zo diep worden genest.",
@@ -514,7 +602,7 @@
     "share_empty": "Nog met niemand gedeeld",
     "share_error": "Delen kon niet worden bijgewerkt",
     "share_file_error": "Kon het bestand niet delen",
-    "share_folder_hint": "Als u een map deelt, deelt u alles wat erin staat.",
+    "share_folder_hint": "Als je een map deelt, deel je alles wat erin staat.",
     "share_no_matches": "Geen overeenkomsten",
     "share_no_users": "Geen andere gebruikers gevonden",
     "share_remove": "Toegang intrekken",
@@ -524,14 +612,36 @@
     "shared_with": "Gedeeld met",
     "sharing_access": "Delen en toegang",
     "symlink": "Symbolische koppeling",
-    "upload_failed": "{count, plural, one {1 bestand kon niet worden geüpload} other {# bestanden konden niet worden geüpload}}",
+    "upload_failed": "{count, plural, one {# bestand kon niet worden geüpload} other {# bestanden konden niet worden geüpload}}",
     "upload_unavailable": "De bestandskiezer is niet geïnstalleerd in deze build. Bouw de app opnieuw om uploaden mogelijk te maken.",
     "uploading_progress": "Uploaden {current}/{total} · {name}",
-    "batch_delete_confirm_message": "Weet u zeker dat u {count, plural, one {1 item} other {# items}} wilt verwijderen? Dit kan niet ongedaan worden gemaakt.",
-    "batch_delete_success": "{count, plural, one {1 item verwijderd} other {# items verwijderd}}",
-    "delete_confirm_message": "Weet u zeker dat u \"{name}\" wilt verwijderen? Dit kan niet ongedaan worden gemaakt.",
+    "batch_delete_confirm_message": "Weet je zeker dat je {count, plural, one {# item} other {# items}} wilt verwijderen? Dit kan niet ongedaan worden gemaakt.",
+    "batch_delete_success": "{count, plural, one {# item verwijderd} other {# items verwijderd}}",
+    "delete_confirm_message": "Weet je zeker dat je \"{name}\" wilt verwijderen? Dit kan niet ongedaan worden gemaakt.",
     "delete_confirm_title": "Bron verwijderen",
-    "delete_success": "Succesvol verwijderd"
+    "delete_success": "Succesvol verwijderd",
+    "name_trash": "\".Trash\" is de naam van de prullenbakmap bovenaan je bestanden. Kies een andere naam.",
+    "settings_behavior": "Gedrag",
+    "settings_colored_icons": "Gekleurde pictogrammen",
+    "settings_colored_icons_desc": "Gebruik gekleurde pictogrammen in plaats van monochroom",
+    "settings_default_sort": "Standaardsortering",
+    "settings_default_sort_desc": "Kies de standaardsortering voor bestanden",
+    "settings_default_view": "Standaardweergave",
+    "settings_default_view_desc": "Kies tussen raster- en lijstweergave",
+    "settings_display": "Weergave",
+    "settings_icons": "Pictogrammen",
+    "settings_show_hidden": "Verborgen bestanden tonen",
+    "settings_show_hidden_desc": "Bestanden en mappen weergeven die beginnen met een punt",
+    "settings_show_icons": "Bestandspictogrammen tonen",
+    "settings_show_icons_desc": "Pictogrammen naast bestanden en mappen weergeven",
+    "settings_show_thumbnails": "Miniaturen tonen",
+    "settings_show_thumbnails_desc": "Toon afbeeldingsvoorbeelden in plaats van pictogrammen",
+    "settings_sort_direction": "Sorteervolgorde",
+    "settings_sort_direction_desc": "Kies oplopende of aflopende volgorde",
+    "share_remove_confirm": "Toegang intrekken?",
+    "share_remove_for": "Toegang voor {name} intrekken",
+    "trash_unavailable_message": "{count, plural, one {Dit item kan} other {Deze # items kunnen}} niet naar de prullenbak worden verplaatst. In plaats daarvan definitief verwijderen? Dit kun je niet ongedaan maken.",
+    "upload": "Uploaden"
   },
   "identities": {
     "badge": {
@@ -541,30 +651,30 @@
   },
   "login": {
     "mobile": {
-      "add_subtitle": "Bij deze accounts bent u al ingelogd.",
+      "add_subtitle": "Bij deze accounts ben je al ingelogd.",
       "add_title": "Nog een account toevoegen",
       "camera_allow": "Cameratoegang toestaan",
       "camera_disabled": "Cameratoegang is uitgeschakeld. Schakel deze in via Instellingen om een QR-inlogcode te scannen.",
       "camera_needed": "Bulwark Mail heeft cameratoegang nodig om een QR-inlogcode te scannen.",
-      "choose_subtitle": "Kies hoe u wilt inloggen.",
+      "choose_subtitle": "Kies hoe je wilt inloggen.",
       "confirm_check": "Controleer of dit klopt",
-      "confirm_found": "Uw mailserver is gevonden",
-      "confirm_subtitle": "Vervolgens logt u in op de pagina van uw provider.",
+      "confirm_found": "Je mailserver is gevonden",
+      "confirm_subtitle": "Daarna log je in op de pagina van je provider.",
       "connecting": "Verbinden met {host}",
-      "connecting_detail": "Uw mailbox wordt ingesteld…",
+      "connecting_detail": "Je mailbox wordt ingesteld…",
       "continue": "Doorgaan",
       "different_server": "Een andere server gebruiken",
       "elsewhere_title": "Een account op een andere server",
-      "email_desc": "Wij zoeken uw mailserver",
+      "email_desc": "We zoeken je mailserver",
       "email_step_hint": "Werkt met Stalwart en elke andere JMAP-mailserver.",
-      "email_step_subtitle": "Meer hebben we meestal niet nodig om uw mailserver te vinden.",
-      "email_step_title": "Wat is uw e-mailadres?",
+      "email_step_subtitle": "Meer hebben we meestal niet nodig om je mailserver te vinden.",
+      "email_step_title": "Wat is je e-mailadres?",
       "email_step_title_add": "Wat is het andere adres?",
       "email_title": "Mijn e-mailadres gebruiken",
       "err_account_limit_detail": "Verwijder een account in Instellingen om er nog een toe te voegen.",
-      "err_bad_detail": "Controleer uw e-mailadres en wachtwoord. Als uw account tweefactorauthenticatie gebruikt, maak dan in de webmail een app-wachtwoord aan en gebruik dat hier.",
+      "err_bad_detail": "Controleer je e-mailadres en wachtwoord. Als je account tweefactorauthenticatie gebruikt, maak dan in de webmail een app-wachtwoord aan en gebruik dat hier.",
       "err_bad_title": "Dat is niet gelukt",
-      "err_cert_detail": "Het beveiligingscertificaat van de server is geweigerd. Als dit uw eigen server is, controleer dan of het certificaat geldig en niet verlopen is.",
+      "err_cert_detail": "Het beveiligingscertificaat van de server is geweigerd. Als dit je eigen server is, controleer dan of het certificaat geldig en niet verlopen is.",
       "err_cert_title": "Kan {host} niet verifiëren",
       "err_code_expired_detail": "Inlogcodes zijn twee minuten geldig. Toon een nieuwe in de webmail en scan opnieuw.",
       "err_code_expired_or_used_detail": "Toon een nieuwe in de webmail en scan opnieuw.",
@@ -582,12 +692,12 @@
       "err_no_server_title": "Geen mailserver op {host}",
       "err_no_webmail_detail": "Deze server heeft geen Bulwark-webmail en geen OAuth-aanmelding. Gebruik in plaats daarvan een wachtwoord (of een app-wachtwoord).",
       "err_no_webmail_title": "Geen inlogpagina op {host}",
-      "err_pair_connect_detail": "Toon een nieuwe code op uw computer en scan opnieuw.",
+      "err_pair_connect_detail": "Toon een nieuwe code op je computer en scan opnieuw.",
       "err_pair_connect_title": "Ingelogd, maar kan geen verbinding maken met {host}",
       "err_pair_insecure_detail": "{host} wil een onversleutelde verbinding gebruiken.",
-      "err_pair_network_detail": "Controleer uw verbinding en of uw telefoon de webmail kan bereiken, en probeer het opnieuw.",
+      "err_pair_network_detail": "Controleer je verbinding en of dit apparaat de webmail kan bereiken, en probeer het opnieuw.",
       "err_pair_rate_detail": "Wacht een minuut en probeer het dan opnieuw.",
-      "err_pair_server_detail": "Probeer het opnieuw met een nieuwe code. Blijft het mislukken, neem dan contact op met uw beheerder.",
+      "err_pair_server_detail": "Probeer het opnieuw met een nieuwe code. Blijft het mislukken, neem dan contact op met je beheerder.",
       "err_pair_server_title": "De webmail kon het inloggen niet voltooien",
       "err_pair_unsupported_detail": "{host} ondersteunt geen inlogcodes. Mogelijk is een update nodig, of de link verwijst naar het verkeerde adres.",
       "err_pair_unsupported_title": "Deze webmail kan geen apparaten koppelen",
@@ -598,37 +708,37 @@
       "err_rate_title": "Te veel pogingen",
       "err_server_detail": "De server antwoordde met een fout. Probeer het over een paar minuten opnieuw.",
       "err_server_title": "Problemen bij {host}",
-      "err_totp_bad_detail": "Controleer uw wachtwoord en de huidige code uit uw authenticator-app en probeer het opnieuw.",
-      "err_totp_detail": "Dit account is beveiligd met tweefactorauthenticatie. Voer de 6-cijferige code uit uw authenticator-app in.",
-      "err_totp_title": "Voer uw tweefactorcode in",
-      "err_unreachable_detail": "Controleer uw verbinding en het serveradres en probeer het opnieuw.",
+      "err_totp_bad_detail": "Controleer je wachtwoord en de huidige code uit je authenticator-app en probeer het opnieuw.",
+      "err_totp_detail": "Dit account is beveiligd met tweefactorauthenticatie. Voer de 6-cijferige code uit je authenticator-app in.",
+      "err_totp_title": "Voer je tweefactorcode in",
+      "err_unreachable_detail": "Controleer je verbinding en het serveradres en probeer het opnieuw.",
       "err_unreachable_title": "Kan {host} niet bereiken",
       "know_server": "Ik ken mijn serveradres",
       "known_server_desc": "We kennen deze server al, dus er hoeft niets te worden ingesteld",
       "known_server_title": "Nog een account op {host}",
-      "link_confirm_connect": "Een link vraagt om op deze pagina in te loggen. Ga alleen door als u {host} voor uw e-mail gebruikt.",
-      "link_confirm_connect_add": "Een link vraagt om een account toe te voegen door op deze pagina in te loggen. Ga alleen door als u {host} voor uw e-mail gebruikt.",
+      "link_confirm_connect": "Een link vraagt om op deze pagina in te loggen. Ga alleen door als je {host} voor je e-mail gebruikt.",
+      "link_confirm_connect_add": "Een link vraagt om een account toe te voegen door op deze pagina in te loggen. Ga alleen door als je {host} voor je e-mail gebruikt.",
       "link_confirm_connect_title": "Inlogpagina van {host} openen?",
-      "link_confirm_pair": "Deze link logt u in op een account van {host}. Ga alleen door als u zojuist een inlogcode op uw computer hebt getoond.",
-      "link_confirm_pair_add": "Deze link voegt een account van {host} toe en schakelt de app daarnaar over. Ga alleen door als u zojuist een inlogcode op uw computer hebt getoond.",
+      "link_confirm_pair": "Deze link logt je in op een account van {host}. Ga alleen door als je net een inlogcode op je computer hebt getoond.",
+      "link_confirm_pair_add": "Deze link voegt een account van {host} toe en schakelt de app daarnaar over. Ga alleen door als je net een inlogcode op je computer hebt getoond.",
       "link_confirm_title": "Inloggen met een link?",
-      "looking_up": "Uw server opzoeken…",
+      "looking_up": "Je server opzoeken…",
       "manual": "Servergegevens handmatig invoeren",
       "notice_bad_qr": "Die code is geen Bulwark-inlogcode",
       "notice_bad_qr_detail": "Open Bulwark op het web en ga naar Instellingen → Beveiliging → Mobiele app koppelen om er een te tonen.",
       "notice_bad_server": "Dat lijkt geen serveradres",
-      "notice_bad_server_detail": "Probeer het adres dat u voor de webmail gebruikt, zoals mail.example.com.",
+      "notice_bad_server_detail": "Probeer het adres dat je voor de webmail gebruikt, zoals mail.example.com.",
       "notice_full_email": "Voer een volledig e-mailadres in",
-      "notice_full_email_detail": "Zoals ada@example.com. Als u in plaats daarvan met een gebruikersnaam inlogt, gebruik dan “Ik ken mijn serveradres”.",
-      "notice_need_code": "Voer de 6-cijferige code uit uw authenticator-app in",
-      "notice_need_credentials": "Voer uw e-mailadres en wachtwoord in",
+      "notice_full_email_detail": "Zoals ada@example.com. Als je in plaats daarvan met een gebruikersnaam inlogt, gebruik dan “Ik ken mijn serveradres”.",
+      "notice_need_code": "Voer de 6-cijferige code uit je authenticator-app in",
+      "notice_need_credentials": "Voer je e-mailadres en wachtwoord in",
       "notice_need_server": "We hebben eerst een serveradres nodig",
       "open_settings": "Instellingen openen",
       "opening": "Doorsturen naar {host}",
       "opening_detail": "Rond het inloggen af op de pagina die zojuist is geopend. Daarna nemen wij het over.",
-      "pairing": "Uw inlogcode wordt verzilverd",
+      "pairing": "Je inlogcode wordt verzilverd",
       "pairing_detail": "Dit apparaat wordt gekoppeld aan {host}…",
-      "password_subtitle": "Uw wachtwoord wordt alleen naar deze server verzonden en opgeslagen in de sleutelhanger van het apparaat.",
+      "password_subtitle": "Je wachtwoord wordt alleen naar deze server verzonden en opgeslagen in de sleutelhanger van het apparaat.",
       "password_title": "Inloggen bij {host}",
       "paste_button": "Plakken",
       "paste_clipboard_empty": "Niets om te plakken. Kopieer eerst de link in de webmail.",
@@ -636,31 +746,52 @@
       "paste_invalid": "Dat is geen Bulwark-inloglink",
       "paste_label": "Inloglink",
       "paste_title": "Inloglink plakken",
-      "provider_detail": "U typt het op hun pagina. Bulwark bewaart alleen een inlogtoken, dat u op elk moment kunt intrekken.",
-      "provider_title": "Uw wachtwoord blijft bij uw provider",
+      "provider_detail": "Je typt het op hun pagina. Bulwark bewaart alleen een inlogtoken, dat je op elk moment kunt intrekken.",
+      "provider_title": "Je wachtwoord blijft bij je provider",
       "qr_hint": "Instellingen → Beveiliging → Mobiele app koppelen toont een code. Richt de camera erop.",
-      "qr_hint_title": "Open Bulwark op uw computer",
+      "qr_hint_title": "Open Bulwark op je computer",
       "qr_title": "Inlogcode",
-      "scan_desc": "De snelste manier als u op het web bent ingelogd",
+      "scan_desc": "De snelste manier als je op het web bent ingelogd",
       "scan_title": "Een inlogcode scannen",
-      "server_hint": "Hetzelfde adres dat u in de browser typt. We voegen https:// voor u toe.",
+      "server_hint": "Hetzelfde adres dat je in de browser typt. We voegen https:// voor je toe.",
       "server_label": "Serveradres",
-      "server_not_found": "We konden geen server vinden voor {domain}. Als u zelf host, is het het adres dat u voor de webmail gebruikt.",
-      "server_paste_hint": "Hebt u in plaats daarvan een inloglink? Plak die hier.",
-      "server_scan_hint": "Weet u het niet zeker? Scan dan een inlogcode. Die bevat het serveradres.",
-      "server_subtitle": "Voer het adres in waarmee u uw webmail bereikt.",
-      "server_title": "Wat is uw serveradres?",
+      "server_not_found": "We konden geen server vinden voor {domain}. Als je zelf host, is het het adres dat je voor de webmail gebruikt.",
+      "server_paste_hint": "Heb je in plaats daarvan een inloglink? Plak die hier.",
+      "server_scan_hint": "Weet je het niet zeker? Scan dan een inlogcode. Die bevat het serveradres.",
+      "server_subtitle": "Voer het adres in waarmee je je webmail bereikt.",
+      "server_title": "Wat is je serveradres?",
       "the_server": "de server",
       "unencrypted": "Onversleutelde verbinding",
       "use_password": "In plaats daarvan inloggen met een wachtwoord",
       "username_label": "E-mail of gebruikersnaam",
-      "your_server": "uw server"
+      "your_server": "je server",
+      "cancel_sign_in": "Inloggen annuleren",
+      "err_client_rejected_detail": "De server weigerde Bulwark als inlogclient. Vraag je beheerder om het toe te staan, of log in met een app-wachtwoord.",
+      "err_client_rejected_title": "{host} heeft de app niet geaccepteerd",
+      "err_handoff_expired_detail": "De browser gaf het inloggen pas terug toen het al verlopen was. Log opnieuw in.",
+      "err_handoff_expired_title": "Het inloggen duurde te lang",
+      "err_handoff_network_detail": "De webmail was na het inloggen niet bereikbaar. Controleer je verbinding en log opnieuw in.",
+      "err_handoff_network_title": "Kan het inloggen niet afronden",
+      "err_handoff_rate_detail": "Wacht een paar minuten en log dan opnieuw in.",
+      "err_handoff_refused_detail": "De inloglink was al gebruikt of kwam niet van deze inlogpoging. Log opnieuw in.",
+      "err_handoff_refused_title": "De webmail heeft dit inloggen niet geaccepteerd",
+      "err_handoff_server_detail": "Log opnieuw in. Blijft het mislukken, vraag het dan aan je beheerder.",
+      "err_handoff_server_title": "De webmail kon het inloggen niet voltooien",
+      "err_password_expired_detail": "Wijzig het in de webinterface van de server en log daarna in met het nieuwe.",
+      "err_password_expired_title": "Je wachtwoord is verlopen",
+      "err_token_exchange_title": "{host} heeft geen sessie gestart",
+      "reauth_detail": "De server accepteert de opgeslagen inloggegevens voor {account} niet meer. Log opnieuw in om dit account te blijven gebruiken.",
+      "reauth_title": "Opnieuw inloggen",
+      "server_cert_active": "Inloggen met het clientcertificaat \"{alias}\". Tik om een ander te kiezen.",
+      "server_cert_clear": "Inloggen zonder het certificaat",
+      "server_cert_failed": "Kan geen certificaat kiezen",
+      "server_cert_hint": "Vraagt je server om een clientcertificaat? Kies er een dat op dit apparaat is geïnstalleerd."
     }
   },
   "offline": {
-    "banner": "U bent offline",
+    "banner": "Je bent offline",
     "discarded_changes": "{count, plural, one {# offline wijziging is} other {# offline wijzigingen zijn}} verwijderd omdat de mailserver is gewijzigd",
-    "queued_changes": "{count, plural, one {# wijziging wordt} other {# wijzigingen worden}} gesynchroniseerd zodra u weer verbinding hebt",
+    "queued_changes": "{count, plural, one {# wijziging wordt} other {# wijzigingen worden}} gesynchroniseerd zodra je weer verbinding hebt",
     "sync": {
       "cached_count": "{count, plural, one {# nieuw bericht in de cache opgeslagen} other {# nieuwe berichten in de cache opgeslagen}} • {size}",
       "cancelled": "Synchronisatie geannuleerd",
@@ -678,20 +809,28 @@
     "section_personal": "Mijn sjablonen"
   },
   "push_prompt": {
-    "body": "Schakel achtergrondmeldingen in zodat nieuwe berichten u bereiken terwijl de app gesloten is.",
+    "body": "Schakel achtergrondmeldingen in zodat nieuwe berichten je bereiken terwijl de app gesloten is.",
     "dismiss": "Niet nu",
     "enable": "Inschakelen",
     "title": "Meldingen ontvangen over nieuwe e-mail"
   },
   "scheduled": {
     "already_sent": "Dit bericht is al verzonden.",
-    "cancel_body": "Het bericht wordt niet bezorgd. Er blijft een kopie in uw map Verzonden.",
+    "cancel_body": "Het bericht wordt niet bezorgd. Er blijft een kopie in je map Verzonden.",
     "cancel_failed": "Annuleren mislukt",
     "edit_failed": "Kon het bericht niet openen om te bewerken",
     "keep_scheduled": "Gepland laten",
     "no_longer_scheduled": "Dit bericht staat niet meer gepland.",
     "reschedule_failed": "Opnieuw plannen mislukt",
-    "send_now_failed": "Kon niet nu verzenden"
+    "send_now_failed": "Kon niet nu verzenden",
+    "actions": "Acties",
+    "cancel_to_drafts_body": "Het bericht wordt niet verzonden. Het gaat terug naar je Concepten.",
+    "cancelled_not_moved": "Verzenden geannuleerd, maar niet naar Concepten verplaatst",
+    "cancelled_not_moved_body": "Het bericht wordt niet verzonden. Het staat nog in Verzonden.",
+    "login_switched": "Deze geplande berichten horen bij een ander account. Ga terug naar dat account om ze te wijzigen.",
+    "reschedule_lost": "Het bericht staat niet meer gepland. Controleer Concepten en Verzonden voordat je het opnieuw verzendt.",
+    "reschedule_lost_drafts": "Het bericht staat niet meer gepland. Het staat weer in Concepten, waar je het opnieuw kunt verzenden.",
+    "send_cancelled": "Verzenden geannuleerd"
   },
   "settings": {
     "account": {
@@ -700,7 +839,7 @@
         "limit": "Maximum van {count} accounts bereikt."
       },
       "shared_accounts": {
-        "description_manage": "Groeps- en gedeelde accounts die u via dit account kunt lezen. Selecteer er een om de filters en de afwezigheidsmelder te beheren."
+        "description_manage": "Groeps- en gedeelde accounts die je via dit account kunt lezen. Selecteer er een om de filters en de afwezigheidsmelder te beheren."
       },
       "unknown": "Onbekend"
     },
@@ -734,24 +873,29 @@
         "system_default": "Systeemstandaard"
       },
       "toolbar_labels": {
-        "description_mobile": "Tekstlabels naast werkbalkpictogrammen weergeven."
-      }
+        "description_mobile": "Tekstlabels naast werkbalk- en navigatiepictogrammen weergeven."
+      },
+      "accessibility_link": {
+        "description_mobile": "Tekstgrootte, minder beweging en de toegankelijkheidsvoorinstellingen vind je op de pagina Toegankelijkheid."
+      },
+      "description_mobile": "Pas aan hoe de app eruitziet"
     },
     "badges": {
       "experimental": "Experimenteel",
       "not_implemented": "Niet geïmplementeerd",
-      "unavailable": "Niet beschikbaar"
+      "unavailable": "Niet beschikbaar",
+      "not_on_server": "Niet op deze server"
     },
     "contacts": {
       "book_count": "{count, plural, one {# contact} other {# contacten}}",
       "default_book": "Standaardadresboek",
       "description_mobile": "Weergavevoorkeuren en hulpmiddelen voor adresboeken.",
-      "device_sync_desc": "Toon uw adresboeken in de Contacten-app en andere apps op dit apparaat. Wijzigingen worden in beide richtingen gesynchroniseerd.",
+      "device_sync_desc": "Toon je adresboeken in de Contacten-app en andere apps op dit apparaat. Wijzigingen worden in beide richtingen gesynchroniseerd.",
       "device_sync_title": "Synchroniseren met dit apparaat",
       "export_description_count": "{count, plural, one {# contact exporteren als één vCard-bestand.} other {# contacten exporteren als één vCard-bestand.}}",
       "export_empty": "Geen contacten om te exporteren",
       "import_description_mobile": "Contacten importeren uit een vCard-bestand (.vcf) met detectie van duplicaten.",
-      "manage_description_mobile": "Maak, hernoem en verwijder de adresboeken waarin uw contacten zijn ingedeeld."
+      "manage_description_mobile": "Maak, hernoem en verwijder de adresboeken waarin je contacten zijn ingedeeld."
     },
     "device_sync": {
       "also_synced_by": "Wordt ook gesynchroniseerd voor {accounts} en verschijnt daarom twee keer op dit apparaat.",
@@ -759,11 +903,11 @@
       "blocked_calendar": "Android vraagt niet meer om toegang tot agenda's. Sta de toegang toe in de app-instellingen en zet synchronisatie daarna weer aan.",
       "blocked_contacts": "Android vraagt niet meer om toegang tot contacten. Sta de toegang toe in de app-instellingen en zet synchronisatie daarna weer aan.",
       "blocked_title": "Toegang staat uit",
-      "books_default": "Uw eigen adresboeken worden gesynchroniseerd; gedeelde alleen als u ze kiest.",
-      "books_hint": "Uw eigen adresboeken worden gesynchroniseerd, tenzij u ze uitzet; gedeelde alleen als u ze aanzet.",
+      "books_default": "Je eigen adresboeken worden gesynchroniseerd; gedeelde alleen als je ze kiest.",
+      "books_hint": "Je eigen adresboeken worden gesynchroniseerd, tenzij je ze uitzet; gedeelde alleen als je ze aanzet.",
       "books_label": "Adresboeken",
-      "calendars_default": "Uw eigen agenda's worden gesynchroniseerd; gedeelde alleen als u ze kiest.",
-      "calendars_hint": "Uw eigen agenda's worden gesynchroniseerd, tenzij u ze uitzet; gedeelde alleen als u ze aanzet. Takenlijsten blijven in Bulwark.",
+      "calendars_default": "Je eigen agenda's worden gesynchroniseerd; gedeelde alleen als je ze kiest.",
+      "calendars_hint": "Je eigen agenda's worden gesynchroniseerd, tenzij je ze uitzet; gedeelde alleen als je ze aanzet. Takenlijsten blijven in Bulwark.",
       "calendars_label": "Agenda's",
       "choose": "Kiezen",
       "choose_books_title": "Te synchroniseren adresboeken",
@@ -774,8 +918,8 @@
       "deletions_message": "Er zijn op dit apparaat veel items tegelijk verwijderd, daarom zijn ze niet op de server verwijderd. Verwijder ze daar ook of zet ze terug op dit apparaat.",
       "deletions_restore": "Terugzetten",
       "deletions_title": "Ook op de server verwijderen?",
-      "denied_calendar": "Zonder toegang tot agenda's kan Bulwark uw agenda's niet op dit apparaat zetten.",
-      "denied_contacts": "Zonder toegang tot contacten kan Bulwark uw adresboeken niet op dit apparaat zetten.",
+      "denied_calendar": "Zonder toegang tot agenda's kan Bulwark je agenda's niet op dit apparaat zetten.",
+      "denied_contacts": "Zonder toegang tot contacten kan Bulwark je adresboeken niet op dit apparaat zetten.",
       "denied_title": "Synchronisatie blijft uit",
       "failed_title": "Synchronisatie kon niet worden aangezet",
       "grant_access": "Toegang geven",
@@ -791,7 +935,7 @@
       "list_error_network": "Kan de server niet bereiken.",
       "list_error_server": "De server kon ze niet weergeven.",
       "list_error_signed_out": "Dit account is niet aangemeld op dit apparaat.",
-      "master_off": "Automatisch synchroniseren staat uit op dit apparaat, dus er wordt alleen gesynchroniseerd als u op \"Nu synchroniseren\" tikt.",
+      "master_off": "Automatisch synchroniseren staat uit op dit apparaat, dus er wordt alleen gesynchroniseerd als je op \"Nu synchroniseren\" tikt.",
       "new_contacts_default": "Standaardadresboek",
       "new_contacts_desc": "Het adresboek voor contacten die in andere apps op dit apparaat worden gemaakt.",
       "new_contacts_label": "Nieuwe contacten opslaan in",
@@ -799,27 +943,29 @@
       "no_calendars": "Dit account heeft geen agenda's om te synchroniseren.",
       "ok": "OK",
       "open_app_settings": "App-instellingen openen",
-      "own_collections": "Uw eigen",
-      "rationale_calendar": "Om uw agenda's in de Agenda-app te tonen, heeft Bulwark toegang nodig tot de agenda's op dit apparaat. Bulwark wijzigt alleen de agenda's van zijn eigen account.",
-      "rationale_contacts": "Om uw adresboeken in de Contacten-app te tonen, heeft Bulwark toegang nodig tot de contacten op dit apparaat. Bulwark wijzigt alleen de contacten van zijn eigen account.",
+      "own_collections": "Je eigen",
+      "rationale_calendar": "Om je agenda's in de Agenda-app te tonen, heeft Bulwark toegang nodig tot de agenda's op dit apparaat. Bulwark wijzigt alleen de agenda's van zijn eigen account.",
+      "rationale_contacts": "Om je adresboeken in de Contacten-app te tonen, heeft Bulwark toegang nodig tot de contacten op dit apparaat. Bulwark wijzigt alleen de contacten van zijn eigen account.",
       "rationale_title_calendar": "Toegang tot agenda's toestaan",
       "rationale_title_contacts": "Toegang tot contacten toestaan",
       "read_only": "Alleen lezen",
       "reminder_owner_bulwark": "Bulwark",
       "reminder_owner_device": "Agenda-app",
-      "reminder_question_message": "Gesynchroniseerde evenementen kunnen u herinneren via de agenda-app op dit apparaat of via Bulwark. Kies er één, zodat u niet dubbel wordt herinnerd. U kunt dit later wijzigen.",
-      "reminder_question_title": "Wie moet u herinneren?",
-      "reminders_desc": "Wie u herinnert aan gesynchroniseerde evenementen. De andere blijft stil, zodat u niet dubbel wordt herinnerd.",
+      "reminder_question_message": "Gesynchroniseerde evenementen kunnen je herinneren via de agenda-app op dit apparaat of via Bulwark. Kies er één, zodat je niet dubbel wordt herinnerd. Je kunt dit later wijzigen.",
+      "reminder_question_title": "Wie moet je herinneren?",
+      "reminders_desc": "Wie je herinnert aan gesynchroniseerde evenementen. De andere blijft stil, zodat je niet dubbel wordt herinnerd.",
       "reminders_label": "Herinneringen",
-      "reminders_nobody": "De evenementmeldingen van Bulwark staan uit, dus niets herinnert u aan gesynchroniseerde evenementen.",
+      "reminders_nobody": "De evenementmeldingen van Bulwark staan uit, dus niets herinnert je aan gesynchroniseerde evenementen.",
       "remove": "Verwijderen",
       "remove_from_device": "Verwijderen van dit apparaat",
       "remove_message": "De contacten en agenda's van het account worden van dit apparaat verwijderd. Wijzigingen die hier zijn gemaakt en de server nog niet hebben bereikt, gaan verloren.",
       "remove_title": "Verwijderen van dit apparaat?",
       "review_deletions": "Verwijderingen bekijken",
+      "separate_books_desc": "Contacten-apps tonen dan elk gesynchroniseerd adresboek apart, zodat je ze daar afzonderlijk kunt tonen of verbergen.",
+      "separate_books_label": "Elk adresboek als eigen account",
       "shared_by": "Gedeeld door {name}",
       "sign_in_again": "Opnieuw aanmelden",
-      "status_auth": "De server accepteert de aanmelding niet meer. Meld u opnieuw aan om te blijven synchroniseren.",
+      "status_auth": "De server accepteert de aanmelding niet meer. Meld je opnieuw aan om te blijven synchroniseren.",
       "status_cancelled": "De laatste synchronisatie is voortijdig gestopt. Die gaat de volgende keer verder.",
       "status_failed": "Laatste synchronisatie mislukt: {message}",
       "status_failed_plain": "Laatste synchronisatie mislukt.",
@@ -833,20 +979,20 @@
       "status_safety_abort": "Gestopt: de server gaf niets terug terwijl dit apparaat nog items bevat. Controleer de server en synchroniseer daarna opnieuw.",
       "status_synced": "Laatst gesynchroniseerd: {when}",
       "status_syncing": "Synchroniseren…",
-      "status_too_many_deletions": "Er zijn veel items verwijderd op dit apparaat. Ze worden pas op de server verwijderd als u dat bevestigt.",
+      "status_too_many_deletions": "Er zijn veel items verwijderd op dit apparaat. Ze worden pas op de server verwijderd als je dat bevestigt.",
       "status_unsupported_calendar": "De server biedt geen agenda's aan voor dit account.",
       "status_unsupported_contacts": "De server biedt geen adresboeken aan voor dit account.",
       "status_waiting": "Wachten op de eerste synchronisatie",
       "status_waiting_next": "Wachten op de volgende synchronisatie",
-      "suspended_desc": "Afgemeld. De contacten en agenda's van het account blijven met de hier gemaakte wijzigingen op dit apparaat en worden weer gesynchroniseerd zodra u zich aanmeldt.",
+      "suspended_desc": "Afgemeld. De contacten en agenda's van het account blijven met de hier gemaakte wijzigingen op dit apparaat en worden weer gesynchroniseerd zodra je je aanmeldt.",
       "switch_label": "{account} synchroniseren met dit apparaat",
       "sync_now": "Nu synchroniseren",
       "turn_off_anyway": "Uitzetten",
       "turn_off_failed": "De gesynchroniseerde gegevens konden niet van dit apparaat worden verwijderd. Synchronisatie is gepauzeerd; probeer het later opnieuw.",
       "turn_off_failed_title": "Synchronisatie kon niet worden uitgezet",
-      "turn_off_pending": "{count, plural, one {# wijziging op dit apparaat heeft de server nog niet bereikt. Die gaat verloren als u synchronisatie nu uitzet.} other {# wijzigingen op dit apparaat hebben de server nog niet bereikt. Die gaan verloren als u synchronisatie nu uitzet.}}",
+      "turn_off_pending": "{count, plural, one {# wijziging op dit apparaat heeft de server nog niet bereikt. Die gaat verloren als je synchronisatie nu uitzet.} other {# wijzigingen op dit apparaat hebben de server nog niet bereikt. Die gaan verloren als je synchronisatie nu uitzet.}}",
       "turn_off_title": "Toch uitzetten?",
-      "turn_off_unknown": "Bulwark kon niet controleren of wijzigingen op dit apparaat de server hebben bereikt. Ze gaan verloren als u synchronisatie nu uitzet.",
+      "turn_off_unknown": "Bulwark kon niet controleren of wijzigingen op dit apparaat de server hebben bereikt. Ze gaan verloren als je synchronisatie nu uitzet.",
       "turning_off": "Wijzigingen uploaden en daarna de gegevens van dit apparaat verwijderen…",
       "turning_on": "Instellen…"
     },
@@ -870,10 +1016,16 @@
         "reorganizing": "Herorganiseren…"
       },
       "attachment_click_action": {
-        "description_mobile": "Wat er gebeurt als u op een bijlage tikt."
+        "description_mobile": "Wat er gebeurt als je op een bijlage tikt."
+      },
+      "attachment_position": {
+        "below-header": "Onder de kop",
+        "beside-sender": "Naast de afzender",
+        "description": "Waar bijlagen in de e-mailkop worden weergegeven",
+        "label": "Positie van bijlagen"
       },
       "auto_select_reply_identity": {
-        "description_mobile": "Antwoorden worden altijd verzonden vanaf de identiteit waaraan een bericht is gestuurd. Als dit aanstaat, wordt een antwoord op een ander adres op uw domeinen (een catch-all-alias) ook vanaf dat adres verzonden."
+        "description_mobile": "Antwoorden worden altijd verzonden vanaf de identiteit waaraan een bericht is gestuurd. Als dit aanstaat, wordt een antwoord op een ander adres op je domeinen (een catch-all-alias) ook vanaf dat adres verzonden."
       },
       "content_senders_description_mobile": "Bepaal hoe externe bronnen en trackingpixels worden behandeld.",
       "external_content": {
@@ -883,29 +1035,29 @@
       },
       "placeholder_warning": {
         "label": "Waarschuwing bij tijdelijke aanduidingen",
-        "description": "Vraag om bevestiging voordat een bericht wordt verzonden dat nog tijdelijke aanduidingen bevat zoals [TIME] of [Uw naam], lege sjabloonvelden of onafgemaakte tekst zoals TODO of TBD."
+        "description": "Vraag om bevestiging voordat een bericht wordt verzonden dat nog tijdelijke aanduidingen bevat zoals [TIME] of [Je naam], lege sjabloonvelden of onafgemaakte tekst zoals TODO of TBD."
       },
       "plain_text_mode": {
         "description_mobile": "Alleen in platte tekst opstellen en lezen."
       },
       "send_delay": {
-        "description_mobile": "Houd uitgaande e-mail een paar seconden vast zodat u het verzenden kunt annuleren. Vereist serverondersteuning."
+        "description_mobile": "Houd uitgaande e-mail een paar seconden vast zodat je het verzenden kunt annuleren. Vereist serverondersteuning."
       },
       "swipe_actions": {
         "move": "Verplaatsen naar map",
         "pin": "Vastmaken"
       },
       "swipe_left_action": {
-        "description_mobile": "Actie wanneer u een rij vanaf de rechterrand naar links sleept.",
+        "description_mobile": "Actie wanneer je een rij vanaf de rechterrand naar links sleept.",
         "label_mobile": "Naar links vegen (rechts → links)"
       },
       "swipe_right_action": {
-        "description_mobile": "Actie wanneer u een rij vanaf de linkerrand naar rechts sleept.",
+        "description_mobile": "Actie wanneer je een rij vanaf de linkerrand naar rechts sleept.",
         "label_mobile": "Naar rechts vegen (links → rechts)"
       },
       "trusted_senders": {
         "description_mobile": "Externe inhoud wordt altijd geladen voor afzenders op deze lijst.",
-        "description_synced_mobile": "Externe inhoud wordt altijd geladen voor afzenders op deze lijst. {count} gesynchroniseerd via uw adresboek.",
+        "description_synced_mobile": "Externe inhoud wordt altijd geladen voor afzenders op deze lijst. {count} gesynchroniseerd via je adresboek.",
         "sync_add_failed": "Kon niet synchroniseren met het adresboek",
         "sync_remove_failed": "Kon niet verwijderen uit het adresboek",
         "synced_badge": "Gesynchroniseerd via adresboek"
@@ -913,12 +1065,16 @@
       "disable_threading": {
         "description": "Toon e-mails als afzonderlijke berichten in plaats van gegroepeerd op gesprek",
         "label": "Conversatiegroepering uitschakelen"
+      },
+      "recipient_mentions": {
+        "description_mobile": "Als je @ typt in het bericht, worden de ontvangers ervan voorgesteld en wordt de voornaam van de gekozen ontvanger ingevoegd."
       }
     },
     "experimental": {
       "title": "Experimentele functie"
     },
     "filters": {
+      "apply_existing_regex": "Een regel met een reguliere expressie kan niet op bestaande berichten worden toegepast.",
       "remove_action": "Actie verwijderen",
       "remove_condition": "Voorwaarde verwijderen",
       "sieve_editor": {
@@ -938,7 +1094,7 @@
       "name_placeholder": "Bonnetjes",
       "name_required": "Naam vereist",
       "new_folder": "Nieuwe map",
-      "not_empty_message": "\"{name}\" bevat {count} e-mails. Toch verwijderen?",
+      "not_empty_message": "{count, plural, one {\"{name}\" bevat # e-mail. Toch verwijderen?} other {\"{name}\" bevat # e-mails. Toch verwijderen?}}",
       "not_empty_title": "Map niet leeg",
       "own_account": "Mijn mappen",
       "role": "Maprol",
@@ -946,7 +1102,8 @@
       "save_failed": "Opslaan mislukt",
       "system_folder_delete": "Systeemmappen kunnen niet worden verwijderd.",
       "system_folder_rename": "Systeemmappen kunnen niet worden hernoemd.",
-      "top_level": "Hoofdniveau"
+      "top_level": "Hoofdniveau",
+      "parent_folder": "Bovenliggende map"
     },
     "identities": {
       "cannot_delete": "De primaire identiteit kan niet worden verwijderd.",
@@ -972,17 +1129,18 @@
       "title": "Verzendidentiteiten"
     },
     "keywords": {
-      "description_mobile": "Gekleurde labels om uw e-mail te organiseren.",
+      "description_mobile": "Gekleurde labels om je e-mail te organiseren.",
       "discover": {
         "add_all": "Alles toevoegen",
-        "found": "{count} labels gevonden die hier niet zijn gedefinieerd.",
+        "found": "{count, plural, one {# label gevonden dat hier niet is gedefinieerd.} other {# labels gevonden die hier niet zijn gedefinieerd.}}",
         "none": "Geen onbekende labels gevonden in {scanned} berichten.",
         "partial": "(Alleen de nieuwste berichten zijn doorzocht.)",
         "progress": "{scanned} van {total} berichten doorzocht…",
         "scan": "Labels zoeken in mailbox"
       },
-      "reset_confirm": "Uw labellijst vervangen door de standaardlabels? Labels die al op berichten staan, blijven op de server.",
-      "reset_defaults": "Resetten naar standaard"
+      "reset_confirm": "Je labellijst vervangen door de standaardlabels? Labels die al op berichten staan, blijven op de server.",
+      "reset_defaults": "Resetten naar standaard",
+      "delete_confirm_title": "Label \"{label}\" verwijderen?"
     },
     "layout": {
       "description": "Stem de interacties van de e-maillijst af op mobiel.",
@@ -990,11 +1148,17 @@
         "description": "De drie knoppen tussen Vorige/Volgende onderaan een geopende e-mail. Standaard Beantwoorden, Allen beantwoorden en Doorsturen.",
         "label": "Snelle acties bij lezen",
         "mark_unread": "Gelezen/ongelezen markeren",
-        "relocated": "{count, plural, one {{actions} wordt naar de bovenste werkbalk verplaatst, zodat u het nog kunt gebruiken.} other {{actions} worden naar de bovenste werkbalk verplaatst, zodat u ze nog kunt gebruiken.}}",
+        "relocated": "{count, plural, one {{actions} wordt naar de bovenste werkbalk verplaatst, zodat je het nog kunt gebruiken.} other {{actions} worden naar de bovenste werkbalk verplaatst, zodat je ze nog kunt gebruiken.}}",
         "slot": "Plaats {n}",
         "spam": "Spam",
         "star": "Ster",
         "tag": "Label"
+      },
+      "reading_pane": {
+        "auto": "Naast de lijst als er ruimte is",
+        "description": "Op een tablet of een opengevouwen vouwbare telefoon staat het geopende bericht naast de e-maillijst. Alleen op dit apparaat.",
+        "label": "Leesvenster",
+        "off": "Uit: berichten openen schermvullend"
       },
       "show_avatars_in_junk": "Afzenderavatars tonen in Spam",
       "show_avatars_in_junk_description": "Afzenderlogo's laden voor berichten in de map Spam. Uit voorkomt dat er contact wordt gelegd met spamafzenders.",
@@ -1026,12 +1190,14 @@
       "email": {
         "app_icon_badge": "Aantal ongelezen op app-pictogram",
         "app_icon_badge_desc": "Het aantal ongelezen berichten in Postvak IN als badge op het app-pictogram tonen.",
-        "sound_channel_hint": "Geluid en trillen voor e-mailmeldingen worden geregeld via het Android-meldingskanaal: druk lang op een melding of open de app-instellingen van het systeem."
+        "sound_channel_hint": "Geluid en trillen voor e-mailmeldingen worden geregeld via het Android-meldingskanaal: druk lang op een melding of open de app-instellingen van het systeem.",
+        "mute_account": "Dit account dempen",
+        "mute_account_desc": "Geen meldingen voor nieuwe e-mail in dit account. Druk lang op een map in de zijbalk om alleen die map te dempen of weer aan te zetten."
       },
       "push": {
         "confirm_disable_message_mobile": "Dit apparaat ontvangt voor dit account geen meldingen van nieuwe e-mail meer.",
         "description_mobile": "Ontvang systeemmeldingen voor nieuwe e-mail wanneer de app gesloten is. Bezorgd via de Bulwark-push-relay; de relay ziet nooit de inhoud van e-mails.",
-        "err_android_only": "Pushmeldingen zijn alleen beschikbaar op Android.",
+        "err_fcm_unavailable": "Pushmeldingen via Firebase zijn niet beschikbaar in deze versie van de app.",
         "err_fcm_empty": "Firebase gaf een leeg apparaattoken terug.",
         "err_fcm_token": "Firebase kon geen apparaattoken uitgeven ({detail}). Push via FCM vereist Google Play-services op dit apparaat.",
         "err_fcm_token_up": "Firebase kon geen apparaattoken uitgeven ({detail}). Push via FCM vereist Google Play-services op dit apparaat. Op dit apparaat is een UnifiedPush-distributor geïnstalleerd - zet de bezorgmethode in plaats daarvan op UnifiedPush.",
@@ -1039,7 +1205,7 @@
         "err_jmap_list": "Kon de pushregistraties niet van de mailserver lezen: {detail}",
         "err_jmap_refused": "De mailserver weigerde het push-abonnement: {detail}",
         "err_no_account": "Geen account geladen - kan push niet instellen.",
-        "err_over_quota": "Dit account heeft te veel pushregistraties op de mailserver (de limiet is meestal 15). Trek in de meldingsinstellingen apparaten in die u niet meer gebruikt en probeer het opnieuw.",
+        "err_over_quota": "Dit account heeft te veel pushregistraties op de mailserver (de limiet is meestal 15). Trek in de meldingsinstellingen apparaten in die je niet meer gebruikt en probeer het opnieuw.",
         "err_permission": "Toestemming voor meldingen is niet verleend.",
         "err_relay_https": "De relay-URL moet https:// gebruiken.",
         "err_relay_rejected": "De push-relay weigerde de registratie: {detail}",
@@ -1056,18 +1222,24 @@
         "phase_relay": "Registratie bij relay",
         "phase_token": "Apparaattoken",
         "phase_verify": "Verificatie",
-        "relay_desc_mobile": "De server die uw meldingen bezorgt. Standaard de gehoste Bulwark-relay; wijzig dit alleen als u zelf host. Moet https gebruiken.",
+        "relay_desc_mobile": "De server die je meldingen bezorgt. Standaard de gehoste Bulwark-relay; wijzig dit alleen als je zelf host. Moet https gebruiken.",
         "relay_invalid": "Voer een geldige https://-URL in",
         "setup_failed": "Instellen mislukt",
-        "shared_mailboxes_no_push": "Mailboxen die anderen met u delen, sturen geen achtergrondmeldingen.",
-        "status_android_only": "Achtergrondmeldingen zijn alleen beschikbaar op Android.",
+        "shared_mailboxes_no_push": "Mailboxen die anderen met jou delen, sturen geen achtergrondmeldingen.",
+        "status_unavailable": "Deze versie van de app kan geen pushmeldingen ontvangen.",
         "transport_desc": "Hoe meldingen dit apparaat bereiken: Firebase Cloud Messaging van Google, of een UnifiedPush-distributor-app (zoals ntfy) voor bezorging zonder Google.",
         "transport_fcm": "Google (FCM)",
         "transport_label": "Bezorgmethode",
         "transport_unifiedpush": "UnifiedPush",
         "up_distributor_desc": "Er zijn meerdere UnifiedPush-distributor-apps geïnstalleerd - kies de app die meldingen moet bezorgen.",
         "up_distributor_label": "Distributor",
-        "up_no_distributor": "Er is geen UnifiedPush-distributor-app geïnstalleerd op dit apparaat. Installeer er een (bijvoorbeeld ntfy) en probeer het opnieuw."
+        "up_no_distributor": "Er is geen UnifiedPush-distributor-app geïnstalleerd op dit apparaat. Installeer er een (bijvoorbeeld ntfy) en probeer het opnieuw.",
+        "accounts_desc_mobile": "Achtergrondmeldingen van elk ingelogd account op dit apparaat. Schakel naar een account om ze daarvoor aan of uit te zetten.",
+        "err_account_changed": "Het account is gewijzigd terwijl push werd ingesteld. Probeer het opnieuw.",
+        "err_apns_empty": "iOS gaf een leeg pushtoken terug.",
+        "err_apns_token": "iOS kon geen pushtoken uitgeven ({detail}).",
+        "err_relay_no_apns": "De push-relay op {url} levert nog niet aan iPhones en iPads.",
+        "err_url_refused": "De mailserver weigert meldingen naar de relay op {url} te sturen. Hij accepteert alleen https-adressen op een openbare domeinnaam, geen privé-IP-adres of lokale naam zoals localhost, .local of .lan. Gebruik de gehoste relay of geef je relay een openbare domeinnaam."
       },
       "calendar": {
         "invitation_parsing": "E-mailuitnodigingen herkennen",
@@ -1082,6 +1254,7 @@
       "clear_title": "Offline e-mail wissen",
       "days_ago": "{count} d geleden",
       "description": "Download recente berichten zodat ze direct openen en zonder verbinding leesbaar blijven. Alleen de berichttekst — bijlagen worden nog steeds opgehaald wanneer nodig.",
+      "description_account": "Recente berichten van {account} op dit apparaat bewaren, zodat ze ook zonder verbinding openen. Elk account heeft een eigen periode en grootte.",
       "downloading": "Downloaden {completed}/{total}…",
       "enabled": "Recente e-mail in cache bewaren",
       "enabled_desc": "Als dit aanstaat, bewaart de app berichtteksten uit de gekozen periode op dit apparaat.",
@@ -1102,7 +1275,15 @@
       "window": "Periode",
       "window_24h": "Afgelopen 24 uur",
       "window_days": "Afgelopen {count} dagen",
-      "window_desc": "Hoe ver terug er in de cache wordt bewaard, gemeten naar de ontvangstdatum van het bericht."
+      "window_desc": "Hoe ver terug er in de cache wordt bewaard, gemeten naar de ontvangstdatum van het bericht.",
+      "description_short": "Recente berichten op dit apparaat bewaren, zodat ze ook zonder verbinding openen.",
+      "keep_24h": "24 uur",
+      "keep_days": "{count, plural, one {# dag} other {# dagen}}",
+      "keep_from": "Periode",
+      "messages_offline": "{count, plural, one {# bericht offline} other {# berichten offline}}",
+      "synced": "Laatst gesynchroniseerd: {when}",
+      "use_at_most": "Maximale grootte",
+      "used_of": "{used} van {limit} MB"
     },
     "plugins": {
       "mobile_description": "Plug-ins draaien in de webmail en breiden die uit in de browser.",
@@ -1120,7 +1301,10 @@
         "not_set": "Niet ingesteld",
         "pick": "Certificaat kiezen",
         "pick_failed": "Kiezen mislukt",
-        "title": "TLS-clientcertificaat"
+        "title": "TLS-clientcertificaat",
+        "clear_message_ios": "Nieuwe verzoeken bieden geen certificaat meer aan. Het certificaat wordt uit de app verwijderd; kies het bestand opnieuw om het weer te gebruiken.",
+        "description_ios": "Importeert een certificaatbestand om je tijdens de TLS-handshake bij de server te authenticeren. Handig als de reverse proxy mTLS afdwingt.",
+        "hint_ios": "Kies het certificaatbestand (.p12 of .pfx) in Bestanden en voer het wachtwoord in."
       },
       "credentials": {
         "allowed_ips": "Toegestane IP's (optioneel)",
@@ -1136,24 +1320,29 @@
         "remove_message": "Elke client die het gebruikt, werkt dan niet meer.",
         "remove_title": "Inloggegevens verwijderen?"
       },
+      "description": "Beheer je wachtwoord, tweefactorauthenticatie en beveiligingsinstellingen",
       "display_name": {
         "error_title": "Bijwerken mislukt"
       },
       "encryption": {
-        "no_keys": "Voeg eerst een openbare sleutel toe - versleuteling in rust heeft er een nodig."
+        "no_keys": "Voeg eerst een openbare sleutel toe - versleuteling in rust heeft er een nodig.",
+        "turned_off_on_server": "Versleuteling in rust stond aan en is op de server uitgeschakeld, zoals de update naar Stalwart 1.0.2 doet. Nieuwe e-mail wordt onversleuteld opgeslagen tot je het hier weer inschakelt."
       },
       "load_error": "Kan beveiligingsinstellingen niet laden.",
       "not_supported": "Beheer van accountbeveiliging vereist een Stalwart-server. Deze functies zijn niet beschikbaar voor dit account.",
-      "offline": "U bent offline. De beveiligingsinstellingen van het account hebben een actieve verbinding met de server nodig.",
+      "offline": "Je bent offline. De beveiligingsinstellingen van het account hebben een actieve verbinding met de server nodig.",
       "password": {
         "change": "Wachtwoord wijzigen",
-        "changed": "Uw accountwachtwoord is bijgewerkt.",
+        "changed": "Je accountwachtwoord is bijgewerkt.",
         "changed_title": "Wachtwoord gewijzigd",
         "description": "Wijzig het wachtwoord voor dit account.",
         "error": "Kan wachtwoord niet wijzigen.",
         "mismatch": "De wachtwoorden komen niet overeen.",
         "toggle_visibility": "Wachtwoord tonen of verbergen",
-        "too_short": "Het nieuwe wachtwoord moet minimaal 8 tekens bevatten."
+        "too_short": "Het nieuwe wachtwoord moet minimaal 8 tekens bevatten.",
+        "changed_sign_in_again": "Je accountwachtwoord is bijgewerkt. Log opnieuw in met het nieuwe wachtwoord.",
+        "session_ended": "Door het wijzigen van het wachtwoord is deze sessie beëindigd. Log opnieuw in met je nieuwe wachtwoord.",
+        "session_ended_title": "Opnieuw inloggen"
       },
       "public_keys": {
         "add_error": "Kan openbare sleutel niet toevoegen",
@@ -1167,23 +1356,31 @@
       "two_factor": {
         "active": "Actief",
         "code": "Verificatiecode",
-        "code_required": "Voer de 6-cijferige code uit uw app in.",
+        "code_required": "Voer de 6-cijferige code uit je app in.",
         "description": "Vraag bij het inloggen om een eenmalige code.",
         "disable": "Uitschakelen",
         "disable_error": "Kan tweefactorauthenticatie niet uitschakelen.",
-        "disable_hint": "Voer uw wachtwoord in om tweefactorauthenticatie uit te schakelen.",
+        "disable_hint": "Voer je wachtwoord in om tweefactorauthenticatie uit te schakelen.",
         "enable_error": "Kan tweefactorauthenticatie niet inschakelen.",
-        "enabled_message": "De volgende keer dat u inlogt, wordt u om een code gevraagd.",
+        "enabled_message": "De volgende keer dat je inlogt, word je om een code gevraagd.",
         "enabled_title": "Tweefactorauthenticatie ingeschakeld",
-        "enrol_hint": "Voeg dit geheim toe aan uw authenticator-app en voer daarna de 6-cijferige code in om te bevestigen.",
+        "enrol_hint": "Voeg dit geheim toe aan je authenticator-app en voer daarna de 6-cijferige code in om te bevestigen.",
         "inactive": "Inactief",
         "label": "Authenticator-app",
         "manual_secret": "Of voer dit geheim handmatig in",
         "no_app": "Kon geen authenticator-app openen. Voeg het geheim hieronder handmatig toe.",
         "no_app_title": "Geen authenticator-app",
         "open_app": "Toevoegen aan authenticator-app",
-        "password_required": "Voer uw huidige wachtwoord in.",
-        "section_title": "Tweefactorauthenticatie"
+        "password_required": "Voer je huidige wachtwoord in.",
+        "section_title": "Tweefactorauthenticatie",
+        "disable_hint_code": "Voer je wachtwoord en een code uit je authenticator-app in om tweefactorauthenticatie uit te schakelen."
+      },
+      "restricted": "Je server laat alleen apps die de beheerder heeft goedgekeurd het wachtwoord, tweefactorauthenticatie, app-wachtwoorden en API-sleutels wijzigen. Bulwark is zonder die goedkeuring ingelogd, dus e-mail, contacten, agenda's en bestanden werken, maar deze instellingen niet. Wijzig ze in de webinterface van je server of in de Bulwark-webmail.",
+      "restricted_sign_in_again": "Bulwark logde in voordat je server apps deze instellingen liet beheren. Log opnieuw in om hier het wachtwoord, tweefactorauthenticatie, app-wachtwoorden en API-sleutels te beheren.",
+      "screen_privacy": {
+        "block_screenshots": "Schermafbeeldingen blokkeren",
+        "block_screenshots_description": "Voorkomt schermafbeeldingen en schermopnamen van de app en verbergt de inhoud in het overzicht van recente apps.",
+        "title": "Schermprivacy"
       }
     },
     "sidebar_apps": {
@@ -1207,6 +1404,23 @@
       "mobile_description": "E-mail ondertekenen en versleutelen met S/MIME-certificaten.",
       "mobile_explainer": "S/MIME is nog niet beschikbaar in de mobiele app. Beheer sleutels en certificaten in de webmail; ondertekende berichten worden hier zonder verificatie getoond."
     },
+    "sync": {
+      "account": "Bewaar ze in",
+      "account_desc": "Eén account bewaart de instellingen van de hele app.",
+      "description": "Bewaar je instellingen in je e-mailaccount, zodat je andere apparaten dezelfde hebben.",
+      "enabled": "Instellingen synchroniseren",
+      "enabled_desc": "Keuzes die bij één apparaat passen, zoals het leesvenster en offline mail, blijven op dat apparaat.",
+      "keep_mine": "Die van dit apparaat gebruiken",
+      "replaced": "{count, plural, one {# instelling op dit apparaat volgt nu je account.} other {# instellingen op dit apparaat volgen nu je account.}}",
+      "reset_everywhere": "Het synchroniseren van instellingen staat aan, dus ze worden ook op je andere apparaten gereset.",
+      "status_full": "Het account heeft geen ruimte meer voor instellingen.",
+      "status_signed_out": "Het account dat je instellingen bewaarde, is afgemeld. Kies het account waarin ze bewaard worden.",
+      "status_syncing": "Synchroniseren…",
+      "status_unreachable": "Het account was niet bereikbaar. Er wordt opnieuw geprobeerd.",
+      "status_unsupported": "De mailserver van dit account kan geen instellingen bewaren.",
+      "title": "Instellingen synchroniseren",
+      "too_large": "{count, plural, one {# lange lijst blijft op dit apparaat: het account heeft geen ruimte voor meer.} other {# lange lijsten blijven op dit apparaat: het account heeft geen ruimte voor meer.}}"
+    },
     "tabs": {
       "plugins": "Plug-ins",
       "updates": "Updates",
@@ -1217,7 +1431,11 @@
       "layout": "Indeling",
       "sidebar_apps": "Zijbalk-apps",
       "templates": "Sjablonen",
-      "themes": "Thema's"
+      "themes": "Thema's",
+      "about": "Over",
+      "downloads": "Downloads",
+      "storage": "Opslag en back-up",
+      "troubleshooting": "Probleemoplossing"
     },
     "templates": {
       "delete_confirm": "\"{name}\" definitief verwijderen?",
@@ -1229,7 +1447,8 @@
       "imported_count": "{count, plural, one {# sjabloon} other {# sjablonen}} toegevoegd.",
       "is_html": "Inhoud is HTML",
       "placeholders_hint": "Plaatshouders: {{recipient_name}}, {{company}}, {{date}}, {{day_of_week}}, {{sender_name}}",
-      "share_unavailable": "Delen niet mogelijk"
+      "share_unavailable": "Delen niet mogelijk",
+      "import_json_label": "Sjablonen als JSON"
     },
     "themes": {
       "default_description": "De standaard lichte en donkere paletten.",
@@ -1238,6 +1457,18 @@
     "vacation": {
       "warnings": {
         "date_format": "Datums moeten de vorm \"YYYY-MM-DD\" of \"YYYY-MM-DD HH:MM\" hebben"
+      },
+      "date_range": {
+        "description": "Het automatische antwoord eventueel beperken tot een bepaalde periode",
+        "title": "Periode"
+      },
+      "message": {
+        "description": "Het bericht dat als antwoord wordt verzonden",
+        "title": "Automatisch antwoord"
+      },
+      "status": {
+        "ended": "Beëindigd",
+        "scheduled": "Gepland"
       }
     },
     "composer": {
@@ -1257,21 +1488,147 @@
       "appearance": "Weergave",
       "general": "Algemeen",
       "privacy": "Privacy en beveiliging"
+    },
+    "about": {
+      "check_now": "Nu controleren",
+      "checked_at": "Gecontroleerd {when}",
+      "licences": "Opensourcelicenties",
+      "licences_desc": "AGPL-3.0 voor de app en de bibliotheken die ze gebruikt",
+      "never_checked": "Nog niet gecontroleerd",
+      "privacy": "Privacy",
+      "privacy_desc": "Wat op dit apparaat blijft en wat naar je server gaat",
+      "report_problem": "Een probleem melden",
+      "report_problem_desc": "Opent een issue op GitHub met de versie al ingevuld",
+      "server": "Server",
+      "server_value": "{host} · ingelogd als {user}",
+      "source_code": "Broncode",
+      "this_device": "Dit apparaat",
+      "this_device_desc": "Waarmee de app verbonden is en hoe je hulp krijgt.",
+      "up_to_date": "Up-to-date",
+      "updates": "Updates"
+    },
+    "accessibility": {
+      "cvd_palette": {
+        "description_mobile": "Gebruikt label- en agendakleuren die goed te onderscheiden blijven bij rood-groen- of blauw-geelkleurenblindheid."
+      },
+      "font": {
+        "description_ios": "Atkinson Hyperlegible en Lexend zijn ontworpen om letters makkelijk uit elkaar te houden; OpenDyslexic helpt sommige mensen met dyslexie. Op dit apparaat wordt het lettertype gebruikt voor berichten in platte tekst."
+      },
+      "plain_language": {
+        "description_mobile": "Eenvoudigere woorden in instellingen en foutmeldingen. Beschikbaar in het Engels, Duits en Vietnamees.",
+        "label": "Makkelijke taal"
+      },
+      "presets": {
+        "applied_mobile": "{name} heeft {count, plural, one {# instelling} other {# instellingen}} gewijzigd",
+        "apply": "Toepassen",
+        "apply_named": "{name} toepassen",
+        "dyslexia": {
+          "description_mobile": "Atkinson Hyperlegible als lettertype, ook voor berichten in platte tekst."
+        },
+        "low-vision": {
+          "description_mobile": "Tekst op 150% en labels onder de pictogrammen in de werkbalk."
+        },
+        "motion": {
+          "description_mobile": "Geen animaties of schuifovergangen."
+        },
+        "screen-reader": {
+          "description_mobile": "Geen groepering in gesprekken, zodat elk bericht een eigen rij is."
+        }
+      },
+      "reduce_motion": {
+        "description_mobile": "Schakelt schuivende panelen en overgangen uit. De app doet dit ook wanneer minder beweging aanstaat in de instellingen van je apparaat."
+      },
+      "text_size": {
+        "description_mobile": "Schaalt de tekst van de app bovenop de tekstgrootte van je apparaat. 100% is de grootte van je apparaat."
+      },
+      "toast_duration": {
+        "automatic": "Automatisch (langer met een schermlezer)"
+      }
+    },
+    "backup": {
+      "description": "Zet je instellingen over naar een ander apparaat of naar de webmail.",
+      "export_import": "Exporteren of importeren",
+      "export_import_desc": "Een JSON-bestand, in hetzelfde formaat als de webmail",
+      "reset": "Herstellen",
+      "reset_desc": "Terug naar de standaardwaarden; e-mail blijft staan",
+      "title": "Back-up van instellingen"
+    },
+    "licences": {
+      "app_desc": "De app is vrije software onder de {licence}. Je mag hem gebruiken, bestuderen, delen en aanpassen.",
+      "libraries": "Bibliotheken",
+      "libraries_desc": "Opensourcecode waarmee de app is gebouwd.",
+      "read_licence": "Volledige licentietekst lezen"
+    },
+    "privacy": {
+      "favicons": "Afzenderpictogrammen voor zakelijke e-mail komen van de pictogramdienst van DuckDuckGo, die het domein van de afzender ziet. Zet ze uit onder Uiterlijk → Afzender-favicons.",
+      "no_tracking": "De app heeft geen analytics en geen advertenties.",
+      "other_title": "Andere verbindingen",
+      "phone_backup": "Niets daarvan gaat naar de cloudback-up van Android.",
+      "phone_secure": "Je inloggegevens worden bewaard in de beveiligde opslag van het systeem. Instellingen, de offline e-mailcache en wijzigingen die nog moeten synchroniseren worden in de eigen opslag van de app bewaard.",
+      "phone_title": "Op dit apparaat",
+      "push_apple": "Als meldingen aanstaan, laat je server de push-relay ({relay}) weten dat er iets is veranderd, en de relay wekt de app via de pushdienst van Apple. De relay ziet een apparaattoken en een wijzigingsmarkering, nooit je e-mail. Onder Meldingen kun je je eigen relay gebruiken.",
+      "push_google": "Als meldingen aanstaan, laat je server de push-relay ({relay}) weten dat er iets is veranderd, en de relay wekt de app via de pushdienst van Google. De relay ziet een apparaattoken en een wijzigingsmarkering, nooit je e-mail. Onder Meldingen kun je je eigen relay gebruiken.",
+      "push_title": "Pushmeldingen",
+      "server": "E-mail, agenda's, contacten en bestanden worden van je server geladen en daar weer opgeslagen. Afgezien van de verbindingen hieronder praat de app alleen met je server.",
+      "server_title": "Je mailserver",
+      "updates": "De app vraagt GitHub om de nieuwste release, zodat je over updates kunt worden geïnformeerd.",
+      "updates_android": "De app vraagt GitHub om de nieuwste release, zodat je over updates kunt worden geïnformeerd. Zet dat uit onder Updates."
+    },
+    "summary": {
+      "accessibility": "Tekstgrootte, beweging, bevestigingen",
+      "composing": "Handtekening, verzendvertraging, concepten",
+      "contacts": "Adresboeken, sortering",
+      "content_senders": "Externe afbeeldingen, vertrouwde afzenders",
+      "downloads": "Bestandsnamen voor opgeslagen e-mail",
+      "events_off": "evenementen uit",
+      "events_on": "evenementen aan",
+      "files": "Weergave, sortering, miniaturen",
+      "filters": "Regels voor inkomende e-mail",
+      "first_day": "{firstDay, plural, =0 {zondag} =6 {zaterdag} other {maandag}}",
+      "folders": "Maken, hernoemen, rollen",
+      "identities": "Adressen waarmee je verzendt",
+      "keywords": "Labelnamen en -kleuren",
+      "layout": "Snelle acties, vegen, lijstvolgorde",
+      "mail_off": "E-mail uit",
+      "mail_on": "E-mail aan",
+      "offline_off": "Offline e-mail uit",
+      "offline_on": "Offline e-mail aan · {days, plural, one {# dag} other {# dagen}}, {mb} MB",
+      "reading": "Leesstatus, verwijderen, bijlagen",
+      "security": "Wachtwoord, tweefactor, app-wachtwoorden",
+      "sidebar_apps": "Webapps in het zijmenu",
+      "templates": "Herbruikbare berichten",
+      "updates": "Nieuwe versies installeren",
+      "vacation": "Automatisch antwoord tijdens afwezigheid",
+      "version": "Versie {version}",
+      "week_starts": "week begint op {day}"
+    },
+    "troubleshooting": {
+      "cache_desc": "Als een lijst verouderd of verkeerd lijkt.",
+      "cache_title": "Gegevens in de cache",
+      "row_desc": "Cachegegevens vernieuwen, debuglogboek",
+      "title": "Probleemoplossing"
     }
   },
   "sharing": {
     "directory_failed": "Kan de lijst met gebruikers en groepen niet laden.",
-    "directory_not_browsable": "Uw server staat u niet toe de gebruikersdirectory te doorbladeren.",
-    "directory_restricted": "Uw server staat het doorbladeren van de gebruikersdirectory niet toe, daarom worden alleen uw groepen en personen die iets met u hebben gedeeld weergegeven. Een beheerder kan directoryquery's inschakelen in de instellingen voor delen van Stalwart.",
+    "directory_not_browsable": "Je server staat je niet toe de gebruikersdirectory te doorbladeren.",
+    "directory_restricted": "Je server staat het doorbladeren van de gebruikersdirectory niet toe, daarom worden alleen je groepen en personen die iets met jou hebben gedeeld weergegeven. Een beheerder kan directoryquery's inschakelen in de instellingen voor delen van Stalwart.",
     "unknown_user": "Onbekende gebruiker"
   },
   "sidebar": {
     "account_error": "Actie vereist",
     "remove_account_hint": "Lang drukken om dit account te verwijderen",
-    "remove_account_message": "Uitloggen van {account} op dit apparaat. Uw e-mail blijft op de server.",
+    "remove_account_message": "Uitloggen van {account} op dit apparaat. Je e-mail blijft op de server.",
     "remove_account_title": "Account verwijderen?",
     "show_unread": "Ongelezen tonen",
-    "tab_unavailable": "{name} (niet beschikbaar)"
+    "tab_unavailable": "{name} (niet beschikbaar)",
+    "account_sign_in_again": "Opnieuw inloggen",
+    "account_unread": "{count} ongelezen",
+    "sign_out_all_confirm_message": "Alle accounts worden van dit apparaat verwijderd. Je kunt op elk moment opnieuw inloggen.",
+    "sign_out_all_confirm_title": "Afmelden bij alle accounts?",
+    "sign_out_confirm_message": "Het account wordt van dit apparaat verwijderd. Je kunt op elk moment opnieuw inloggen.",
+    "sign_out_confirm_title": "Afmelden?",
+    "sign_out_confirm_title_account": "Afmelden bij {account}?"
   },
   "unified_mailbox": {
     "accounts_failed": "{count, plural, one {# account kon niet worden geladen} other {# accounts konden niet worden geladen}}"
@@ -1322,5 +1679,316 @@
     "severity_security": "Beveiliging",
     "title": "App-updates",
     "verifying": "Controleren…"
+  },
+  "deep_link": {
+    "open_failed": "Kan dit niet openen"
+  },
+  "delegates": {
+    "remove_for": "Toegang voor {name} intrekken"
+  },
+  "encryption": {
+    "armored_key": "ASCII-armored sleutel",
+    "banner": {
+      "checking": "Versleuteling en handtekening controleren…",
+      "decrypted": "Ontsleuteld ({kind})",
+      "failed": "Kan niet ontsleutelen: {reason}",
+      "invalid": "Ongeldige handtekening ({kind})",
+      "invalid_reason": "Ongeldige handtekening ({kind}): {reason}",
+      "locked": "Versleuteld ({kind}). Ontgrendel je sleutel om het te lezen.",
+      "no_key": "Versleuteld ({kind}) voor een sleutel die niet op dit apparaat staat.",
+      "self_signed": "Het certificaat is zelfondertekend en niet uitgegeven door een bekende instantie.",
+      "signed": "Geldige handtekening ({kind})",
+      "signed_by": "Geldige handtekening ({kind}) van {signer}",
+      "signer_mismatch": "De ondertekenaar is niet de afzender die bij Van staat.",
+      "unknown_key": "Ondertekend ({kind}) met een sleutel die je niet hebt geïmporteerd.",
+      "unsupported": "Versleuteld met {algorithm}, dat de app niet kan ontsleutelen.",
+      "key_offered": "Het bericht bevat een openbare sleutel voor {email}. Vingerafdruk: {fingerprint}",
+      "save_key": "Sleutel voor {email} opslaan",
+      "save_key_failed": "Kan de sleutel niet opslaan"
+    },
+    "check_description": "Test op dit apparaat elk algoritme dat PGP en S/MIME gebruiken.",
+    "check_run": "Controle starten",
+    "check_title": "Ondersteuning voor versleuteling controleren",
+    "delete_private_message": "{key} en de privésleutel worden van dit apparaat verwijderd. E-mail die ervoor is versleuteld, kun je hier niet meer lezen tenzij je hem opnieuw importeert.",
+    "delete_public_message": "{key} wordt van dit apparaat verwijderd.",
+    "delete_title": "Sleutel verwijderen?",
+    "expired": "Verlopen op {date}",
+    "expires": "Verloopt op {date}",
+    "find_key": "Een sleutel zoeken op keys.openpgp.org",
+    "import": "Importeren",
+    "import_cert": "Certificaat importeren",
+    "import_p12": "S/MIME-certificaat importeren (.p12)",
+    "import_pgp_file": "PGP-sleutelbestand importeren",
+    "import_public_file": "Bestand met openbare sleutel importeren",
+    "imported": "{key} geïmporteerd",
+    "lock": "Vergrendelen",
+    "lock_all": "Alle sleutels vergrendelen",
+    "lock_all_description": "De ontgrendelde sleutels vergeten totdat je hun wachtwoordzin opnieuw invoert.",
+    "locked": "Vergrendeld",
+    "locked_all": "Sleutels vergrendeld",
+    "lookup_confirm": "Vergelijk deze vingerafdruk met die van de eigenaar (persoonlijk of telefonisch doorgegeven) voordat je de sleutel importeert.",
+    "lookup_none": "Geen sleutel gevonden.",
+    "lookup_placeholder": "E-mailadres of vingerafdruk",
+    "lookup_search": "Zoeken",
+    "lookup_verified": "De sleutel heeft de vingerafdruk waarnaar je zocht.",
+    "no_other_keys": "Nog geen.",
+    "no_own_keys": "Nog geen sleutels.",
+    "not_a_key": "Dit is geen sleutel of certificaat dat de app kan lezen.",
+    "others_description": "Openbare sleutels en certificaten om voor te versleutelen en handtekeningen mee te controleren. Sleutels uit ondertekende e-mail en uit je contacten worden ook gebruikt.",
+    "others_title": "Sleutels van anderen",
+    "own_description": "E-mail ondertekenen en ontsleutelen met OpenPGP of S/MIME. Privésleutels blijven in de beveiligde opslag van dit apparaat en worden één keer per app-sessie ontgrendeld met hun wachtwoordzin.",
+    "own_title": "Je sleutels",
+    "p12_password_message": "Voer het wachtwoord in waarmee het .p12-bestand is geëxporteerd. Je hebt het opnieuw nodig om de sleutel te ontgrendelen nadat de app opnieuw is gestart.",
+    "p12_password_title": "Certificaatwachtwoord",
+    "passphrase": "Wachtwoordzin",
+    "passphrase_message": "Voer de wachtwoordzin van deze sleutel in. Die wordt nu gecontroleerd en één keer per app-sessie opnieuw gevraagd.",
+    "passphrase_title": "Wachtwoordzin van sleutel",
+    "password": "Wachtwoord",
+    "paste_pgp": "PGP-sleutel plakken",
+    "paste_public": "Openbare sleutel plakken",
+    "share_cert": "Certificaat delen",
+    "share_key": "Openbare sleutel delen",
+    "tab": "Versleuteling",
+    "title": "Versleuteling",
+    "unlock": "Ontgrendelen",
+    "unlock_pgp_message": "Voer de wachtwoordzin van je PGP-sleutel {key} in.",
+    "unlock_read_reason": "Het bericht is versleuteld voor deze sleutel.",
+    "unlock_smime_message": "Voer het wachtwoord van je S/MIME-certificaat {key} in.",
+    "unlock_title": "Sleutel ontgrendelen",
+    "unlocked": "Ontgrendeld",
+    "unlocking": "Ontgrendelen…",
+    "wrong_passphrase": "Die wachtwoordzin klopt niet."
+  },
+  "notifications": {
+    "vacation_filters_off": "Afwezigheidsinstellingen opgeslagen, maar je filters staan uit. Sla opnieuw op om ze weer in te schakelen."
+  },
+  "offlineWipe": {
+    "hidden_until_sign_in": "De server accepteert de opgeslagen inloggegevens voor {account} niet meer. De e-mail van dit account blijft op dit apparaat verborgen tot je opnieuw inlogt."
+  },
+  "outbox": {
+    "discard": "Verwijderen",
+    "discard_body": "Het wordt niet verzonden en de tekst gaat verloren.",
+    "discard_title": "Dit bericht verwijderen?",
+    "failed_count": "{count, plural, one {# bericht} other {# berichten}} niet verzonden",
+    "move_failed_body": "Het bericht blijft in Postvak UIT. Probeer het opnieuw wanneer de verbinding terug is.",
+    "move_failed_title": "Kan niet naar Concepten verplaatsen",
+    "move_to_drafts": "Naar Concepten verplaatsen",
+    "open_hint": "Opent Postvak UIT",
+    "queued_body": "Het wordt verzonden zodra je weer online bent.",
+    "queued_title": "Opgeslagen in Postvak UIT",
+    "retry": "Opnieuw proberen",
+    "send_failed": "Een bericht in Postvak UIT kon niet worden verzonden",
+    "sent": "Bericht uit Postvak UIT verzonden",
+    "status_failed": "Niet verzonden",
+    "status_failed_reason": "Niet verzonden: {reason}",
+    "status_offline": "Wacht op verbinding",
+    "status_retrying": "Wacht op verzenden",
+    "status_sending": "Verzenden…",
+    "title": "Postvak UIT",
+    "waiting": "{count, plural, one {# bericht} other {# berichten}} in Postvak UIT",
+    "already_sent": "Dit bericht is al verzonden"
+  },
+  "push": {
+    "ios": {
+      "more_messages": "en nog {count}",
+      "no_subject": "(geen onderwerp)"
+    }
+  },
+  "widgets": {
+    "attachments": {
+      "empty": "Geen recente bijlagen",
+      "from_mail": "uit e-mail",
+      "title": "Bijlagen",
+      "unknown_sender": "Onbekende afzender"
+    },
+    "birthdays": {
+      "empty": "Geen verjaardagen binnenkort",
+      "empty_body": "Verjaardagen komen uit je contacten.",
+      "in_days": "{count, plural, one {over # dag} other {over # dagen}}",
+      "send_wishes": "Feliciteren",
+      "title": "Verjaardagen",
+      "wishes_subject": "Gefeliciteerd met je verjaardag!"
+    },
+    "calendar": {
+      "agenda": "Agenda",
+      "agenda_more": "{day}: {events}",
+      "all_day": "Hele dag",
+      "join": "Deelnemen",
+      "join_named": "Deelnemen aan {name}",
+      "more_this_week": "{count, plural, one {nog # deze week} other {nog # deze week}}",
+      "no_more_today": "Geen evenementen meer vandaag",
+      "nothing_planned": "Niets in de agenda",
+      "now": "Nu",
+      "open": "Openen",
+      "running_late": "Ik ben later",
+      "running_late_body": "Ik ben een paar minuten later voor {title}.",
+      "running_late_subject": "Later: {title}",
+      "today": "Vandaag",
+      "tomorrow": "Morgen",
+      "unit_days": "{count, plural, one {dag} other {dagen}}",
+      "unit_hours": "{count, plural, one {uur} other {uur}}",
+      "unit_minutes": "{count, plural, one {min} other {min}}",
+      "unsupported": "Agenda is niet beschikbaar op deze server",
+      "untitled": "(geen titel)",
+      "video_call": "Videogesprek"
+    },
+    "countdown": {
+      "days": "{count, plural, one {dag} other {dagen}}",
+      "empty": "Geen komende evenementen"
+    },
+    "draft": {
+      "edited_at": "Bewerkt {when}",
+      "edited_minutes": "{count, plural, one {# min geleden bewerkt} other {# min geleden bewerkt}}",
+      "edited_now": "Zojuist bewerkt",
+      "empty": "Geen concepten",
+      "empty_body": "Berichten die je begint en niet verzendt, wachten hier.",
+      "keep_writing": "Verder schrijven",
+      "title": "Concepten"
+    },
+    "files": {
+      "empty": "Nog geen bestanden",
+      "recent": "Onlangs gewijzigd",
+      "unsupported": "Bestanden zijn niet beschikbaar op deze server"
+    },
+    "free": {
+      "busy_until": "Bezet tot {time}",
+      "free_rest": "Vrij voor de rest van de dag",
+      "free_until": "Vrij tot {time}",
+      "mail": "Mijn vrije tijden mailen",
+      "mail_subject": "Mijn vrije tijden deze week",
+      "no_calendar": "Geen agenda in dit account",
+      "then": "daarna {title}",
+      "then_free": "daarna vrij"
+    },
+    "hub": {
+      "all_clear": "Je bent helemaal bij",
+      "mail_unread": "E-mail · {count} ongelezen",
+      "next": "Volgende",
+      "next_on": "Volgende · {day}",
+      "no_events": "Geen komende evenementen",
+      "now": "Nu",
+      "tasks_due": "Taken · {count} te doen"
+    },
+    "invites": {
+      "accept": "Accepteren",
+      "decline": "Weigeren",
+      "empty": "Geen openstaande uitnodigingen",
+      "label": "Uitnodiging · {name}",
+      "label_plain": "Uitnodiging",
+      "maybe": "Misschien",
+      "position": "{index} van {count}"
+    },
+    "mail": {
+      "all_accounts": "Alle accounts",
+      "all_caught_up": "Helemaal bij",
+      "archive": "Archiveren",
+      "delete": "Verwijderen",
+      "empty_all_accounts": "Je postvakken zijn leeg",
+      "empty_inbox": "Je Postvak IN is leeg",
+      "folders": "Mappen",
+      "changes_waiting": "{count, plural, one {# wijziging wacht} other {# wijzigingen wachten}}",
+      "changes_waiting_short": "{count} wachtend",
+      "inbox": "Postvak IN",
+      "more_unread": "+{count} meer ongelezen",
+      "no_folders": "Geen mappen om te tonen",
+      "no_starred": "Geen e-mail met ster",
+      "no_starred_body": "Geef een bericht een ster om het hier te bewaren.",
+      "no_subject": "(geen onderwerp)",
+      "no_unread": "Geen ongelezen berichten in je Postvak IN.",
+      "position": "{index} van {count}",
+      "reply": "Beantwoorden",
+      "scheduled": "Gepland",
+      "starred": "Met ster",
+      "unread": "ongelezen"
+    },
+    "notice": {
+      "archive": "Kan niet archiveren. Tik om het opnieuw te proberen.",
+      "mark_read": "Kan niet als gelezen markeren. Tik om het opnieuw te proberen.",
+      "rsvp": "Kan je antwoord niet verzenden. Tik om het opnieuw te proberen.",
+      "task": "Kan “{title}” niet bijwerken. Tik om het opnieuw te proberen.",
+      "trash": "Kan niet verwijderen. Tik om het opnieuw te proberen."
+    },
+    "people": {
+      "empty": "Nog geen favorieten",
+      "empty_body": "De mensen van wie je het vaakst iets hoort, verschijnen hier.",
+      "favourites": "Favorieten"
+    },
+    "relative": {
+      "days": "{count, plural, one {over # dag} other {over # dagen}}",
+      "hours": "over {count} u",
+      "minutes": "over {count} min",
+      "now": "nu"
+    },
+    "scheduled": {
+      "day_at": "{day}, {time}",
+      "empty": "Niets gepland",
+      "empty_body": "Berichten die je inplant om later te verzenden, verschijnen hier.",
+      "no_recipient": "(geen ontvanger)",
+      "sending": "Wordt nu verzonden",
+      "to": "Aan: {name}",
+      "today_at": "Vandaag, {time}",
+      "tomorrow_at": "Morgen, {time}",
+      "waiting": "Wacht op netwerk",
+      "waiting_body": "Wijzigingen die je offline hebt gemaakt, worden verzonden zodra je weer online bent."
+    },
+    "search": {
+      "no_recent": "Je recente zoekopdrachten verschijnen hier.",
+      "placeholder": "E-mail zoeken…",
+      "recent": "Recente zoekopdrachten"
+    },
+    "shortcuts": {
+      "calendar": "Agenda",
+      "compose": "Nieuw bericht",
+      "contacts": "Contacten",
+      "files": "Bestanden"
+    },
+    "state": {
+      "error": "Kan deze widget niet tonen",
+      "loading": "Laden…",
+      "open_app": "Open de app één keer als dit leeg blijft.",
+      "open_to_load": "Open Bulwark om dit te laden",
+      "signed_out": "Log in bij Bulwark"
+    },
+    "storage": {
+      "no_limit": "Geen opslaglimiet",
+      "title": "Opslag",
+      "unavailable": "Geen quotumgegevens",
+      "used_of": "{used} van {total}"
+    },
+    "tag": {
+      "empty": "Nog geen labels",
+      "empty_body": "Labels die je in de app toevoegt, verschijnen hier.",
+      "messages": "{count, plural, one {bericht} other {berichten}}",
+      "total": "{count, plural, one {# bericht} other {# berichten}}"
+    },
+    "tasks": {
+      "all_done": "Alles klaar",
+      "empty": "Geen openstaande taken",
+      "mark_complete": "Markeren als klaar",
+      "mark_incomplete": "Markeren als niet klaar",
+      "no_title": "(geen titel)",
+      "off": "Taken staan uit",
+      "off_body": "Schakel taken in bij de agenda-instellingen van de app",
+      "open_count": "{count} open",
+      "overdue": "Achterstallig",
+      "still_open": "nog {count} open",
+      "title": "Taken",
+      "today": "Vandaag",
+      "tomorrow": "Morgen"
+    },
+    "vacation": {
+      "active": "Actief",
+      "inactive": "Inactief",
+      "subject": "Onderwerp: {subject}",
+      "title": "Afwezigheid",
+      "unsupported": "Afwezigheidsantwoorden zijn niet beschikbaar",
+      "until": "Tot {date}"
+    }
+  },
+  "server_status": {
+    "unreachable": "{host} is niet bereikbaar. Nieuwe e-mail komt mogelijk niet aan.",
+    "server_error": "{host} heeft problemen. Nieuwe e-mail komt mogelijk niet aan.",
+    "rate_limited": "{host} beperkt het aantal verzoeken. Nieuwe e-mail kan vertraagd binnenkomen.",
+    "sign_in_failing": "De inlog bij {host} kan niet worden vernieuwd. Nieuwe e-mail komt pas binnen als dat lukt."
   }
 }

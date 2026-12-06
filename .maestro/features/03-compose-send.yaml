@@ -9,7 +9,8 @@ tags:
 - evalScript: ${output.subject = 'E2E compose ' + DEVICE + '-' + APPEARANCE + '-' + ORIENTATION + ' ' + Date.now()}
 - tapOn: "Compose"
 - extendedWaitUntil:
-    visible: "New Message"
+    visible:
+      id: "compose-header"
     timeout: 15000
 - tapOn: "Recipient email addresses"
 - inputText: "userb@example.org"
@@ -28,19 +29,18 @@ tags:
 # The attach sheet offers its options one by one (it used to be a single
 # accessibility element, and picking one opened no picker on iOS).
 - tapOn: "Attach"
+# iOS keeps "Photos & Videos"; Android names the same row "Gallery".
 - extendedWaitUntil:
     visible: "Photos & Videos"
     timeout: 10000
 - assertVisible: "Camera"
-# A server with Files offers "Upload from this device" and "Attach from
-# Files" instead of a plain "Files".
-- assertVisible: "Upload from this device|Files"
+# The phone's own files; a server with Files adds "Bulwark Files" below.
+- assertVisible: "This device"
 - takeScreenshot: compose-02-attach-sheet
 - evalScript: ${output.pickPhoto = ORIENTATION != 'landscape'}
-# The system photo picker runs in another process: XCTest sees none of its
-# elements, but taps by position reach it. Pick the first photo (the app
-# icon, added by boot-sim.sh) and confirm with the check mark. The iPad in
-# landscape lays the picker out differently, so it only closes the sheet.
+# Pick a photo in the system picker (subflows/pick-photo.yaml). The iPad in
+# landscape lays the picker out differently, so there the flow only closes
+# the sheet.
 - runFlow:
     when:
       true: ${!output.pickPhoto}
@@ -51,38 +51,41 @@ tags:
       true: ${output.pickPhoto}
     commands:
       - tapOn: "Photos & Videos"
-      - extendedWaitUntil:
-          notVisible: "Draft saved|New Message"
-          timeout: 10000
-          optional: true
-      - waitForAnimationToEnd:
-          timeout: 5000
-      - takeScreenshot: compose-03-photo-picker
-      - runFlow:
-          when:
-            true: ${DEVICE == 'tablet'}
-          commands:
-            - tapOn:
-                point: "44%,33%"
-            - waitForAnimationToEnd:
-                timeout: 2000
-            - tapOn:
-                point: "90%,26%"
-      - runFlow:
-          when:
-            true: ${DEVICE != 'tablet'}
-          commands:
-            - tapOn:
-                point: "16%,25%"
-            - waitForAnimationToEnd:
-                timeout: 2000
-            - tapOn:
-                point: "90%,13%"
+      - runFlow: ../subflows/pick-photo.yaml
 - extendedWaitUntil:
-    visible: "New Message"
+    visible:
+      id: "compose-header"
     timeout: 20000
 - waitForAnimationToEnd:
     timeout: 5000
+# The picker can also close without a photo (seen on the iPad): pick again
+# from the attach sheet, only when no icon.png chip is there at all. The
+# chip is one element, "icon.png, 37.7 KB, Remove attachment", and shows
+# the error instead of the size when the upload failed: the photo must be
+# uploaded before the message goes out.
+- runFlow:
+    when:
+      true: ${output.pickPhoto}
+    commands:
+      - runFlow:
+          when:
+            notVisible: 'icon\.png.*'
+          commands:
+            - tapOn: "Attach"
+            - extendedWaitUntil:
+                visible: "Photos & Videos"
+                timeout: 10000
+            - tapOn: "Photos & Videos"
+            - runFlow: ../subflows/pick-photo.yaml
+            - extendedWaitUntil:
+                visible:
+                  id: "compose-header"
+                timeout: 20000
+            - waitForAnimationToEnd:
+                timeout: 5000
+      - extendedWaitUntil:
+          visible: 'icon\.png, [0-9.]+ [KM]B.*'
+          timeout: 30000
 - takeScreenshot: compose-04-with-photo
 
 - tapOn: "Send"

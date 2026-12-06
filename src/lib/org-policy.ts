@@ -58,6 +58,10 @@ export interface OrgPolicy {
   organisation?: Record<string, unknown>;
   /** Domain and group overrides; empty once resolved for an account. */
   scopes: PolicyScope[];
+  /** Lists of the server's accounts show the user's own domains only (lib/directory-scope). */
+  directorySameDomainOnly?: boolean;
+  /** Account names left out of those lists, lowercase. */
+  directoryHiddenLocalparts?: string[];
 }
 
 /** Who the policy is resolved for: the account's address and its group accounts. */
@@ -154,6 +158,9 @@ function sanitizeDefaults(raw: unknown): Record<string, unknown> {
     if (!isSafeKey(key)) continue;
     if (typeof value === 'boolean' || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) {
       out[key] = value;
+    } else if (key === 'emailKeywords' && Array.isArray(value) && value.length <= 50) {
+      // The admin's default tags (webmail #1612), checked in lib/policy-keywords.
+      out[key] = value;
     }
   }
   return out;
@@ -207,8 +214,16 @@ export function sanitizePolicy(raw: unknown): OrgPolicy | null {
     forceEnabledThemes: stringList(raw.forceEnabledThemes),
     ...(isRecord(raw.organisation) ? { organisation: raw.organisation } : {}),
     scopes: sanitizeScopes(raw.scopes),
+    // The directory rules (webmail lib/directory-scope.ts); global only.
+    ...(raw.directorySameDomainOnly === true ? { directorySameDomainOnly: true } : {}),
+    ...(Array.isArray(raw.directoryHiddenLocalparts)
+      ? { directoryHiddenLocalparts: stringList(raw.directoryHiddenLocalparts).map((p) => p.trim().toLowerCase()).filter(Boolean).slice(0, 500) }
+      : {}),
   };
 }
+
+/** Organisation sections a scope replaces as a whole instead of per key. */
+const WHOLE_SECTIONS: ReadonlySet<string> = new Set(['labels', 'announcement']);
 
 function domainOf(email: string): string {
   const at = email.lastIndexOf('@');
@@ -247,7 +262,9 @@ export function resolvePolicy(policy: OrgPolicy, subject: PolicySubject | null):
       if (scope.policy.organisation) {
         const merged: Record<string, unknown> = { ...(organisation ?? {}) };
         for (const [section, values] of Object.entries(scope.policy.organisation)) {
-          merged[section] = isRecord(values) && isRecord(merged[section])
+          // A scope's own label scheme or announcement replaces the inherited
+          // one as a whole (webmail WHOLE_SECTIONS).
+          merged[section] = !WHOLE_SECTIONS.has(section) && isRecord(values) && isRecord(merged[section])
             ? { ...(merged[section] as Record<string, unknown>), ...values }
             : values;
         }
@@ -256,6 +273,67 @@ export function resolvePolicy(policy: OrgPolicy, subject: PolicySubject | null):
     }
   }
   return { ...policy, features, restrictions, defaults, ...(organisation ? { organisation } : {}), scopes: [] };
+}
+
+/**
+ * Who a login is for the device rules, from its own JMAP session (webmail
+ * lib/admin/server-device-policy.ts): its address, and every account the
+ * session lists as not personal and names by an address.
+ */
+export function policySubjectFromSession(
+  email: string,
+  accounts: Record<string, { name?: unknown; isPersonal?: unknown }>,
+): PolicySubject {
+  const own = email.trim().toLowerCase();
+  const groups = Object.values(accounts)
+    .filter((info) => info && !info.isPersonal && typeof info.name === 'string' && info.name.includes('@'))
+    .map((info) => (info.name as string).trim().toLowerCase())
+    .filter((name) => name !== own)
+    .sort();
+  return { email: own, groups };
+}
+
+/**
+ * The addresses the rule pushWithoutContent is resolved for. It hides
+ * content, so it is on when it is on for either of them:
+ *  - the name the login signed in with, as the webmail's web push takes it
+ *    (lib/admin/server-device-policy.ts, `accountName || username`: the
+ *    claimed login name, or the session's `username` for a bare local part);
+ *  - the name the session gives the login's own account when it is an
+ *    address, else the registry's email, else the user name.
+ * One address when both are the same; [''] when nothing is known.
+ */
+export function pushRuleEmails(names: {
+  username?: unknown;
+  sessionUsername?: unknown;
+  ownAccountName?: unknown;
+  email?: unknown;
+}): string[] {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const username = text(names.username);
+  const sessionUsername = text(names.sessionUsername);
+  const ownAccountName = text(names.ownAccountName);
+  const signedInAs = !username.includes('@') && sessionUsername.includes('@') ? sessionUsername : username;
+  const address = ownAccountName.includes('@') ? ownAccountName : text(names.email) || username;
+  const emails = [...new Set([signedInAs, address].map((e) => e.toLowerCase()).filter(Boolean))];
+  return emails.length > 0 ? emails : [''];
+}
+
+function pushRuleOn(organisation: Record<string, unknown> | undefined): boolean {
+  const devices = organisation?.devices;
+  return isRecord(devices) && devices.pushWithoutContent === true;
+}
+
+/**
+ * Whether new-mail notifications may say only that there is new mail
+ * (organisation.devices.pushWithoutContent). For a known subject, the policy
+ * resolved for it. Without one (its group accounts are unknown), on when the
+ * global policy or any scope turns it on, as the webmail does for a login
+ * whose scopes it can't work out (strictestOfAllScopes).
+ */
+export function pushWithoutContent(policy: OrgPolicy, subject: PolicySubject | null): boolean {
+  if (subject) return pushRuleOn(resolvePolicy(policy, subject).organisation);
+  return pushRuleOn(policy.organisation) || policy.scopes.some((scope) => pushRuleOn(scope.policy.organisation));
 }
 
 /** Whether a gate is on; without a policy (no webmail known) everything is. */
@@ -485,11 +563,18 @@ export interface WebmailLinks {
    * `noThirdPartyTraffic`): remote content in mail never loads.
    */
   noThirdPartyTraffic?: boolean;
+  /**
+   * The mail server's own account page (config `accountManagementUrl`,
+   * webmail #1570), linked under Settings > Account; http(s) only.
+   */
+  accountManagementUrl?: string;
+  /** Its link text (`accountManagementLabel`); the app's own when empty. */
+  accountManagementLabel?: string;
 }
 
 /** The accessibility and help links, in the webmail's fixed order (lib/help-links.ts). */
-/** The keys of WebmailLinks that hold a link. */
-export type WebmailLinkKey = Exclude<keyof WebmailLinks, 'companyName' | 'noThirdPartyTraffic'>;
+/** The keys of WebmailLinks that hold a help link. */
+export type WebmailLinkKey = Exclude<keyof WebmailLinks, 'companyName' | 'noThirdPartyTraffic' | 'accountManagementUrl' | 'accountManagementLabel'>;
 
 export const HELP_LINK_ORDER: ReadonlyArray<[HelpLinkId, WebmailLinkKey]> = [
   ['statement', 'accessibilityStatementUrl'],
@@ -518,6 +603,13 @@ export function webmailLinksFromConfig(raw: unknown): WebmailLinks {
   const noThirdParty = raw.noThirdPartyTraffic;
   if (noThirdParty === true || (typeof noThirdParty === 'string' && /^(true|1|yes|on)$/i.test(noThirdParty.trim()))) {
     out.noThirdPartyTraffic = true;
+  }
+  const accountPage = typeof raw.accountManagementUrl === 'string' ? raw.accountManagementUrl.trim() : '';
+  if (/^https?:\/\/\S+$/i.test(accountPage)) {
+    out.accountManagementUrl = accountPage;
+    if (typeof raw.accountManagementLabel === 'string' && raw.accountManagementLabel.trim()) {
+      out.accountManagementLabel = raw.accountManagementLabel.trim().slice(0, 200);
+    }
   }
   return out;
 }

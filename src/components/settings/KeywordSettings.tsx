@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { Plus, Pencil, Trash2, Check, X, RotateCcw, ScanSearch } from '../icons';
 import { SettingsSection, SettingItem, Select, ToggleSwitch } from './settings-section';
+import { SettingsKeyboardContext } from './keyboard-reveal';
 import { spacing, radius, typography, type ThemePalette } from '../../theme/tokens';
 import { useColors } from '../../theme/colors';
 import { useKeywordsStore, currentTagsLogin, type KeywordDef, type KeywordVisibility } from '../../stores/keywords-store';
@@ -13,7 +14,7 @@ import { discoverKeywords } from '../../api/keyword-discovery';
 import { findUnrecognizedKeywords, type UnrecognizedKeyword } from '../../lib/keyword-discovery';
 import { jmapClient } from '../../api/jmap-client';
 import { deleteKeywordWithUndo } from '../../lib/settings-undo';
-import { composeKeywordId, MAX_KEYWORD_ID_LENGTH } from '../../lib/new-tag';
+import { chooseKeywordId, isKeywordNameTaken, MAX_KEYWORD_ID_LENGTH } from '../../lib/new-tag';
 import {
   formatKeyword, getKeywordVisibility, getParentKeywordId, hasChildKeywords, parentKeywordOptions,
 } from '../../lib/keyword-nesting';
@@ -64,11 +65,11 @@ export function KeywordSettings() {
   // the button in 1.8.1); keep it behind a confirm.
   const confirmReset = () => {
     Alert.alert(
-      t('settings.keywords.reset_defaults', 'Reset to Defaults'),
+      t('settings.keywords.reset_defaults', 'Reset to defaults'),
       t('settings.keywords.reset_confirm', 'Replace your tag list with the default tags? Tags already set on messages stay on the server.'),
       [
         { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-        { text: t('settings.keywords.reset_defaults', 'Reset to Defaults'), style: 'destructive', onPress: resetDefaults },
+        { text: t('settings.keywords.reset_defaults', 'Reset to defaults'), style: 'destructive', onPress: resetDefaults },
       ],
     );
   };
@@ -166,7 +167,8 @@ export function KeywordSettings() {
                 </View>
               </View>
               <View style={styles.kwCardBottom}>
-                <Text style={[styles.kwId, { flex: 1 }]} numberOfLines={1}>$label:{kw.id}</Text>
+                {/* The stored keyword ($label:...) stays out of sight (webmail 3609b5c99). */}
+                <View style={{ flex: 1 }} />
                 <Text style={styles.kwVisibilityLabel}>{t('settings.keywords.visibility_field', 'Sidebar visibility')}</Text>
                 <Select
                   value={getKeywordVisibility(kw)}
@@ -196,7 +198,7 @@ export function KeywordSettings() {
             </Pressable>
             <Pressable style={styles.outlineBtn} onPress={confirmReset}>
               <RotateCcw size={14} color={c.mutedForeground} />
-              <Text style={styles.outlineBtnText}>{t('settings.keywords.reset_defaults', "Reset to Defaults")}</Text>
+              <Text style={styles.outlineBtnText}>{t('settings.keywords.reset_defaults', "Reset to defaults")}</Text>
             </Pressable>
             <Pressable style={styles.outlineBtn} onPress={() => { void runScan(); }} disabled={scan.phase === 'running'}>
               {scan.phase === 'running' ? (
@@ -302,7 +304,6 @@ function SharedTagsSection() {
                 <View key={kw.id} style={styles.kwRow}>
                   <View style={[styles.kwDot, { backgroundColor: (c.tagsAsPicked ?? c.tags)[kw.color]?.dot ?? c.textMuted }]} />
                   <Text style={styles.kwLabel}>{kw.label}</Text>
-                  <Text style={styles.kwId}>$label:{kw.id}</Text>
                 </View>
               ))
             )}
@@ -332,10 +333,14 @@ function KeywordForm({ initial, existingIds, keywords, nested, onSave, onCancel 
   const [color, setColor] = useState<keyof typeof DARK_COLORS.tags>(initial?.color ?? 'blue');
   const [parentId, setParentId] = useState('');
 
-  // A new tag takes the id of its name under its parent (webmail
-  // KeywordEditForm). An edited tag keeps its id, which is on the messages.
-  const normalizedId = initial ? initial.id : composeKeywordId(parentId || null, label);
-  const isDuplicate = !initial && normalizedId.length > 0 && existingIds.includes(normalizedId);
+  // A new tag takes the id of its name under its parent, or a generated one
+  // when the name has no free slug (Cyrillic, Greek, CJK...; webmail
+  // KeywordEditForm, #1613). An edited tag keeps its id, which is on the
+  // messages. Only the same name twice under one parent is refused.
+  const normalizedId = initial ? initial.id : chooseKeywordId(parentId || null, label, existingIds);
+  const nameParent = initial ? getParentKeywordId(initial.id) : parentId || null;
+  const keepsName = !!initial && label.trim() === (initial.label ?? '').trim();
+  const isDuplicate = !keepsName && isKeywordNameTaken(keywords, nameParent, label, initial?.id);
   const isTooLong = !initial && normalizedId.length > MAX_KEYWORD_ID_LENGTH;
   const isValid = normalizedId.length > 0 && label.trim().length > 0 && !isDuplicate && !isTooLong;
   const parentOptions = [
@@ -343,6 +348,9 @@ function KeywordForm({ initial, existingIds, keywords, nested, onSave, onCancel 
     ...parentKeywordOptions(keywords).map((o) => ({ value: o.id, label: o.label })),
   ];
   const initialParent = initial ? getParentKeywordId(initial.id) : null;
+  // The whole form goes above the keyboard, the parent picker included.
+  const revealOnKeyboard = React.useContext(SettingsKeyboardContext);
+  const formRef = React.useRef<React.ComponentRef<typeof View>>(null);
 
   const handleSave = () => {
     if (!isValid) return;
@@ -350,7 +358,7 @@ function KeywordForm({ initial, existingIds, keywords, nested, onSave, onCancel 
   };
 
   return (
-    <View style={styles.form}>
+    <View ref={formRef} style={styles.form}>
       {nested && !initial && keywords.length > 0 && (
         <View>
           <Text style={styles.formLabel}>{t('settings.keywords.parent_field', 'Parent tag')}</Text>
@@ -368,14 +376,14 @@ function KeywordForm({ initial, existingIds, keywords, nested, onSave, onCancel 
         <TextInput accessibilityLabel={t('settings.keywords.label_field', "Display Name")}
           value={label}
           onChangeText={setLabel}
+          onFocus={() => revealOnKeyboard?.(formRef.current)}
           placeholder={t('settings.keywords.label_placeholder', "e.g. Work, Personal, Urgent")}
           placeholderTextColor={c.mutedForeground}
           style={styles.input}
           maxLength={30}
           autoFocus
         />
-        {nested && normalizedId.length > 0 && <Text style={[styles.kwId, { marginTop: 4 }]}>$label:{normalizedId}</Text>}
-        {isDuplicate && <Text style={styles.errorText}>{t('settings.keywords.id_exists', "This tag ID already exists")}</Text>}
+        {isDuplicate && <Text style={styles.errorText}>{t('settings.keywords.name_exists', 'A tag with this name already exists')}</Text>}
         {isTooLong && (
           <Text style={styles.errorText}>
             {t('settings.keywords.too_long', 'This tag path is too long (at most {max} characters)', { max: MAX_KEYWORD_ID_LENGTH })}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { ArrowLeft, X, Folder, FileText, Check, ChevronRight } from '../icons';
 import { getAllFileNodes, fileNodeKind } from '../../api/files';
 import type { FileNode } from '../../api/types';
@@ -108,7 +108,7 @@ export function FilesPickerSheet(props: Props) {
 
   const confirmLabel = mode === 'folder'
     ? t('email_viewer.save_to_files.save_here', 'Save here')
-    : t('email_composer.files_picker.attach', '{count, plural, =0 {Attach} one {Attach 1 file} other {Attach # files}}', { count: selected.length });
+    : t('email_composer.files_picker.attach', '{count, plural, =0 {Attach} one {Attach # file} other {Attach # files}}', { count: selected.length });
 
   return (
     <SafeAreaModal

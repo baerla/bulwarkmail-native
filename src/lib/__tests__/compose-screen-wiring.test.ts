@@ -14,9 +14,9 @@ describe('ComposeScreen wiring', () => {
   });
 
   it('asks about a missing subject once per message', () => {
-    const check = source.slice(source.indexOf('const passesEmptySubjectCheck'), source.indexOf('const confirmedPlaceholdersRef'));
-    expect(check).toMatch(/if \(subject\.trim\(\) \|\| !emptySubjectWarningEnabled \|\| emptySubjectConfirmedRef\.current\) return Promise\.resolve\(true\);/);
-    expect(check).toMatch(/send_anyway[\s\S]*?onPress: \(\) => \{ emptySubjectConfirmedRef\.current = true; resolve\(true\); \}/);
+    const check = source.slice(source.indexOf('const passesSendWarnings'));
+    expect(check).toMatch(/askSubject: emptySubjectWarningEnabled && !emptySubjectConfirmedRef\.current,/);
+    expect(check).toMatch(/if \(answer\.subjectConfirmed\) emptySubjectConfirmedRef\.current = true;/);
   });
 
   it('closes without "unsaved changes" when the saved draft holds every change', () => {
@@ -61,5 +61,14 @@ describe('ComposeScreen wiring', () => {
   it('writes the text part of a rich message with mail markup', () => {
     const build = source.slice(source.indexOf('const buildOutgoing'), source.indexOf('// Save one draft version'));
     expect(build).toMatch(/textBody = htmlToPlainText\(safeHtml, \{\s+mailMarkup: true,/);
+  });
+
+  // Stalwart 1.x lists a group's identity (team@) ahead of the login's own;
+  // the From list, its fallbacks and the signature fallback took the first.
+  it("orders the sender identities the login's own first, fresh and from the offline copy", () => {
+    const load = source.slice(source.indexOf('const result = await loadComposerIdentities') - 600, source.indexOf('setIdentitiesFresh(result.fresh)'));
+    expect(load).toMatch(/const cached = sortIdentities\(await readCachedIdentities\(login\), username\);/);
+    expect(load).toMatch(/setIdentities\(sortIdentities\(result\.identities, username\)\);/);
+    expect(source).toMatch(/const defaultIdentity = defaultSenderIdentity\(identities, activeEmail, preferredId\)!;/);
   });
 });

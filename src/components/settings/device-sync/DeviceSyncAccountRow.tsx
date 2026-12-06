@@ -15,7 +15,7 @@ import { spacing, typography, type ThemePalette } from '../../../theme/tokens';
 import { useColors } from '../../../theme/colors';
 import { useLocaleStore, type TranslateFn } from '../../../stores/locale-store';
 import { useSettingsStore } from '../../../stores/settings-store';
-import type { AccountEntry } from '../../../stores/account-store';
+import { useAccountStore, type AccountEntry } from '../../../stores/account-store';
 import {
   effectiveSelection,
   emptyAccountDeviceSync,
@@ -25,6 +25,7 @@ import {
 } from '../../../stores/device-sync-store';
 import {
   changeReminderOwner,
+  changeSeparateAddressBooks,
   changeSyncInterval,
   disableDeviceSync,
   enableDeviceSync,
@@ -41,6 +42,7 @@ import { describeSyncStatus, type StatusAction } from './status';
 import { useAndroidSync } from './use-android-sync';
 import { useSyncCollections } from './use-sync-collections';
 import { nameWithAccount } from '../../../lib/address-book-label';
+import { deviceSyncAccountLabel } from './account-label';
 
 interface Props {
   account: AccountEntry;
@@ -117,7 +119,8 @@ export function DeviceSyncAccountRow({ account, authority }: Props) {
     [collections, entry, authority],
   );
 
-  const accountLabel = account.email || account.username;
+  const accounts = useAccountStore((s) => s.accounts);
+  const accountLabel = React.useMemo(() => deviceSyncAccountLabel(account, accounts), [account, accounts]);
   const status = describeSyncStatus(
     {
       authority,
@@ -373,6 +376,20 @@ export function DeviceSyncAccountRow({ account, authority }: Props) {
                 value={newContactsValue}
                 onChange={(v) => useDeviceSyncStore.getState().setNewContactsAddressBook(account.id, v || null)}
                 options={newContactsOptions}
+              />
+            </SettingItem>
+          ) : null}
+          {isContacts ? (
+            <SettingItem
+              label={t('settings.device_sync.separate_books_label', 'Each address book as its own account')}
+              description={t(
+                'settings.device_sync.separate_books_desc',
+                'Contacts apps then list every synced address book separately, so you can show or hide each one there.',
+              )}
+            >
+              <ToggleSwitch
+                checked={!!entry.separateAddressBooks}
+                onChange={(next) => { void changeSeparateAddressBooks(account.id, next); }}
               />
             </SettingItem>
           ) : (

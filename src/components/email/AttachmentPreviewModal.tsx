@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, Pressable, ScrollView, Image, ActivityIndicator, Platform, PixelRatio, Alert,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { type WebViewMessageEvent } from 'react-native-webview';
 import { WebView, type WebViewHandle } from '../webview';
 import { X, ExternalLink, Share2, Download } from '../icons';
@@ -13,6 +13,7 @@ import { useColors } from '../../theme/colors';
 import { useLocaleStore } from '../../stores/locale-store';
 import { useSettingsStore } from '../../stores/settings-store';
 import EmailBodyView from '../EmailBodyView';
+import { PHISHING_KEYWORD } from '../../lib/phishing-links';
 import {
   handoffMimeType, needsNativeImageDecoder, needsWebImageViewer, type PreviewKind,
 } from '../../lib/file-preview';
@@ -24,6 +25,8 @@ import { useFilePreview } from './use-file-preview';
 import { ArchiveSummary, PreviewPartList, type PreviewPart } from './PreviewPartList';
 import { SafeAreaModal } from '../SafeAreaModal';
 import { MODAL_ORIENTATIONS } from '../../lib/modal-orientations';
+import { previewTitle } from '../../lib/preview-title';
+import { Watermark } from '../Watermark';
 
 export interface PreviewItem {
   kind: PreviewKind;
@@ -60,6 +63,8 @@ interface Props {
   docked?: boolean;
   /** Extra header buttons, after the title (Files: previous / next file). */
   headerActions?: React.ReactNode;
+  /** A file of a message reported as phishing: an .eml or HTML file shown has its links off. */
+  linksOff?: boolean;
 }
 
 interface ViewerWebViewProps {
@@ -91,6 +96,8 @@ function ViewerWebView({ uri, background, onFailed, onMessage, webRef }: ViewerW
       javaScriptEnabled
       domStorageEnabled={false}
       cacheEnabled={false}
+      thirdPartyCookiesEnabled={false}
+      sharedCookiesEnabled={false}
       incognito
       allowsInlineMediaPlayback
       mediaPlaybackRequiresUserAction={false}
@@ -151,7 +158,7 @@ function PdfPagesView({ fileUri, viewerUri, background, onFailed }: {
  * place that opens a file.
  */
 export function AttachmentPreviewModal({
-  item, loading, title, onClose, onOpenExternal, onShare, onDownload, docked = false, headerActions,
+  item, loading, title, onClose, onOpenExternal, onShare, onDownload, docked = false, headerActions, linksOff = false,
 }: Props) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
@@ -213,13 +220,13 @@ export function AttachmentPreviewModal({
       id: `file-preview-${item.kind}-${item.fileUri ?? item.name}`,
       threadId: '',
       mailboxIds: {},
-      keywords: {},
+      keywords: linksOff ? { [PHISHING_KEYWORD]: true } : ({} as Record<string, boolean>),
       size: 0,
       receivedAt: item.eml?.date ?? new Date().toISOString(),
       hasAttachment: false,
       subject: item.eml?.subject ?? item.name,
     };
-  }, [item]);
+  }, [item, linksOff]);
 
   const failure = item?.fileUri && failed?.uri === item.fileUri ? failed : null;
   // Android's WebView zooms; React Native's Image there doesn't. iOS zooms
@@ -395,7 +402,7 @@ export function AttachmentPreviewModal({
           >
             <X size={22} color={c.text} />
           </Pressable>
-          <Text style={styles.title} numberOfLines={1}>{item?.name ?? title ?? ''}</Text>
+          <Text style={styles.title} numberOfLines={1}>{item ? previewTitle(item) : title ?? ''}</Text>
           {headerActions}
           {item && !showsFallback ? (
             <Pressable
@@ -432,7 +439,8 @@ export function AttachmentPreviewModal({
           </Pressable>
         </View>
         {renderBody()}
-        {nested.modalProps.item || nested.modalProps.loading ? <AttachmentPreviewModal {...nested.modalProps} /> : null}
+        <Watermark />
+        {nested.modalProps.item || nested.modalProps.loading ? <AttachmentPreviewModal {...nested.modalProps} linksOff={linksOff} /> : null}
       </SafeAreaView>
   );
   if (docked) return item || loading ? content : null;

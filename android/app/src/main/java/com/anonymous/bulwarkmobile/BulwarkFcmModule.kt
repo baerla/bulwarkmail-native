@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -68,33 +69,87 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         val subject = options.takeIf { it.hasKey("subject") }?.getString("subject")
         val accountId = options.takeIf { it.hasKey("accountId") }?.getString("accountId")
         val jmapAccountId = options.takeIf { it.hasKey("jmapAccountId") }?.getString("jmapAccountId")
+        val mailboxIds = options.takeIf { it.hasKey("mailboxIds") }?.getArray("mailboxIds")
+            ?.toArrayList()?.filterIsInstance<String>()
         val groupKey = options.takeIf { it.hasKey("groupKey") }?.getString("groupKey")
             ?: accountId?.let { "bulwark-mail:$it" }
         val groupTitle = options.takeIf { it.hasKey("groupTitle") }?.getString("groupTitle")
             ?: accountId ?: "Bulwark Mail"
 
         val preview = options.takeIf { it.hasKey("preview") }?.getString("preview")
-        val markReadLabel = options.takeIf { it.hasKey("markReadLabel") }?.getString("markReadLabel") ?: "Mark as read"
-        val deleteLabel = options.takeIf { it.hasKey("deleteLabel") }?.getString("deleteLabel") ?: "Delete"
-        val replyLabel = options.takeIf { it.hasKey("replyLabel") }?.getString("replyLabel") ?: "Reply"
+        val markReadLabel = options.takeIf { it.hasKey("markReadLabel") }?.getString("markReadLabel")
+            ?: reactApplicationContext.getString(R.string.notification_action_mark_read)
+        val deleteLabel = options.takeIf { it.hasKey("deleteLabel") }?.getString("deleteLabel")
+            ?: reactApplicationContext.getString(R.string.notification_action_delete)
+        val replyLabel = options.takeIf { it.hasKey("replyLabel") }?.getString("replyLabel")
+            ?: reactApplicationContext.getString(R.string.notification_action_reply)
         // Delete moves the mail to Trash where there is one: no unlock needed
         // for that (#85). Without a Trash it destroys the mail, so it asks.
         // Unlock stays the default for a caller that doesn't say.
         val deleteNeedsUnlock = !options.hasKey("deleteNeedsUnlock") || options.getBoolean("deleteNeedsUnlock")
+        // The login's organisation wants notifications without content.
+        val withoutContent = options.hasKey("withoutContent") && options.getBoolean("withoutContent")
+        // Left out where the organisation turned archiving off.
+        val archiveLabel = options.takeIf { it.hasKey("archiveLabel") }?.getString("archiveLabel")
+        val code = options.takeIf { it.hasKey("verificationCode") }?.getString("verificationCode")
+        // A code to copy shows the code itself: not while the content is hidden.
+        val copyCode = code?.takeUnless { withoutContent }?.let {
+            NotificationCopyCode(
+                code = it,
+                label = options.takeIf { o -> o.hasKey("copyCodeLabel") }?.getString("copyCodeLabel") ?: "Copy code $it",
+                copiedLabel = options.takeIf { o -> o.hasKey("codeCopiedLabel") }?.getString("codeCopiedLabel") ?: "Code copied",
+            )
+        }
+        // The account and messages a notification for no one message stands
+        // for (the account's, without content): it carries no accountId, so
+        // that a tap opens the app as it is.
+        val notified = options.takeIf { it.hasKey("notified") }?.getMap("notified")
+        val notifiedAccountId = notified?.getString("accountId") ?: accountId
+        val notifiedIds = notified?.getArray("ids")?.toArrayList()?.filterIsInstance<String>()
+            ?: listOfNotNull(emailId)
 
         // Bitmap fetch + draw off the bridge thread so the caller doesn't
-        // block waiting for the favicon request.
+        // block waiting for the favicon request. Resolves whether it posted:
+        // not when the messages were notified for the account before. A post
+        // that fails rejects, so the caller is never left waiting.
         thread(name = "bulwark-notification") {
-            val largeIcon = iconUrl?.let { fetchBitmap(it) }
-                ?: makeLetterAvatar(initials, bgColorHex)
-            postNotification(
-                notificationId, title, body, preview, largeIcon, bgColorHex,
-                emailId, threadId, subject, accountId, jmapAccountId, groupKey,
-                groupTitle, markReadLabel, deleteLabel, replyLabel, deleteNeedsUnlock,
-            )
-            if (groupKey != null) postGroupSummary(groupKey, groupTitle, bgColorHex, accountId)
-            promise.resolve(null)
+            try {
+                val largeIcon = iconUrl?.let { fetchBitmap(it) }
+                    ?: makeLetterAvatar(initials, bgColorHex)
+                val posted = postOnceForAccount(reactApplicationContext, notifiedAccountId, notifiedIds) {
+                    postNotification(
+                        reactApplicationContext, notificationId, title, body, preview, largeIcon, bgColorHex,
+                        emailId, threadId, subject, accountId, jmapAccountId, mailboxIds, groupKey,
+                        groupTitle, markReadLabel, deleteLabel, replyLabel, deleteNeedsUnlock,
+                        archiveLabel, copyCode,
+                    )
+                    if (groupKey != null) {
+                        postGroupSummary(reactApplicationContext, groupKey, groupTitle, bgColorHex, accountId, withoutContent)
+                    }
+                }
+                promise.resolve(posted)
+            } catch (e: Exception) {
+                promise.reject("notification_failed", e)
+            }
         }
+    }
+
+    /** Forgets the account's notified message ids, in step with the notifications being posted. */
+    @ReactMethod
+    fun forgetNotifiedIds(accountId: String, promise: Promise) {
+        BulwarkNativePushFetcher.forgetNotifiedIds(reactApplicationContext, accountId)
+        promise.resolve(null)
+    }
+
+    @ReactMethod
+    fun savePushAccount(jmapAccountId: String, accountJson: String) {
+        val prefs = BulwarkNativePushFetcher.getPrefs(reactApplicationContext)
+        prefs.edit().putString(jmapAccountId, accountJson).apply()
+    }
+
+    @ReactMethod
+    fun removePushAccount(idOrAccountId: String) {
+        BulwarkNativePushFetcher.removePushAccount(reactApplicationContext, idOrAccountId)
     }
 
     @ReactMethod
@@ -109,7 +164,16 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         promise.resolve(payload?.toMap())
     }
 
+    // NativeEventEmitter required no-ops.
+    @ReactMethod
+    fun addListener(eventName: String) {}
+
+    @ReactMethod
+    fun removeListeners(count: Int) {}
+
+    companion object {
     private fun postNotification(
+        ctx: Context,
         notificationId: String,
         title: String,
         body: String,
@@ -121,14 +185,16 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         subject: String?,
         accountId: String?,
         jmapAccountId: String?,
+        mailboxIds: List<String>?,
         groupKey: String?,
         groupTitle: String?,
         markReadLabel: String,
         deleteLabel: String,
         replyLabel: String,
         deleteNeedsUnlock: Boolean,
+        archiveLabel: String?,
+        copyCode: NotificationCopyCode?,
     ) {
-        val ctx = reactApplicationContext
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             data = Uri.parse("bulwark-notification://$notificationId")
@@ -172,13 +238,99 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(pending)
+        if (emailId != null && accountId != null && jmapAccountId != null) {
+            // What a change push needs to tell whether this message was read,
+            // moved or deleted elsewhere (#96, BulwarkNativePushFetcher.reconcileNotifications).
+            builder.addExtras(Bundle().apply {
+                putString(EXTRA_SHOWN_EMAIL_ID, emailId)
+                putString(EXTRA_SHOWN_ACCOUNT_ID, accountId)
+                putString(EXTRA_SHOWN_JMAP_ACCOUNT_ID, jmapAccountId)
+                if (mailboxIds != null) putStringArrayList(EXTRA_SHOWN_MAILBOX_IDS, ArrayList(mailboxIds))
+            })
+        }
         if (groupKey != null) {
             builder.setGroup(groupKey)
             builder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
         }
 
         if (emailId != null && accountId != null) {
-            // Action 1: Mark as read
+            fun actionFor(name: String): NotificationCompat.Action = when (name) {
+                "copyCode" -> copyCodeAction(ctx, notificationId, copyCode!!)
+                "archive" -> broadcastAction(ctx, ACTION_ARCHIVE, "archive", notificationId, emailId, accountId, jmapAccountId)
+                    .let { NotificationCompat.Action.Builder(R.drawable.ic_action_archive, archiveLabel, it).build() }
+                "markRead" -> markReadAction(ctx, notificationId, emailId, accountId, jmapAccountId, markReadLabel)
+                "delete" -> deleteAction(ctx, notificationId, emailId, accountId, jmapAccountId, deleteLabel, deleteNeedsUnlock)
+                else -> replyAction(ctx, notificationId, emailId, threadId, subject, accountId, jmapAccountId, replyLabel)
+            }
+            for (name in mailActions(hasCode = copyCode != null, archive = archiveLabel != null)) {
+                builder.addAction(actionFor(name))
+            }
+            // A watch shows these in place of the phone's three.
+            val onWatch = NotificationCompat.WearableExtender()
+            for (name in watchActions(archive = archiveLabel != null)) {
+                onWatch.addAction(actionFor(name))
+            }
+            builder.extend(onWatch)
+        }
+
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(notificationId, notificationId.hashCode(), builder.build())
+    }
+
+    private fun broadcastAction(
+        ctx: Context,
+        intentAction: String,
+        name: String,
+        notificationId: String,
+        emailId: String,
+        accountId: String,
+        jmapAccountId: String?,
+    ): PendingIntent {
+        val intent = Intent(ctx, BulwarkNotificationActionReceiver::class.java).apply {
+            action = intentAction
+            data = Uri.parse("bulwark-action-$name://$notificationId")
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_ACTION, name)
+            putExtra(NotificationTapStore.EXTRA_EMAIL_ID, emailId)
+            putExtra(NotificationTapStore.EXTRA_ACCOUNT_ID, accountId)
+            if (jmapAccountId != null) putExtra(NotificationTapStore.EXTRA_JMAP_ACCOUNT_ID, jmapAccountId)
+        }
+        return PendingIntent.getBroadcast(
+            ctx,
+            "$notificationId:$name".hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** Copies the code in the receiver; the notification stays for the other actions. */
+    private fun copyCodeAction(ctx: Context, notificationId: String, copyCode: NotificationCopyCode): NotificationCompat.Action {
+        val intent = Intent(ctx, BulwarkNotificationActionReceiver::class.java).apply {
+            action = ACTION_COPY_CODE
+            data = Uri.parse("bulwark-action-copy://$notificationId")
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_ACTION, "copyCode")
+            putExtra(EXTRA_CODE, copyCode.code)
+            putExtra(EXTRA_CODE_COPIED_LABEL, copyCode.copiedLabel)
+        }
+        val pending = PendingIntent.getBroadcast(
+            ctx,
+            "$notificationId:copy".hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(0, copyCode.label, pending).build()
+    }
+
+    private fun markReadAction(
+        ctx: Context,
+        notificationId: String,
+        emailId: String,
+        accountId: String,
+        jmapAccountId: String?,
+        markReadLabel: String,
+    ): NotificationCompat.Action {
+        run {
             val markReadIntent = Intent(ctx, BulwarkNotificationActionReceiver::class.java).apply {
                 action = ACTION_MARK_READ
                 data = Uri.parse("bulwark-action-read://$notificationId")
@@ -194,11 +346,20 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
                 markReadIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.addAction(
-                NotificationCompat.Action.Builder(0, markReadLabel, markReadPending).build()
-            )
+            return NotificationCompat.Action.Builder(R.drawable.ic_action_mark_read, markReadLabel, markReadPending).build()
+        }
+    }
 
-            // Action 2: Delete
+    private fun deleteAction(
+        ctx: Context,
+        notificationId: String,
+        emailId: String,
+        accountId: String,
+        jmapAccountId: String?,
+        deleteLabel: String,
+        deleteNeedsUnlock: Boolean,
+    ): NotificationCompat.Action {
+        run {
             val deleteIntent = Intent(ctx, BulwarkNotificationActionReceiver::class.java).apply {
                 action = ACTION_DELETE
                 data = Uri.parse("bulwark-action-delete://$notificationId")
@@ -214,14 +375,24 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
                 deleteIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.addAction(
-                NotificationCompat.Action.Builder(0, deleteLabel, deletePending)
-                    // Android 12+: unlock first, so a locked phone can't destroy mail.
-                    .setAuthenticationRequired(deleteNeedsUnlock)
-                    .build()
-            )
+            return NotificationCompat.Action.Builder(R.drawable.ic_action_delete, deleteLabel, deletePending)
+                // Android 12+: unlock first, so a locked phone can't destroy mail.
+                .setAuthenticationRequired(deleteNeedsUnlock)
+                .build()
+        }
+    }
 
-            // Action 3: Reply
+    private fun replyAction(
+        ctx: Context,
+        notificationId: String,
+        emailId: String,
+        threadId: String?,
+        subject: String?,
+        accountId: String,
+        jmapAccountId: String?,
+        replyLabel: String,
+    ): NotificationCompat.Action {
+        run {
             val replyIntent = Intent(ctx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 data = Uri.parse("bulwark-reply://$notificationId")
@@ -238,42 +409,51 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
                 replyIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.addAction(
-                NotificationCompat.Action.Builder(0, replyLabel, replyPending).build()
-            )
+            return NotificationCompat.Action.Builder(0, replyLabel, replyPending).build()
         }
-
-        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(notificationId, notificationId.hashCode(), builder.build())
     }
 
-    // One summary per account group so several deliveries collapse into a
-    // single "N new messages" entry (Android renders the "+N more" itself
-    // from the children). Tapping the summary opens the app on the inbox;
-    // the per-message children carry the deep link.
-    private fun postGroupSummary(groupKey: String, groupTitle: String, colorHex: String, accountId: String?) {
-        val ctx = reactApplicationContext
+    /**
+     * Posts the group summary once the group has [minChildren] notifications,
+     * cancels it when it has none. Between the two it is left alone: with a
+     * summary up, cancelling it takes its last child down with it. Under the
+     * organisation's rule ([withoutContent]) the summary takes no lines and no
+     * count from the children, and one that is showing is posted again even
+     * over a single child (NotificationSummary).
+     */
+    private fun postGroupSummary(
+        ctx: Context,
+        groupKey: String,
+        groupTitle: String,
+        colorHex: String,
+        accountId: String?,
+        withoutContent: Boolean = false,
+        minChildren: Int = 2,
+    ) {
         val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val children = manager.activeNotifications.filter {
             it.groupKey?.endsWith(groupKey) == true &&
                 (it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) == 0
         }
-        if (children.size < 2) {
+        if (children.isEmpty()) {
             manager.cancel(groupKey, groupKey.hashCode())
             return
         }
-        val count = children.size
-        val inbox = NotificationCompat.InboxStyle()
-        children.sortedByDescending { it.postTime }.take(5).forEach { sbn ->
-            val extras = sbn.notification.extras
-            val line = listOfNotNull(
-                extras.getCharSequence(android.app.Notification.EXTRA_TITLE),
-                extras.getCharSequence(android.app.Notification.EXTRA_TEXT),
-            ).joinToString("  ")
-            if (line.isNotBlank()) inbox.addLine(line)
+        val summaryShowing = manager.activeNotifications.any {
+            it.tag == groupKey && (it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0
         }
+        if (!NotificationSummary.posts(children.size, minChildren, withoutContent, summaryShowing)) return
+        val count = children.size
+        val countText = NotificationSummary.countText(count, withoutContent)
+        val inbox = NotificationCompat.InboxStyle()
+        val newestFirst = children.sortedByDescending { it.postTime }.take(NotificationSummary.MAX_LINES).map { sbn ->
+            val extras = sbn.notification.extras
+            extras.getCharSequence(android.app.Notification.EXTRA_TITLE) to
+                extras.getCharSequence(android.app.Notification.EXTRA_TEXT)
+        }
+        NotificationSummary.lines(newestFirst, withoutContent).forEach { inbox.addLine(it) }
         inbox.setBigContentTitle(groupTitle)
-        inbox.setSummaryText(if (count == 1) "1 new message" else "$count new messages")
+        inbox.setSummaryText(countText)
 
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -289,7 +469,7 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         val summary = NotificationCompat.Builder(ctx, BulwarkMessagingService.channelId(ctx))
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(groupTitle)
-            .setContentText(if (count == 1) "1 new message" else "$count new messages")
+            .setContentText(countText)
             .setStyle(inbox)
             .setColor(parseColor(colorHex, fallback = Color.parseColor("#2563eb")))
             .setGroup(groupKey)
@@ -305,12 +485,15 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         val size = 192
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        val bgColor = parseColor(bgHex, fallback = Color.parseColor("#2563eb"))
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = parseColor(bgHex, fallback = Color.parseColor("#2563eb"))
+            color = bgColor
         }
         canvas.drawCircle(size / 2f, size / 2f, size / 2f, bgPaint)
+        val lum = Color.luminance(bgColor)
+        val textColor = if (1.05f / (lum + 0.05f) >= (lum + 0.05f) / 0.05f) Color.WHITE else Color.BLACK
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = textColor
             textSize = size * 0.44f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -366,14 +549,6 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         fallback
     }
 
-    // NativeEventEmitter required no-ops.
-    @ReactMethod
-    fun addListener(eventName: String) {}
-
-    @ReactMethod
-    fun removeListeners(count: Int) {}
-
-    companion object {
         // 1 MiB is plenty for a favicon; anything bigger is a sign of trouble.
         private const val MAX_FAVICON_BYTES = 1 * 1024 * 1024
 
@@ -383,6 +558,42 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
         const val EXTRA_NOTIFICATION_ID = "bulwark.notification.notificationId"
         const val ACTION_MARK_READ = "com.anonymous.bulwarkmobile.ACTION_MARK_READ"
         const val ACTION_DELETE = "com.anonymous.bulwarkmobile.ACTION_DELETE"
+        const val ACTION_ARCHIVE = "com.anonymous.bulwarkmobile.ACTION_ARCHIVE"
+        const val ACTION_COPY_CODE = "com.anonymous.bulwarkmobile.ACTION_COPY_CODE"
+        const val EXTRA_CODE = "bulwark.notification.code"
+        const val EXTRA_CODE_COPIED_LABEL = "bulwark.notification.codeCopiedLabel"
+
+        /**
+         * The buttons of a mail notification, in the webmail's order (Copy
+         * code, Archive, Mark read, Delete, then Reply). Android shows three:
+         * a sign-in mail drops Reply, and past three Mark read goes, since
+         * opening the message marks it read too (webmail public/sw.js).
+         */
+        fun mailActions(hasCode: Boolean, archive: Boolean): List<String> {
+            val all = buildList {
+                if (hasCode) add("copyCode")
+                if (archive) add("archive")
+                add("markRead")
+                add("delete")
+                if (!hasCode) add("reply")
+            }
+            return if (all.size > 3) all.filter { it != "markRead" }.take(3) else all
+        }
+
+        /**
+         * The buttons of a mail notification mirrored to a watch: the ones
+         * that finish on the wrist. Reply opens the app and Copy code fills
+         * the phone's clipboard, so neither is offered there, which leaves
+         * room for Mark read beside Archive.
+         */
+        fun watchActions(archive: Boolean): List<String> =
+            if (archive) listOf("archive", "markRead", "delete") else listOf("markRead", "delete")
+
+        // Extras of a posted mail notification (#96).
+        const val EXTRA_SHOWN_EMAIL_ID = "bulwark.mail.emailId"
+        const val EXTRA_SHOWN_ACCOUNT_ID = "bulwark.mail.accountId"
+        const val EXTRA_SHOWN_JMAP_ACCOUNT_ID = "bulwark.mail.jmapAccountId"
+        const val EXTRA_SHOWN_MAILBOX_IDS = "bulwark.mail.mailboxIds"
 
         fun emit(eventName: String, params: WritableMap?) {
             val module = currentInstance ?: return
@@ -390,5 +601,99 @@ class BulwarkFcmModule(reactContext: ReactApplicationContext)
             if (!ctx.hasActiveReactInstance()) return
             ctx.getJSModule(RCTDeviceEventEmitter::class.java).emit(eventName, params)
         }
+
+        fun postNotificationNatively(
+            context: Context,
+            notificationId: String,
+            title: String,
+            body: String,
+            preview: String?,
+            initials: String,
+            bgColorHex: String,
+            iconUrl: String? = null,
+            emailId: String?,
+            threadId: String?,
+            subject: String?,
+            accountId: String?,
+            jmapAccountId: String?,
+            mailboxIds: List<String>?,
+            groupKey: String?,
+            groupTitle: String?,
+            markReadLabel: String = context.getString(R.string.notification_action_mark_read),
+            deleteLabel: String = context.getString(R.string.notification_action_delete),
+            replyLabel: String = context.getString(R.string.notification_action_reply),
+            deleteNeedsUnlock: Boolean = true,
+            archiveLabel: String? = null,
+            copyCode: NotificationCopyCode? = null,
+        ): Boolean {
+            val largeIcon = iconUrl?.let { fetchBitmap(it) }
+                ?: makeLetterAvatar(initials, bgColorHex)
+            return postOnceForAccount(context, accountId, listOfNotNull(emailId)) {
+                postNotification(
+                    context, notificationId, title, body, preview, largeIcon, bgColorHex,
+                    emailId, threadId, subject, accountId, jmapAccountId, mailboxIds, groupKey,
+                    groupTitle, markReadLabel, deleteLabel, replyLabel, deleteNeedsUnlock,
+                    archiveLabel, copyCode,
+                )
+                if (groupKey != null) {
+                    postGroupSummary(context, groupKey, groupTitle ?: "Bulwark Mail", bgColorHex, accountId)
+                }
+            }
+        }
+
+        /**
+         * A notification for messages of an account is posted once per
+         * message, whichever push and runtime brings it
+         * (BulwarkNativePushFetcher.postOnce). One for no message, or for
+         * no account, is posted as it is.
+         */
+        private fun postOnceForAccount(ctx: Context, accountId: String?, ids: List<String>, post: () -> Unit): Boolean {
+            val messageIds = ids.filter { it.isNotBlank() }
+            if (accountId == null || messageIds.isEmpty()) {
+                post()
+                return true
+            }
+            return BulwarkNativePushFetcher.postOnce(ctx, accountId, messageIds, post)
+        }
+
+        /**
+         * Cancels notifications of the account (tag and id) and refreshes its
+         * group summary, under the lock [postOnceForAccount] posts under. A
+         * post landing while the refresh runs could otherwise have its
+         * summary cancelled by a refresh that found no notification left,
+         * which takes the new notification down with it.
+         */
+        fun cancelForAccount(ctx: Context, accountId: String, notifications: List<Pair<String, Int>>) {
+            val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            BulwarkNativePushFetcher.cancelOnce(accountId) {
+                for ((tag, id) in notifications) manager.cancel(tag, id)
+                refreshGroupSummaryAfterCancel(ctx, accountId)
+            }
+        }
+
+        /**
+         * After notifications of the account were cancelled: posts the group
+         * summary again with the new count and lines, keeping its title and
+         * colour, or cancels it when no notification is left. A summary posted
+         * without lines (the organisation hides notification content) stays
+         * without them.
+         */
+        fun refreshGroupSummaryAfterCancel(ctx: Context, accountId: String) {
+            val groupKey = "bulwark-mail:$accountId"
+            val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val summary = manager.activeNotifications.firstOrNull {
+                it.tag == groupKey &&
+                    (it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0
+            } ?: return
+            val title = summary.notification.extras
+                .getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: accountId
+            val colorHex = String.format("#%06X", summary.notification.color and 0xFFFFFF)
+            val withoutContent = summary.notification.extras
+                .getCharSequenceArray(android.app.Notification.EXTRA_TEXT_LINES).isNullOrEmpty()
+            postGroupSummary(ctx, groupKey, title, colorHex, accountId, withoutContent = withoutContent, minChildren = 1)
+        }
     }
 }
+
+/** A sign-in code to offer for copying from a mail notification, with its labels. */
+data class NotificationCopyCode(val code: String, val label: String, val copiedLabel: String)

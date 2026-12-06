@@ -14,14 +14,15 @@ import {
 } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useHeaderBesideWindowControls } from '../lib/window-controls';
 import { useNavigation } from '@react-navigation/native';
 import { useBackWhileFocused } from '../lib/use-back-while-focused';
 import { listBackStep } from '../lib/list-back';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
-  Search, Plus, UserCircle, X, Menu, Trash2, Tag, FolderInput, Upload, CheckSquare, Share2, Filter,
+  Search, Plus, UserCircle, X, Trash2, Tag, FolderInput, Upload, CheckSquare, Share2, Filter, Mail, Users, MoreHorizontal,
 } from '../components/icons';
+import { HeaderMenuButton, headerLeadingButton, screenHeaderRow } from '../components/ScreenHeader';
 import { ContactFiltersPanel } from '../components/contacts/ContactFiltersPanel';
 import {
   countActiveFilters, EMPTY_CONTACT_FILTERS, matchesContactFilters, type ContactListFilters,
@@ -46,6 +47,9 @@ import {
   TagAssignSheet,
 } from '../components/contacts';
 import Dialog from '../components/Dialog';
+import ActionListSheet, { type ActionListItem } from '../components/contacts/ActionListSheet';
+import { selectionRecipients } from '../lib/contact-bulk';
+import { toast } from '../stores/toast-store';
 import ContactsSidebarDrawer from '../components/contacts/ContactsSidebarDrawer';
 import { DirectoryBrowser } from '../components/contacts/DirectoryBrowser';
 import { supportsSharing } from '../api/files';
@@ -53,6 +57,8 @@ import { useSettingsStore } from '../stores/settings-store';
 import { useLocaleStore, type TranslateFn } from '../stores/locale-store';
 import { spacing, radius, typography, componentSizes, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
+import { useCollectionNames } from '../lib/use-collection-names';
+import { OrgAnnouncementBanner } from '../components/OrgAnnouncementBanner';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -118,7 +124,9 @@ interface ContactsScreenProps {
 }
 
 export default function ContactsScreen({ onOpenContact, activeContactId = null }: ContactsScreenProps = {}) {
+  const besideControls = useHeaderBesideWindowControls();
   const c = useColors();
+  const collectionNames = useCollectionNames();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const navigation = useNavigation<Nav>();
   const t = useLocaleStore((s) => s.t);
@@ -134,6 +142,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
   const hydrate = useContactsStore((s) => s.hydrate);
   const bulkDelete = useContactsStore((s) => s.bulkDelete);
   const moveContactsToAddressBook = useContactsStore((s) => s.moveContactsToAddressBook);
+  const addContactsToGroup = useContactsStore((s) => s.addContactsToGroup);
   const addKeywordToContacts = useContactsStore((s) => s.addKeywordToContacts);
   const setSelectedCategory = useContactsStore((s) => s.setSelectedCategory);
   const getDefaultAddressBookId = useContactsStore((s) => s.getDefaultAddressBookId);
@@ -147,11 +156,15 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
   // The company directory shows in place of the list (#1253). Not a stored
   // category: it is the server's list, not the user's contacts.
   const [showDirectory, setShowDirectory] = React.useState(false);
-  const directoryAvailable = supportsSharing();
+  // Users and admins can turn the Directory entry off (#1457).
+  const showContactsDirectory = useSettingsStore((s) => s.showContactsDirectory);
+  const directoryAvailable = supportsSharing() && showContactsDirectory;
   const [searchActive, setSearchActive] = React.useState(false);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [selection, setSelection] = React.useState<Set<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = React.useState(false);
+  const [groupSheetOpen, setGroupSheetOpen] = React.useState(false);
+  const [bulkMoreOpen, setBulkMoreOpen] = React.useState(false);
   const [moveSheetOpen, setMoveSheetOpen] = React.useState(false);
   const [tagSheetOpen, setTagSheetOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
@@ -347,6 +360,39 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
     }
   };
 
+  // One new message to everyone ticked.
+  const handleBulkCompose = () => {
+    const recipients = selectionRecipients(contacts.filter((c) => selection.has(c.id)));
+    if (recipients.length === 0) {
+      toast.error(t('ux_p3_pim_pc.no_addresses', 'None of the selected contacts has an email address.'));
+      return;
+    }
+    clearSelection();
+    navigation.navigate('Compose', { prefillTo: recipients });
+  };
+
+  // Ticked contacts into a group; without one, a new group made of them.
+  const createGroupFromSelection = () => {
+    const ids = Array.from(selection).filter((id) => !groups.some((g) => g.id === id));
+    setGroupSheetOpen(false);
+    clearSelection();
+    navigation.navigate('ContactForm', { asGroup: true, memberIds: ids });
+  };
+  const handleBulkAddToGroup = () => {
+    if (groups.length === 0) createGroupFromSelection();
+    else setGroupSheetOpen(true);
+  };
+  const handleBulkGroupPick = async (groupId: string) => {
+    const ids = Array.from(selection).filter((id) => id !== groupId && !groups.some((g) => g.id === id));
+    setGroupSheetOpen(false);
+    clearSelection();
+    try {
+      await addContactsToGroup(groupId, ids);
+    } catch (err) {
+      Alert.alert(t('contacts.detail.add_to_group_failed', 'Add to group failed'), err instanceof Error ? err.message : t('identities.validation_errors.unknown_error', 'Unknown error'));
+    }
+  };
+
   const handleBulkTag = async (keyword: string) => {
     const ids = Array.from(selection);
     setTagSheetOpen(false);
@@ -385,7 +431,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
     for (const book of addressBooks) {
       items.push({
         key: `book:${book.id}`,
-        label: book.name,
+        label: collectionNames.addressBook(book),
         category: { type: 'addressBook', addressBookId: book.id },
         active: selectedCategory.type === 'addressBook' && selectedCategory.addressBookId === book.id,
       });
@@ -413,19 +459,19 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ContactsSidebarDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} />
 
-      <View style={styles.header}>
+      <View style={besideControls(styles.header)}>
         {selectionMode ? (
           <>
             <Pressable
               onPress={clearSelection}
-              style={styles.headerIconBtn}
+              style={headerLeadingButton}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel={t('contacts.bulk.clear', 'Clear selection')}
             >
               <X size={22} color={c.text} />
             </Pressable>
-            <Text style={styles.headerTitle}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
               {t('contacts.bulk.selected', '{count, plural, one {1 selected} other {# selected}}', { count: selection.size })}
             </Text>
             <View style={styles.headerActions}>
@@ -439,33 +485,31 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
                 <CheckSquare size={20} color={c.text} />
               </Pressable>
               <Pressable
-                onPress={() => { void exportSelected(); }}
+                onPress={handleBulkCompose}
                 style={styles.headerIconBtn}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel={t('contacts.bulk.export', 'Export')}
+                accessibilityLabel={t('contacts.context_menu.send_email', 'Send email')}
               >
-                <Share2 size={20} color={c.text} />
+                <Mail size={20} color={c.text} />
               </Pressable>
-              {addressBooks.length > 0 && (
-                <Pressable
-                  onPress={() => setMoveSheetOpen(true)}
-                  style={styles.headerIconBtn}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('contacts.bulk.move_to_address_book', 'Move to address book')}
-                >
-                  <FolderInput size={20} color={c.text} />
-                </Pressable>
-              )}
               <Pressable
-                onPress={() => setTagSheetOpen(true)}
+                onPress={handleBulkAddToGroup}
                 style={styles.headerIconBtn}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel={t('contacts.bulk.add_tag', 'Add tag')}
+                accessibilityLabel={t('contacts.bulk.add_to_group', 'Add to group')}
               >
-                <Tag size={20} color={c.text} />
+                <Users size={20} color={c.text} />
+              </Pressable>
+              <Pressable
+                onPress={() => setBulkMoreOpen(true)}
+                style={styles.headerIconBtn}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={t('contacts.detail.more_actions', 'More actions')}
+              >
+                <MoreHorizontal size={20} color={c.text} />
               </Pressable>
               <Pressable
                 onPress={() => setConfirmBulkDelete(true)}
@@ -480,15 +524,11 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
           </>
         ) : (
           <>
-            <Pressable
+            <HeaderMenuButton
               onPress={() => setDrawerOpen(true)}
-              style={styles.headerIconBtn}
               hitSlop={8}
-              accessibilityRole="button"
               accessibilityLabel={t('contacts.open_categories', 'Open categories')}
-            >
-              <Menu size={22} color={c.text} />
-            </Pressable>
+            />
             <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
             <Text style={styles.headerCount}>{visible.length}</Text>
             <View style={styles.headerActions}>
@@ -525,6 +565,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
           </>
         )}
       </View>
+      <OrgAnnouncementBanner />
 
       {searchActive && (
         <View style={styles.searchBar}>
@@ -613,7 +654,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
         </View>
       )}
 
-      {showDirectory && !selectionMode ? <DirectoryBrowser query={searchQuery} /> : <SectionList
+      {showDirectory && directoryAvailable && !selectionMode ? <DirectoryBrowser query={searchQuery} /> : <SectionList
         sections={sections}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
@@ -704,6 +745,53 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
         onImported={() => { void fetchContacts(); }}
       />
 
+      <ActionListSheet
+        visible={groupSheetOpen}
+        onClose={() => setGroupSheetOpen(false)}
+        title={t('contacts.bulk.add_to_group', 'Add to group')}
+        items={[
+          ...groups.map((g): ActionListItem => ({
+            key: g.id,
+            icon: <Users size={16} color={c.textSecondary} />,
+            label: getContactDisplayName(g) || t('contacts.group', 'Group'),
+            onPress: () => { void handleBulkGroupPick(g.id); },
+          })),
+          {
+            key: 'new-group',
+            icon: <Plus size={16} color={c.primary} />,
+            label: t('contacts.groups.create_ellipsis', 'New group…'),
+            onPress: createGroupFromSelection,
+            primary: true,
+          },
+        ]}
+      />
+
+      <ActionListSheet
+        visible={bulkMoreOpen}
+        onClose={() => setBulkMoreOpen(false)}
+        title={t('contacts.bulk.selected', '{count, plural, one {1 selected} other {# selected}}', { count: selection.size })}
+        items={[
+          {
+            key: 'export',
+            icon: <Share2 size={16} color={c.textSecondary} />,
+            label: t('contacts.bulk.export', 'Export'),
+            onPress: () => { void exportSelected(); },
+          },
+          ...(addressBooks.length > 0 ? [{
+            key: 'move',
+            icon: <FolderInput size={16} color={c.textSecondary} />,
+            label: t('contacts.bulk.move_to_address_book', 'Move to address book'),
+            onPress: () => setMoveSheetOpen(true),
+          }] : []),
+          {
+            key: 'tag',
+            icon: <Tag size={16} color={c.textSecondary} />,
+            label: t('contacts.bulk.add_tag', 'Add tag'),
+            onPress: () => setTagSheetOpen(true),
+          },
+        ]}
+      />
+
       <AddressBookPickerSheet
         visible={importTargetOpen}
         onClose={() => setImportTargetOpen(false)}
@@ -721,10 +809,7 @@ function makeStyles(c: ThemePalette) {
   listContent: { paddingBottom: 80 },
 
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    ...screenHeaderRow,
     gap: spacing.sm,
   },
   headerTitle: { ...typography.h3, color: c.text, flexShrink: 1 },
@@ -737,10 +822,14 @@ function makeStyles(c: ThemePalette) {
     paddingVertical: 2,
     overflow: 'hidden',
   },
+  // Pushed right by the margin and never shrunk, so a long title (an address
+  // book named after its account) truncates instead of running under the icons.
   headerActions: {
-    flex: 1,
+    marginLeft: 'auto',
+    // Kept off the edge as before the shared header padding.
+    marginRight: spacing.sm,
+    flexShrink: 0,
     flexDirection: 'row',
-    justifyContent: 'flex-end',
     alignItems: 'center',
     gap: spacing.sm,
   },

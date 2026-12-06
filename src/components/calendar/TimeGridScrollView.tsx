@@ -30,6 +30,8 @@ import {
   getEventColor,
   isTimedEventFullDayOnDate,
   layoutOverlappingEvents,
+  TIME_LINE_MIN_MINUTES,
+  timedTextHeight,
   type CalendarWeekSegment,
   type EventDayIndex,
   type TimedEventLayout,
@@ -37,6 +39,7 @@ import {
 import type { CalendarFocus, DayRange } from '../../lib/calendar-scroll-window';
 import { displayNow, displayNowMinutes } from '../../lib/calendar-timezone';
 import { isInactiveEvent } from '../../lib/calendar-participants';
+import { gridTitle } from '../../lib/calendar-reply-state';
 import { eventBlockColors } from '../../lib/event-colors';
 import {
   allDayRowsInView,
@@ -49,7 +52,7 @@ import {
   windowDays,
   type TimeGridMode,
 } from '../../lib/calendar-time-grid';
-import { AllDayEventBar, TIME_LINE_MIN_MINUTES, TimedEventBlock } from './EventBlock';
+import { AllDayEventBar, TimedEventBlock } from './EventBlock';
 import { AllDayToggle } from './AllDayToggle';
 
 const HOUR_HEIGHT = 48;
@@ -136,7 +139,7 @@ function TimeGridScrollViewInner({
   );
 
   const perScreen = columnsPerScreen(mode, multiDays);
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, fontScale } = useWindowDimensions();
   const [rootWidth, setRootWidth] = React.useState(screenWidth);
   const listWidth = Math.max(perScreen, rootWidth - GUTTER_WIDTH);
   const colWidth = listWidth / perScreen;
@@ -167,7 +170,8 @@ function TimeGridScrollViewInner({
   // Timed layouts per day, computed when a column first renders and kept
   // until the events change.
   // (A new day index means new events: start an empty cache.)
-  const layoutCache = React.useMemo(() => new Map<string, TimedEventLayout[]>(), [index]);
+  // The room left above an overlapping event grows with the text size.
+  const layoutCache = React.useMemo(() => new Map<string, TimedEventLayout[]>(), [index, fontScale]);
   const layoutsFor = React.useCallback(
     (day: Date) => {
       const key = dayKey(day);
@@ -176,12 +180,12 @@ function TimeGridScrollViewInner({
         const timed = eventsOnDayFromIndex(index, day).filter(
           (e) => !e.showWithoutTime && !isTimedEventFullDayOnDate(e, day),
         );
-        layouts = layoutOverlappingEvents(timed, day);
+        layouts = layoutOverlappingEvents(timed, day, fontScale);
         layoutCache.set(key, layouts);
       }
       return layouts;
     },
-    [index, layoutCache],
+    [index, layoutCache, fontScale],
   );
 
   // All-day bars over the whole window (cut per week, or per day in the day
@@ -454,7 +458,7 @@ function TimeGridScrollViewInner({
             {visibleSegments.map((segment) => (
               <AllDayEventBar
                 key={`${segment.event.id}:${segment.startIndex}:${segment.row}`}
-                title={segment.event.title || t('calendar.events.no_title', '(No title)')}
+                title={gridTitle(segment.event, segment.event.title || t('calendar.events.no_title', '(No title)'), currentUserEmails)}
                 colors={eventBlockColors(
                   paint(getEventColor(segment.event, calendars)),
                   isInactiveEvent(segment.event, currentUserEmails),
@@ -640,14 +644,14 @@ const DayColumn = React.memo(function DayColumn({
       onPress={onTapAt ? handlePress : undefined}
       onLongPress={onLongPressAt ? handleLongPress : undefined}
     >
-      {layouts.map(({ event, column, totalColumns, startMinutes, endMinutes, continuesBefore, continuesAfter }) => {
+      {layouts.map((layout) => {
+        const { event, left, width, startMinutes, endMinutes, continuesBefore, continuesAfter } = layout;
         const top = (startMinutes / 60) * HOUR_HEIGHT;
         const height = Math.max(20, ((endMinutes - startMinutes) / 60) * HOUR_HEIGHT - 1);
-        const widthPct = 100 / totalColumns;
         return (
           <TimedEventBlock
             key={event.id}
-            title={event.title || t('calendar.events.no_title', '(No title)')}
+            title={gridTitle(event, event.title || t('calendar.events.no_title', '(No title)'), currentUserEmails)}
             timeLabel={endMinutes - startMinutes >= TIME_LINE_MIN_MINUTES
               ? minutesToTimeLabel(startMinutes, timeFormat)
               : null}
@@ -662,7 +666,9 @@ const DayColumn = React.memo(function DayColumn({
             continuesAfter={continuesAfter}
             accessibilityLabel={eventAccessibilityLabel(event, { t, locale, timeFormat, calendars, currentUserEmails })}
             onPress={() => onSelectEvent?.(event)}
-            style={{ top, height, left: `${column * widthPct}%`, width: `${widthPct}%` }}
+            height={height}
+            textHeight={timedTextHeight(layout, height, HOUR_HEIGHT)}
+            style={{ top, left: `${left * 100}%`, width: `${width * 100}%` }}
           />
         );
       })}

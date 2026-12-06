@@ -34,26 +34,64 @@ interface Call { url: string; method: string; body?: string }
 // A fake Stalwart of either line. `v1` knows no client but the ones it
 // registered (ids `swc1.<n>`) and those in `admin` (registered by an admin
 // for the given redirect URI), takes `{query, consent}` and answers with a
-// location; 0.16 has no client check and answers `client_code`.
+// location; 0.16 has no client check and answers `client_code`. An admin
+// client listed in `adminScopes` allows only those scopes besides openid and
+// offline_access (1.0.3, which has no first-party clients), and a request
+// naming another is refused with invalid_scope; any other client allows all.
+// The discovery document lists `supported` (1.0.1's list by default, 0.16's
+// on 0.16); with `strict`, a scope it doesn't list is refused as 1.0.0 and
+// 1.0.1 do.
+const DATA = [
+  'urn:ietf:params:oauth:scope:mail',
+  'urn:ietf:params:oauth:scope:contacts',
+  'urn:ietf:params:oauth:scope:calendars',
+  'urn:ietf:params:oauth:scope:files',
+];
+const V016_SCOPES = ['openid', 'offline_access', ...DATA.slice(0, 3)];
+const V101_SCOPES = ['openid', 'offline_access', ...DATA];
+const V103_SCOPES = [
+  ...V101_SCOPES,
+  'urn:stalwart:oauth:scope:security',
+  'urn:stalwart:oauth:scope:settings',
+  'urn:stalwart:oauth:scope:full',
+];
 function fakeServer(
   version: '0.16' | '1.0',
   answer?: (query: URLSearchParams) => unknown,
   admin: Record<string, string> = {},
+  adminScopes: Record<string, string[]> = {},
+  opts: { supported?: string[]; strict?: boolean } = {},
 ) {
   const calls: Call[] = [];
   let registered = 0;
+  const supported = opts.supported ?? (version === '0.16' ? V016_SCOPES : V101_SCOPES);
   const knows = (clientId: string, redirectUri: string | null) =>
     clientId.startsWith('swc1.') || (clientId in admin && admin[clientId] === redirectUri);
+  const allows = (clientId: string, scope: string | null) => {
+    const names = (scope ?? '').split(' ').filter(Boolean);
+    if (opts.strict && names.some((s) => !supported.includes(s))) return false;
+    const allowed = adminScopes[clientId];
+    if (!allowed) return true;
+    return names.every((s) => s === 'openid' || s === 'offline_access' || allowed.includes(s));
+  };
+  const scopeRefused = (redirectUri: string | null) => `${redirectUri}?error=invalid_scope&error_description=The+requested+scope+is+not+allowed+for+this+client.`;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     const call = { url, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : undefined };
     calls.push(call);
     const path = url.slice(BASE.length).split('?')[0];
+    if (path === '/.well-known/oauth-authorization-server') {
+      return json({ issuer: BASE, authorization_endpoint: `${BASE}/login`, token_endpoint: `${BASE}/auth/token`, scopes_supported: supported });
+    }
     if (path === '/api/auth/client') {
       if (version === '0.16') return json({ type: 'about:blank', status: 404 }, 404);
       const params = new URL(url).searchParams;
-      return json(knows(params.get('client_id') ?? '', params.get('redirect_uri'))
+      const clientId = params.get('client_id') ?? '';
+      if (!knows(clientId, params.get('redirect_uri'))) {
+        return json({ error: 'invalid_client', description: 'Unknown client id', redirect: false });
+      }
+      return json(allows(clientId, params.get('scope'))
         ? { name: 'OT-InfraSec Mail' }
-        : { error: 'invalid_client', description: 'Unknown client id', redirect: false });
+        : { error: 'invalid_request', redirect: true, location: scopeRefused(params.get('redirect_uri')) });
     }
     if (path === '/auth/register') {
       if (version === '0.16') return json({ error: 'invalid_redirect_uri' }, 400);
@@ -67,6 +105,7 @@ function fakeServer(
       const query = new URLSearchParams(body.query);
       if (answer) return json(answer(query));
       if (!knows(query.get('client_id') ?? '', query.get('redirect_uri'))) return json({ type: 'invalid', error: 'invalid_client', description: 'Unknown client id' });
+      if (!allows(query.get('client_id') ?? '', query.get('scope'))) return json({ type: 'redirect', location: scopeRefused(query.get('redirect_uri')) });
       return json({
         type: 'authenticated',
         location: `${query.get('redirect_uri')}?code=code-10&state=${query.get('state')}&iss=x`,
@@ -153,6 +192,87 @@ describe('exchangePasswordForTokens', () => {
     expect(tokenCall(calls).has('client_secret')).toBe(false);
   });
 
+  it('two-factor sign-in with its own client works on 1.0.1, which refuses scope names it does not know', async () => {
+    const calls = fakeServer('1.0', undefined, {}, {}, { supported: V101_SCOPES, strict: true });
+    const tokens = await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+
+    expect(tokens.clientId).toBe('swc1.1');
+    const register = JSON.parse(calls.find((c) => c.url.endsWith('/auth/register'))!.body!);
+    const query = new URLSearchParams(JSON.parse(authCalls(calls)[0].body!).query);
+    // The check, the registration and the sign-in ask for the same scopes.
+    const checked = calls.filter((c) => c.url.startsWith(`${BASE}/api/auth/client`)).map((c) => new URL(c.url).searchParams.get('scope'));
+    expect(new Set([...checked, register.scope, query.get('scope')])).toEqual(new Set([query.get('scope')]));
+    expect(query.get('scope')).not.toContain('urn:stalwart:');
+    expect(query.get('scope')).toContain('urn:ietf:params:oauth:scope:mail');
+  });
+
+  it("asks a 1.0.3 that lists them for the account's security and settings, with the same scopes everywhere", async () => {
+    const calls = fakeServer('1.0', undefined, {}, {}, { supported: V103_SCOPES, strict: true });
+    await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+
+    const register = JSON.parse(calls.find((c) => c.url.endsWith('/auth/register'))!.body!);
+    const scope = new URLSearchParams(JSON.parse(authCalls(calls)[0].body!).query).get('scope')!;
+    expect(scope.split(' ')).toEqual(expect.arrayContaining(['urn:stalwart:oauth:scope:security', 'urn:stalwart:oauth:scope:settings']));
+    expect(register.scope).toBe(scope);
+  });
+
+  it('registers its own client on Stalwart 1.0.3, where bulwark-mobile lost its first-party access', async () => {
+    // 1.0.3 has no first-party clients: bulwark-mobile now allows only openid
+    // and offline_access and refuses the app's request with invalid_scope.
+    const calls = fakeServer('1.0', undefined, { 'bulwark-mobile': REGISTERED_REDIRECT_URI }, { 'bulwark-mobile': [] }, { supported: V103_SCOPES });
+    const tokens = await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+
+    expect(tokens.clientId).toBe('swc1.1');
+    expect(authCalls(calls)).toHaveLength(1);
+    const register = JSON.parse(calls.find((c) => c.url.endsWith('/auth/register'))!.body!);
+    expect(register.scope).toContain('urn:stalwart:oauth:scope:security');
+    expect(register.scope).not.toContain('urn:stalwart:oauth:scope:full');
+  });
+
+  it('signs in on 1.0.3 as a bulwark-mobile the admin allowed full access, asking for full everywhere', async () => {
+    // The webmail's setup with a superuser admin: data scopes plus full.
+    const calls = fakeServer('1.0', undefined, { 'bulwark-mobile': REGISTERED_REDIRECT_URI }, {
+      'bulwark-mobile': [...DATA, 'urn:stalwart:oauth:scope:full'],
+    }, { supported: V103_SCOPES });
+    const tokens = await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+
+    expect(tokens.clientId).toBe(MOBILE_CLIENT_ID);
+    expect(calls.some((c) => c.url.endsWith('/auth/register'))).toBe(false);
+    const scope = new URLSearchParams(JSON.parse(authCalls(calls)[0].body!).query).get('scope')!.split(' ');
+    expect(scope).toContain('urn:stalwart:oauth:scope:full');
+    expect(scope).not.toContain('urn:stalwart:oauth:scope:security');
+    expect(scope).toEqual(expect.arrayContaining(DATA));
+  });
+
+  it('falls back to security and settings with a bulwark-mobile allowed those, not full', async () => {
+    const calls = fakeServer('1.0', undefined, { 'bulwark-mobile': REGISTERED_REDIRECT_URI }, {
+      'bulwark-mobile': [...DATA, 'urn:stalwart:oauth:scope:security', 'urn:stalwart:oauth:scope:settings'],
+    }, { supported: V103_SCOPES });
+    const tokens = await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+
+    expect(tokens.clientId).toBe(MOBILE_CLIENT_ID);
+    const scope = new URLSearchParams(JSON.parse(authCalls(calls)[0].body!).query).get('scope')!.split(' ');
+    expect(scope).toContain('urn:stalwart:oauth:scope:security');
+    expect(scope).not.toContain('urn:stalwart:oauth:scope:full');
+  });
+
+  it('does not ask a server that lists no full scope for it', async () => {
+    const calls = fakeServer('1.0', undefined, { 'bulwark-mobile': REGISTERED_REDIRECT_URI });
+    await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+    expect(calls.some((c) => c.url.includes('scope%3Afull') || (c.body ?? '').includes('scope%3Afull'))).toBe(false);
+  });
+
+  it('asks again when a remembered bulwark-mobile no longer allows the scopes, without a second password check failing', async () => {
+    fakeServer('1.0', undefined, { 'bulwark-mobile': REGISTERED_REDIRECT_URI });
+    await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
+    // The server is upgraded to 1.0.3 while the app keeps running.
+    const calls = fakeServer('1.0', undefined, { 'bulwark-mobile': REGISTERED_REDIRECT_URI }, { 'bulwark-mobile': [] }, { supported: V103_SCOPES });
+    const tokens = await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '654321');
+
+    expect(tokens.clientId).toBe('swc1.1');
+    expect(tokenCall(calls).get('client_id')).toBe('swc1.1');
+  });
+
   it('keeps the registered client per server for the next sign-in', async () => {
     fakeServer('1.0');
     await exchangePasswordForTokens(BASE, 'u@example.org', 'pw', '123456');
@@ -206,6 +326,17 @@ describe('exchangePasswordForTokens', () => {
     expect(err).toBeInstanceOf(TotpLoginError);
     expect(err.code).not.toBe('invalid_credentials');
     expect(authCalls(calls)).toHaveLength(2);
+  });
+
+  it('says an expired password has expired, not that it is wrong', async () => {
+    fakeServer('1.0', () => ({ type: 'expired' }));
+    const err = await exchangePasswordForTokens(BASE, 'u', 'pw', '1').catch((e) => e);
+
+    expect(err).toBeInstanceOf(TotpLoginError);
+    expect(err.code).toBe('password_expired');
+    const copy = describeLoginError(err, { serverUrl: BASE });
+    expect(copy.title).toBe('Your password has expired');
+    expect(copy.detail).toMatch(/web interface/);
   });
 
   it('maps the credential verdicts of 1.0', async () => {
@@ -331,7 +462,7 @@ describe('resolveLoginClient', () => {
   });
 
   it.each([503, 429])('does not remember the webmail client after a %i from the client check', async (status) => {
-    fetchMock.mockResolvedValueOnce(json({ error: 'busy' }, status));
+    fetchMock.mockResolvedValueOnce(json({}, 404)).mockResolvedValueOnce(json({ error: 'busy' }, status));
     expect((await resolveLoginClient(BASE)).clientId).toBe('bulwark-webmail');
     fakeServer('1.0');
     expect((await resolveLoginClient(BASE)).clientId).toBe('swc1.1');
@@ -356,7 +487,12 @@ describe('resolveLoginClient', () => {
     const client = await resolveLoginClient(BASE, { registrationEndpoint: 'https://public.example.com/auth/register' });
 
     expect(client.clientId).toBe('swc1.pub');
-    expect(urls).toEqual([`${BASE}/api/auth/client`, `${BASE}/api/auth/client`, 'https://public.example.com/auth/register']);
+    expect(urls).toEqual([
+      `${BASE}/.well-known/oauth-authorization-server`,
+      `${BASE}/api/auth/client`,
+      `${BASE}/api/auth/client`,
+      'https://public.example.com/auth/register',
+    ]);
   });
 
   it('asks for bulwark-mobile first, then the webmail client, before registering one', async () => {

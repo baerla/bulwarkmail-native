@@ -12,8 +12,12 @@ import { AttachmentChips } from './AttachmentChips';
 import { UnsubscribeBanner } from './UnsubscribeBanner';
 import { ReadReceiptBanner } from './ReadReceiptBanner';
 import { useBodyOverride } from './use-body-override';
+import { useSecureMessage } from './use-secure-message';
+import { SecureMessageBanner } from './SecureMessageBanner';
 import { deriveHeaderInfo } from '../../lib/email-headers';
+import { isPhishingMarked } from '../../lib/phishing-links';
 import { calendarBannerShownFor } from '../../lib/attachment-display';
+import { hidesPgpMimeControlParts, pgpMimeControlParts } from '../../lib/pgp-mime-parts';
 
 export interface MessageContentProps {
   email: Email;
@@ -27,7 +31,7 @@ export interface MessageContentProps {
   plainView?: boolean | null;
   /** Turn the per-message plain-text view off ("Show formatted"). */
   onShowFormatted?: (email: Email) => void;
-  onSwipe?: (direction: 'prev' | 'next') => void;
+  onSwipe?: (direction: 'prev' | 'next', durationMs?: number) => void;
   onZoomChange?: (zoom: { pinching: boolean; zoomed: boolean }) => void;
   onToggleStar?: (email: Email) => void;
   onAddressPress: (address: EmailAddress) => void;
@@ -65,17 +69,45 @@ export function MessageContent({
   const attachmentPosition = useSettingsStore((s) => s.attachmentPosition);
   const calendarParsing = useSettingsStore((s) => s.calendarInvitationParsingEnabled);
   const headerInfo = React.useMemo(() => deriveHeaderInfo(email), [email]);
+  // Reported as phishing: its links are off, and so are the sender's
+  // unsubscribe link and cards (webmail 50f95f446).
+  const phishingMarked = isPhishingMarked(email);
   const unwrap = useBodyOverride(email, jmapAccountId);
+  // PGP / S/MIME (#58): the decrypted or verified body replaces the
+  // message's own; an encrypted one that can't be opened shows nothing but
+  // the banner (the plugins' render takeover).
+  const secure = useSecureMessage(email, jmapAccountId);
+  const secureBody = secure.result
+    ? secure.result.body ?? (secure.result.status.encrypted ? { html: null, text: '' } : null)
+    : null;
+  const bodyOverride = secureBody ?? unwrap.override;
+  // Only an encrypted message hides its attachments from the server; a
+  // signed one has them listed already.
+  const extracted = React.useMemo(
+    () => (secure.result?.status.encrypted && secure.result.attachments.length ? [...secure.result.attachments, ...unwrap.extracted] : unwrap.extracted),
+    [secure.result, unwrap.extracted],
+  );
+  // A PGP/MIME message's version part and encrypted payload are no
+  // attachments of the decrypted message (nor of a locked one).
+  const hideControlParts = hidesPgpMimeControlParts({ loading: secure.loading, status: secure.result?.status ?? null });
+  const controlPart = React.useMemo(() => pgpMimeControlParts(email), [email]);
+  const hidePart = hideControlParts ? controlPart : undefined;
   const calendarBannerShown = calendarBannerShownFor(email, calendarParsing);
   const from = email.from?.[0];
 
+  // The body reads as plain text (the setting or the per-message switch, as
+  // EmailBodyView decides): its inline images are nowhere else (#1614).
+  const plainTextMode = useSettingsStore((s) => s.plainTextMode);
   const chips = (
     <AttachmentChips
       email={email}
       jmapAccountId={jmapAccountId}
       calendarBannerShown={calendarBannerShown}
       tnefUnpacked={unwrap.tnefUnpacked}
-      extracted={unwrap.extracted}
+      extracted={extracted}
+      hidePart={hidePart}
+      plainView={plainView ?? plainTextMode}
+      linksOff={phishingMarked}
     />
   );
 
@@ -105,7 +137,7 @@ export function MessageContent({
           onHandled={onEmailPatched}
         />
       )}
-      {headerInfo.list.listUnsubscribe?.preferred && (
+      {headerInfo.list.listUnsubscribe?.preferred && !phishingMarked && (
         <UnsubscribeBanner
           email={email}
           list={headerInfo.list}
@@ -114,13 +146,14 @@ export function MessageContent({
         />
       )}
 
+      {(secure.loading || secure.result) && <SecureMessageBanner status={secure.result?.status ?? null} loading={secure.loading} offeredKey={secure.result?.offeredKey} />}
       <CalendarInvitationBanner email={email} jmapAccountId={jmapAccountId} />
-      <StructuredMailBanner email={email} jmapAccountId={jmapAccountId} />
+      {!phishingMarked && <StructuredMailBanner email={email} jmapAccountId={jmapAccountId} />}
 
       <View style={[styles.body, fill && styles.fill]}>
         {deferBody ? (
           <BodyPlaceholder styles={styles} fill={fill} />
-        ) : unwrap.loading ? (
+        ) : unwrap.loading || secure.loading ? (
           <View style={styles.loading}><ActivityIndicator color={c.primary} /></View>
         ) : (
           <EmailBodyView
@@ -132,7 +165,7 @@ export function MessageContent({
             themeOverride={themeOverride}
             plainView={plainView}
             onShowFormatted={onShowFormatted ? () => onShowFormatted(email) : undefined}
-            bodyOverride={unwrap.override}
+            bodyOverride={bodyOverride}
             onSettled={onBodySettled}
             fill={fill}
           />

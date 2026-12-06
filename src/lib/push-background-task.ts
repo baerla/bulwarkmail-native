@@ -1,11 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NativeModules } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { jmapClient, type StoredCredentials } from '../api/jmap-client';
 import { CAPABILITIES } from '../api/types';
 import type { Email, JMAPMethodCall, JMAPSession, Mailbox } from '../api/types';
 import { detectDeviceLocale, isSupportedLocale, translate, type LocaleCode } from '../i18n';
+import { readArchiveEnabledFor } from './archive-gate';
+import { archiveFromNotification, notificationActionSettings, notificationCode } from './notification-mail-actions';
 import { secureFetch } from './client-cert';
 import { setKnownAccounts, type KnownAccount } from './account-utils';
+import { ambiguousPushLabel, pushAccountLabel } from './account-labels';
 import { freshStoredCredentials } from './stored-token-refresh';
 import {
   generateEmailAvatarColor,
@@ -15,12 +19,14 @@ import {
 } from './avatar-utils';
 import { singleLine } from './single-line';
 import { cleanPreview } from './preview-text';
+import { makeKeyedLane } from './lane';
 import {
   lastNotifiedKey,
   migrateLegacyPushKeys,
   notifiedIdsKey,
   pushSubscriptionDueForExtension,
   pushSubscriptionNeedsExtension,
+  pushWithoutContentFor,
   accountMatchesPushLabel,
   readPushAccountIds,
   readPushJmapAccountIds,
@@ -39,9 +45,6 @@ const LOCALE_STORAGE_KEY = 'webmail:locale:v1';
 // account id is not known yet.
 const ACCOUNT_REGISTRY_KEY = 'account-registry';
 
-// How many recently-notified ids to remember per account. Enough to cover a
-// burst of deliveries without growing the AsyncStorage record unbounded.
-const NOTIFIED_IDS_LIMIT = 200;
 // Legacy state-change payloads carry no ids; look at this many newest unread
 // inbox messages and notify the ones we have not shown yet.
 const LEGACY_QUERY_LIMIT = 5;
@@ -49,6 +52,9 @@ const LEGACY_QUERY_LIMIT = 5;
 const EMAIL_PROPERTIES = [
   'id', 'threadId', 'mailboxIds', 'keywords', 'size', 'receivedAt', 'from', 'subject', 'preview',
 ];
+// Under the organisation rule pushWithoutContent: enough to pick what is new
+// and unread, nothing that says who wrote or what about.
+const CONTENT_FREE_EMAIL_PROPERTIES = ['id', 'threadId', 'keywords', 'receivedAt'];
 
 interface PushPersistedSettings {
   emailNotificationsEnabled?: boolean;
@@ -56,15 +62,19 @@ interface PushPersistedSettings {
   deleteAction?: string;
 }
 
-async function emailNotificationsAllowed(): Promise<boolean> {
+/** What the settings store persisted, or nothing on first launch and when unreadable. */
+async function readPersistedSettings(): Promise<PushPersistedSettings> {
   try {
     const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return true; // first launch: default to on
-    const parsed = JSON.parse(raw) as PushPersistedSettings;
-    return parsed.emailNotificationsEnabled !== false;
+    return (raw ? (JSON.parse(raw) as PushPersistedSettings | null) : null) ?? {};
   } catch {
-    return true;
+    return {};
   }
+}
+
+// On by default, also when unreadable.
+async function emailNotificationsAllowed(): Promise<boolean> {
+  return (await readPersistedSettings()).emailNotificationsEnabled !== false;
 }
 
 // The "Sender Favicons" setting covers notification icons as well as the
@@ -72,14 +82,7 @@ async function emailNotificationsAllowed(): Promise<boolean> {
 // and the device's IP never reach the icon service. Off by default, like the
 // store, and off when unreadable.
 export async function senderFaviconsAllowed(): Promise<boolean> {
-  try {
-    const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return false; // first launch: the store's default is off
-    const parsed = JSON.parse(raw) as PushPersistedSettings;
-    return parsed.senderFavicons === true;
-  } catch {
-    return false;
-  }
+  return (await readPersistedSettings()).senderFavicons === true;
 }
 
 // The "Delete Action" setting, as far as a notification's Delete honours it:
@@ -87,13 +90,7 @@ export async function senderFaviconsAllowed(): Promise<boolean> {
 // "Delete Permanently" still only moves to Trash: a notification never
 // destroys mail (#68).
 async function notificationDeleteMarksRead(): Promise<boolean> {
-  try {
-    const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return false;
-    return (JSON.parse(raw) as PushPersistedSettings).deleteAction === 'trash-and-read';
-  } catch {
-    return false;
-  }
+  return (await readPersistedSettings()).deleteAction === 'trash-and-read';
 }
 
 /** The app's language: the in-app override, else the device's. */
@@ -122,6 +119,8 @@ interface ShowNotificationOptions {
   // The JMAP account the message lives in - a group or shared mailbox's
   // account rather than the user's own - so a tap opens it there.
   jmapAccountId?: string;
+  // The mailboxes the message was in, so a change push can tell it moved (#96).
+  mailboxIds?: string[];
   // Android notification group: one per account so the tray bundles
   // several deliveries under a "+N more" summary instead of stacking them.
   groupKey: string;
@@ -134,10 +133,28 @@ interface ShowNotificationOptions {
   // one, or when that is not known, the unlock stays.
   deleteNeedsUnlock?: boolean;
   replyLabel?: string;
+  // Left out where the organisation turned archiving off.
+  archiveLabel?: string;
+  // A sign-in code to offer for copying, with its labels.
+  verificationCode?: string;
+  copyCodeLabel?: string;
+  codeCopiedLabel?: string;
+  // The login's organisation wants notifications without content: the
+  // account's group summary takes no lines from the other notifications in
+  // the group, which may be message notifications just taken out.
+  withoutContent?: true;
+  // The account and messages a notification for no one message stands for
+  // (a message notification stands for its `emailId` in `accountId`). A
+  // notification for messages of an account is posted once per message: the
+  // native side reads the account's notified ids, posts unless all of them
+  // are there and records them, under one lock per account shared with the
+  // native push lookup.
+  notified?: { accountId: string; ids: string[] };
 }
 
 interface BulwarkFcmNative {
-  showNotification(opts: ShowNotificationOptions): Promise<void>;
+  // Resolves false when the messages were notified before and nothing was posted.
+  showNotification(opts: ShowNotificationOptions): Promise<boolean>;
 }
 
 /**
@@ -280,12 +297,15 @@ async function readNotifiedIds(accountId: string): Promise<string[]> {
   return legacy ? [legacy] : [];
 }
 
-async function rememberNotifiedIds(accountId: string, ids: string[]): Promise<void> {
-  const current = await readNotifiedIds(accountId);
-  const next = [...ids, ...current.filter((id) => !ids.includes(id))].slice(0, NOTIFIED_IDS_LIMIT);
-  await AsyncStorage.setItem(notifiedIdsKey(accountId), JSON.stringify(next));
-  if (ids.length > 0) await AsyncStorage.setItem(lastNotifiedKey(accountId), ids[0]);
-}
+// One lane per account for each use of its notified ids, from reading them
+// through the lookups to the notifications posted: two pushes for an account
+// that come together look up the same new mail once. The native side writes
+// the ids, and is what keeps a mail from being posted twice
+// (ShowNotificationOptions.notified), also against a push the native
+// lookup handles. Another account's pushes do not wait for a slow server. A
+// session is opened before entering, outside the lane: an OAuth token
+// refresh has no deadline and would hold up every push behind it.
+const notifiedIdsLane = makeKeyedLane();
 
 // ─── Detached JMAP access ───────────────────────────────
 // The headless task may run inside the live RN instance (app foregrounded a
@@ -298,6 +318,11 @@ interface DetachedSession {
   apiUrl: string;
   authHeader: string;
   jmapAccountId: string;
+  // The session's accounts: the login's group accounts decide which scopes
+  // of its organisation policy apply.
+  accounts: JMAPSession['accounts'];
+  // The name the server signed the login in as (session `username`).
+  username?: string;
 }
 
 function authHeaderFor(creds: StoredCredentials): string {
@@ -320,13 +345,42 @@ function rewriteApiUrl(session: JMAPSession, serverUrl: string): string {
   return serverOrigin + session.apiUrl.slice(apiOrigin.length);
 }
 
+/**
+ * How long one request of the push task may go unanswered. React Native's
+ * HTTP client has no timeout of its own, so a request on a dead connection
+ * waited until the task's 30 s were up and ended without any notification
+ * (#94). This leaves time for the session and the lookup, and the failure
+ * still shows the generic one.
+ */
+export const PUSH_REQUEST_TIMEOUT_MS = 10_000;
+
+/** secureFetch that gives up after PUSH_REQUEST_TIMEOUT_MS. */
+async function fetchInTime(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new PushLookupError(`No answer within ${PUSH_REQUEST_TIMEOUT_MS} ms`));
+    }, PUSH_REQUEST_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([
+      secureFetch(url, { ...init, signal: controller.signal, timeoutMs: PUSH_REQUEST_TIMEOUT_MS }),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function openDetachedSession(accountId: string): Promise<DetachedSession | null> {
   let creds = await jmapClient.getStoredCredentials(accountId);
   if (!creds) return null;
   creds = await freshStoredCredentials(accountId, creds);
   const baseUrl = creds.serverUrl.replace(/\/+$/, '');
   const authHeader = authHeaderFor(creds);
-  const res = await secureFetch(`${baseUrl}/.well-known/jmap`, {
+  const res = await fetchInTime(`${baseUrl}/.well-known/jmap`, {
     headers: { Authorization: authHeader, Accept: 'application/json' },
   });
   if (!res.ok) throw new Error(`Session discovery failed: ${res.status}`);
@@ -337,7 +391,10 @@ async function openDetachedSession(accountId: string): Promise<DetachedSession |
     || Object.keys(session.accounts ?? {})[0]
     || null;
   if (!jmapAccountId) return null;
-  return { apiUrl: rewriteApiUrl(session, baseUrl), authHeader, jmapAccountId };
+  return {
+    apiUrl: rewriteApiUrl(session, baseUrl), authHeader, jmapAccountId, accounts: session.accounts ?? {},
+    ...(typeof session.username === 'string' ? { username: session.username } : {}),
+  };
 }
 
 /**
@@ -369,7 +426,7 @@ async function jmapPost(
   session: DetachedSession,
   methodCalls: JMAPMethodCall[],
 ): Promise<Array<[string, Record<string, any>, string]>> {
-  const response = await secureFetch(session.apiUrl, {
+  const response = await fetchInTime(session.apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: session.authHeader },
     body: JSON.stringify({ using: [CAPABILITIES.CORE, CAPABILITIES.MAIL], methodCalls }),
@@ -388,9 +445,10 @@ async function detachedGetEmails(
   session: DetachedSession,
   accountId: string,
   ids: string[],
+  properties: string[] = EMAIL_PROPERTIES,
 ): Promise<{ emails: Email[]; hasTrash: boolean }> {
   const responses = await jmapPost(session, [
-    ['Email/get', { accountId, ids, properties: EMAIL_PROPERTIES }, '0'],
+    ['Email/get', { accountId, ids, properties }, '0'],
     ['Mailbox/get', { accountId, properties: ['id', 'role'] }, '1'],
   ]);
   const body = methodResult(responses, 'Email/get');
@@ -434,13 +492,18 @@ async function detachedNewestUnreadInboxIds(
 // Types that may mean new mail: `EmailDelivery`, and `Email`/`Mailbox`, which
 // new mail changes too. A subscription made by an older build listens to them
 // until the launch-time resync replaces its types, and a server without
-// `EmailDelivery` has only them. Keep in sync with MAIL_TYPES in PushRouting.kt.
+// `EmailDelivery` has only them. `Email` without `EmailDelivery` is a change
+// to mail already there (#96), which the native router handles without this
+// task. Keep in sync with MAIL_TYPES in PushRouting.kt.
 const MAIL_TYPES = ['EmailDelivery', 'Email', 'Mailbox'];
 
 /**
  * A StateChange push in which no account got new mail: only contact or
  * calendar changes, which the native push router already turned into device
- * syncs (#34, docs/device-sync.md "Triggers"). Without a mail type there is
+ * syncs (#34, docs/device-sync.md "Triggers"), or `Email` changes without
+ * `EmailDelivery` (#96), which it hands to the native check of the shown
+ * notifications (where native code runs: not on Android 7, nor on iOS,
+ * which doesn't subscribe to `Email`). Without new mail there is
  * nothing to notify, and the legacy path (the newest unread mail) must not
  * run for it. A missing map, or one that names no type, keeps the old
  * behaviour, and an account entry it can't read may be mail. The same rules
@@ -452,7 +515,11 @@ export function carriesNoMail(payload: RelayPushData): boolean {
   if (entries.some((types) => !types || typeof types !== 'object' || Array.isArray(types))) return false;
   const types = entries.flatMap((entry) => Object.keys(entry as Record<string, unknown>));
   if (types.length === 0) return false;
-  return !types.some((type) => MAIL_TYPES.includes(type));
+  return !entries.some((entry) => {
+    const accountTypes = Object.keys(entry as Record<string, unknown>);
+    if (accountTypes.includes('Email') && !accountTypes.includes('EmailDelivery')) return false;
+    return accountTypes.some((type) => MAIL_TYPES.includes(type));
+  });
 }
 
 // Fired by BulwarkPushTaskService when a data FCM message arrives. Runs in a
@@ -477,7 +544,7 @@ export async function pushBackgroundTask(data: unknown): Promise<void> {
     setKnownAccounts(registry.filter((a): a is KnownAccount => !!a.username && !!a.serverUrl));
     const jmapAccountIds = await readPushJmapAccountIds();
     const match = matchAccountsForPush(payload, accountIds, jmapAccountIds, registry);
-    if (match.ambiguous) await showPlainNotification(payload);
+    if (match.ambiguous) await showPlainNotification(payload, match.accountIds, registry);
 
     for (const accountId of match.accountIds) {
       try {
@@ -489,7 +556,12 @@ export async function pushBackgroundTask(data: unknown): Promise<void> {
           err instanceof Error ? err.message : err,
         );
         // Something arrived; say so even though the lookup couldn't say what.
-        if (!match.ambiguous) await showLookupFailedNotification(accountId, payload).catch(() => undefined);
+        // Under the organisation's rule (without the session, any scope that
+        // turns it on counts) the group summary takes no lines either.
+        if (!match.ambiguous) {
+          const withoutContent = await pushWithoutContentFor(accountId, null).catch(() => true);
+          await showAccountNotification(accountId, payload, registry, withoutContent).catch(() => undefined);
+        }
       }
     }
   } catch (error) {
@@ -552,7 +624,7 @@ async function processAccountForPush(accountId: string, payload: RelayPushData, 
   const session = await openDetachedSession(accountId);
   if (!session) return;
   try {
-    if (notify) await notifyForPush(accountId, session, payload);
+    if (notify) await notifiedIdsLane(accountId, () => notifyForPush(accountId, session, payload));
   } finally {
     await extendPushSubscription(accountId, session).catch(() => undefined);
   }
@@ -560,6 +632,11 @@ async function processAccountForPush(accountId: string, payload: RelayPushData, 
 
 async function notifyForPush(accountId: string, session: DetachedSession, payload: RelayPushData): Promise<void> {
   const alreadyNotified = await readNotifiedIds(accountId);
+  // The login's organisation wants notifications that say only that there
+  // is new mail: sender, subject and preview are not even fetched.
+  const withoutContent = await pushWithoutContentFor(accountId, session.accounts, session.jmapAccountId, session.username);
+  if (withoutContent) await clearShownMessageNotifications(alreadyNotified);
+  const properties = withoutContent ? CONTENT_FREE_EMAIL_PROPERTIES : EMAIL_PROPERTIES;
   let candidates: Email[];
   let hasTrash = false;
   let emailAccountId = session.jmapAccountId;
@@ -571,7 +648,7 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
     const fresh = payload.emailIds.filter((id) => !alreadyNotified.includes(id));
     if (fresh.length === 0) return;
     emailAccountId = payload.jmapAccountId ?? session.jmapAccountId;
-    ({ emails: candidates, hasTrash } = await detachedGetEmails(session, emailAccountId, fresh));
+    ({ emails: candidates, hasTrash } = await detachedGetEmails(session, emailAccountId, fresh, properties));
   } else {
     // Legacy `jmap-state-change` payload without ids: look at the newest
     // unread inbox messages and notify the ones not shown before. The ring
@@ -580,7 +657,7 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
     const ids = await detachedNewestUnreadInboxIds(session, LEGACY_QUERY_LIMIT);
     const fresh = ids.filter((id) => !alreadyNotified.includes(id));
     if (fresh.length === 0) return;
-    ({ emails: candidates, hasTrash } = await detachedGetEmails(session, session.jmapAccountId, fresh));
+    ({ emails: candidates, hasTrash } = await detachedGetEmails(session, session.jmapAccountId, fresh, properties));
   }
 
   const toNotify = selectNotifiableEmails(candidates, alreadyNotified);
@@ -589,15 +666,33 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
   const native = NativeModules.BulwarkFcm as BulwarkFcmNative | undefined;
   if (!native?.showNotification) return;
 
-  const groupKey = `bulwark-mail:${accountId}`;
-  const groupTitle = payload.accountLabel ?? accountId.split('@')[0] ?? accountId;
-  const favicons = await senderFaviconsAllowed();
-  const locale = await notificationLocale();
-
   // Oldest first so the newest ends up on top of the tray.
   const ordered = [...toNotify].sort(
     (a, b) => new Date(a.receivedAt ?? 0).getTime() - new Date(b.receivedAt ?? 0).getTime(),
   );
+  const registry = await readAccountRegistry();
+  if (withoutContent) {
+    // One notification per account, however many messages came: the
+    // account's name and nothing about them, no actions, and a tap opens
+    // the app as it is.
+    await showAccountNotification(accountId, payload, registry, true, ordered.map((e) => e.id).reverse());
+    return;
+  }
+
+  const groupKey = `bulwark-mail:${accountId}`;
+  // With the server when another login has the same username.
+  const groupTitle = pushAccountLabel(
+    accountId,
+    payload.accountLabel ?? accountId.split('@')[0] ?? accountId,
+    registry,
+  );
+  const favicons = await senderFaviconsAllowed();
+  const locale = await notificationLocale();
+  const archiveLabel = (await readArchiveEnabledFor(accountId))
+    ? translate(locale, 'email_viewer.archive', 'Archive')
+    : undefined;
+  const { showVerificationCodes } = await notificationActionSettings();
+
   for (const email of ordered) {
     const from = email.from?.[0];
     const name = from?.name ?? '';
@@ -614,6 +709,7 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
     const markReadLabel = translate(locale, 'email_viewer.mark_read', 'Mark as read');
     const deleteLabel = translate(locale, 'email_viewer.delete', 'Delete');
     const replyLabel = translate(locale, 'email_viewer.reply', 'Reply');
+    const code = notificationCode(email, showVerificationCodes);
 
     await native.showNotification({
       notificationId: `mail:${email.id}`,
@@ -628,16 +724,23 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
       subject: email.subject ?? undefined,
       accountId,
       jmapAccountId: emailAccountId,
+      mailboxIds: Object.keys(email.mailboxIds ?? {}),
       groupKey,
       groupTitle,
       markReadLabel,
       deleteLabel,
       deleteNeedsUnlock: !hasTrash,
       replyLabel,
+      archiveLabel,
+      ...(code
+        ? {
+          verificationCode: code,
+          copyCodeLabel: translate(locale, 'email_viewer.verification_code.copy', 'Copy code {code}', { code }),
+          codeCopiedLabel: translate(locale, 'email_viewer.verification_code.copied', 'Code copied'),
+        }
+        : {}),
     });
   }
-
-  await rememberNotifiedIds(accountId, ordered.map((e) => e.id).reverse());
 }
 
 /**
@@ -646,11 +749,16 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
  * tap opens the app as it is; empty ids, which the tap handler refuses, keep
  * it from opening anything (NotificationTapStore).
  */
-async function showPlainNotification(payload: RelayPushData): Promise<void> {
+async function showPlainNotification(
+  payload: RelayPushData,
+  candidateIds: readonly string[],
+  registry: RegistryAccount[],
+): Promise<void> {
   const native = NativeModules.BulwarkFcm as BulwarkFcmNative | undefined;
   if (!native?.showNotification) return;
   const locale = await notificationLocale();
-  const label = payload.accountLabel ?? '';
+  // The same username on two servers: name the servers it may be from.
+  const label = ambiguousPushLabel(candidateIds, payload.accountLabel ?? '', registry);
   await native.showNotification({
     notificationId: `mail-plain:${payload.jmapAccountId ?? ''}:${payload.emailIds[0] ?? ''}`,
     title: translate(locale, 'notifications.new_email', 'New email'),
@@ -665,15 +773,23 @@ async function showPlainNotification(payload: RelayPushData): Promise<void> {
 }
 
 /**
- * New mail in `accountId` that couldn't be looked up (webmail #1041): the
- * account's name and no message, so a tap opens the app as it is. One per
- * account; the next failure replaces it rather than stacking up.
+ * New mail in `accountId` without saying which: for mail that couldn't be
+ * looked up (webmail #1041), and for every new mail while the login's
+ * organisation wants notifications without content. The account's name and
+ * no message, so a tap opens the app as it is. One per account; the next
+ * one replaces it rather than stacking up.
  */
-async function showLookupFailedNotification(accountId: string, payload: RelayPushData): Promise<void> {
+async function showAccountNotification(
+  accountId: string,
+  payload: RelayPushData,
+  registry: RegistryAccount[],
+  withoutContent = false,
+  notifiedIds?: string[],
+): Promise<void> {
   const native = NativeModules.BulwarkFcm as BulwarkFcmNative | undefined;
   if (!native?.showNotification) return;
   const locale = await notificationLocale();
-  const label = payload.accountLabel ?? accountId.split('@')[0] ?? accountId;
+  const label = pushAccountLabel(accountId, payload.accountLabel ?? accountId.split('@')[0] ?? accountId, registry);
   await native.showNotification({
     notificationId: `mail-unknown:${accountId}`,
     title: translate(locale, 'notifications.new_email', 'New email'),
@@ -684,10 +800,40 @@ async function showLookupFailedNotification(accountId: string, payload: RelayPus
     threadId: '',
     groupKey: `bulwark-mail:${accountId}`,
     groupTitle: label,
+    ...(withoutContent ? { withoutContent: true as const } : {}),
+    ...(notifiedIds ? { notified: { accountId, ids: notifiedIds } } : {}),
   });
 }
 
+/**
+ * Takes the account's message notifications still in the tray out of it,
+ * for a login whose organisation wants notifications without content: those
+ * posted before the rule came on show sender and subject. They are the ones
+ * tagged `mail:<id>` (BulwarkFcmModule) for an id this account notified;
+ * expo-notifications lists them as foreign notifications by tag and id.
+ * Where it can't (no tray access in this runtime), they stay until dismissed.
+ */
+async function clearShownMessageNotifications(notifiedIds: readonly string[]): Promise<void> {
+  if (notifiedIds.length === 0) return;
+  try {
+    const ids = new Set(notifiedIds);
+    const shown = await Notifications.getPresentedNotificationsAsync();
+    for (const notification of shown) {
+      const identifier = notification.request.identifier;
+      const tag = /^expo-notifications:\/\/foreign_notifications\?(?:.*&)?tag=([^&]*)/.exec(identifier)?.[1];
+      const decoded = tag ? decodeURIComponent(tag) : '';
+      if (decoded.startsWith('mail:') && ids.has(decoded.slice('mail:'.length))) {
+        await Notifications.dismissNotificationAsync(identifier);
+      }
+    }
+  } catch (err) {
+    console.warn('[push] could not clear earlier notifications', err instanceof Error ? err.message : err);
+  }
+}
+
 function hslToHex(hsl: string): string {
+  // The avatar colours are hex now (avatar-utils generateEmailAvatarColor).
+  if (/^#[0-9a-f]{6}$/i.test(hsl)) return hsl;
   const match = hsl.match(/hsl\(\s*(\d+)\s*,\s*(\d+)%\s*,\s*(\d+)%\s*\)/);
   if (!match) return '#2563eb';
   const h = Number(match[1]);
@@ -703,7 +849,7 @@ function hslToHex(hsl: string): string {
 }
 
 export interface NotificationActionPayload {
-  action: 'markRead' | 'delete';
+  action: 'markRead' | 'delete' | 'archive';
   emailId: string;
   accountId: string;
   jmapAccountId?: string;
@@ -712,12 +858,12 @@ export interface NotificationActionPayload {
 export function parseNotificationActionPayload(data: unknown): NotificationActionPayload | null {
   if (!data || typeof data !== 'object') return null;
   const d = data as Record<string, unknown>;
-  const action = (d.action ?? d['bulwark.notification.action']) as 'markRead' | 'delete' | undefined;
+  const action = (d.action ?? d['bulwark.notification.action']) as NotificationActionPayload['action'] | undefined;
   const emailId = (d.emailId ?? d['bulwark.notification.emailId']) as string | undefined;
   const accountId = (d.accountId ?? d['bulwark.notification.accountId']) as string | undefined;
   const jmapAccountId = (d.jmapAccountId ?? d['bulwark.notification.jmapAccountId']) as string | undefined;
 
-  if ((action === 'markRead' || action === 'delete') && emailId && accountId) {
+  if ((action === 'markRead' || action === 'delete' || action === 'archive') && emailId && accountId) {
     return { action, emailId, accountId, jmapAccountId };
   }
   return null;
@@ -754,6 +900,12 @@ export async function handleNotificationAction(data: unknown): Promise<void> {
         ],
       ]);
       assertEmailUpdated(res, emailId);
+    } else if (action === 'archive') {
+      // The organisation may have turned archiving off since.
+      if (!(await readArchiveEnabledFor(accountId))) return;
+      const { archiveMode } = await notificationActionSettings();
+      const outcome = await archiveFromNotification((calls) => jmapPost(session, calls), emailAccountId, emailId, archiveMode);
+      if (outcome === 'refused') throw new Error(`Archive of ${emailId} was refused`);
     } else if (action === 'delete') {
       const mbRes = await jmapPost(session, [
         ['Mailbox/get', { accountId: emailAccountId, properties: ['id', 'role'] }, '0'],

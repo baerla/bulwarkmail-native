@@ -18,6 +18,7 @@ import {
   emailDomain,
   isEmailAddress,
   normalizeServerUrl,
+  unsupportedProvider,
 } from '../lib/server-discovery';
 import { describeLoginError, type LoginErrorCopy } from '../lib/login-errors';
 import { describeHandoffRedeemError } from './login/handoff-errors';
@@ -37,6 +38,7 @@ import SigningInStep, { type SigningInPhase } from './login/SigningInStep';
 import { loginBackAction } from './login/login-back';
 import { reauthStart, type LoginStepName } from './login/reauth-start';
 import { isSignInCancelled } from '../lib/sign-in-abort';
+import { distinctServerUrls } from '../lib/account-labels';
 
 interface LoginScreenProps {
   onLogin?: () => void;
@@ -236,10 +238,13 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
       setCertBusy(false);
     }
   }, [certBusy]);
-  const knownServerUrl = React.useMemo(() => {
-    const active = accounts.find((a) => a.id === activeAccountId);
-    return active?.serverUrl ?? accounts[0]?.serverUrl ?? null;
-  }, [accounts, activeAccountId]);
+  // Every server an account is on, the active one's first: two servers on
+  // one host (another port) are both offered.
+  const addServerUrls = React.useMemo(
+    () => distinctServerUrls(accounts, activeAccountId),
+    [accounts, activeAccountId],
+  );
+  const knownServerUrl = addServerUrls[0] ?? null;
 
   const goTo = React.useCallback(
     (next: StepName) => {
@@ -362,6 +367,17 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
       setNotice({
         title: t('login.mobile.notice_full_email', 'Enter a full email address'),
         detail: t('login.mobile.notice_full_email_detail', 'Like ada@example.com. If you sign in with a username instead, use “I know my server address”.'),
+      });
+      return;
+    }
+
+    // Gmail, Outlook.com and iCloud offer no JMAP: say so instead of a
+    // lookup that can only fail (webmail login-server-field).
+    const provider = unsupportedProvider(emailDomain(value));
+    if (provider) {
+      setNotice({
+        title: t('uxs_login.provider_unsupported', "{provider} doesn't offer JMAP, the way Bulwark talks to mail servers, so Bulwark can't connect to it directly yet.", { provider }),
+        tone: 'info',
       });
       return;
     }
@@ -619,6 +635,7 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
         serverUrl={pairing ? pairingWebmailUrl : serverUrl || knownServerUrl}
         email={pairing || tokenMode ? null : email.trim() || null}
         onCancel={cancelSignIn}
+        sheet={isAddMode}
       />
     );
   }
@@ -659,15 +676,14 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
           <ChooseStep
             isAddMode={isAddMode}
             accounts={accounts}
-            knownServerUrl={isAddMode ? knownServerUrl : null}
+            knownServerUrls={isAddMode ? addServerUrls : []}
             notice={chooseNotice}
             onScan={() => setScannerVisible(true)}
             onPaste={() => setPasteVisible(true)}
             onUseEmail={() => goTo('email')}
-            onUseKnownServer={() => {
-              if (!knownServerUrl) return;
-              setServerUrl(knownServerUrl);
-              setServerInput(knownServerUrl);
+            onUseKnownServer={(url) => {
+              setServerUrl(url);
+              setServerInput(url);
               setServerDiscovered(false);
               goTo('confirm');
             }}

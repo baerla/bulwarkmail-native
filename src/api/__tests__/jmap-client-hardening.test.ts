@@ -375,6 +375,59 @@ describe('JMAPClient hardening', () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it('replays a session discovery the server refused as one request too many (#172)', async () => {
+    vi.useFakeTimers();
+    const refusal = { type: 'urn:ietf:params:jmap:error:limit', status: 400, limit: 'maxConcurrentRequests' };
+    const fetch = mockFetch([
+      { status: 400, json: refusal },
+      { status: 400, json: refusal },
+      { status: 200, json: SESSION },
+    ]);
+    const client = new JMAPClient();
+    const p = client.connect('https://mail.example.com', 'user', 'pass');
+    await vi.advanceTimersByTimeAsync(3000);
+    await p;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(Array(3).fill('https://mail.example.com/jmap/session'));
+    expect(client.accountId).toBe('acc-1');
+  });
+
+  it('fails session discovery on any other 400 without replaying it', async () => {
+    const fetch = mockFetch([{ status: 400, json: { type: 'urn:ietf:params:jmap:error:notRequest' } }]);
+    const client = new JMAPClient();
+    await expect(client.connect('https://mail.example.com', 'user', 'pass')).rejects.toThrow('Session discovery failed: 400');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps its requests within the maxConcurrentRequests of the session (#172)', async () => {
+    const limited = {
+      ...SESSION,
+      capabilities: {
+        ...SESSION.capabilities,
+        'urn:ietf:params:jmap:core': { maxObjectsInSet: 50, maxSizeUpload: 1024, maxConcurrentRequests: 2 },
+      },
+    };
+    mockFetch([{ status: 200, json: limited }]);
+    const client = new JMAPClient();
+    await client.connect('https://mail.example.com', 'user', 'pass');
+
+    let inFlight = 0;
+    let most = 0;
+    const fetch = vi.fn(async () => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return makeResponse({ status: 200, json: { methodResponses: [['Mailbox/get', { list: [] }, '0']] } });
+    });
+    global.fetch = fetch as unknown as typeof globalThis.fetch;
+
+    await Promise.all(Array.from({ length: 7 }, () => client.request([['Mailbox/get', { accountId: 'acc-1' }, '0']])));
+
+    expect(fetch).toHaveBeenCalledTimes(7);
+    expect(most).toBe(2);
+  });
+
   it('surfaces the response body on a failed request and guards JSON parsing', async () => {
     const client = await connected();
     mockFetch([{ status: 500, text: 'boom happened' }]);
@@ -520,6 +573,123 @@ describe('JMAPClient hardening', () => {
     (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockReset();
   });
 
+  // The app comes back after the Android push handler refreshed twice while
+  // it was frozen: its token in memory is two rotations old, and Stalwart
+  // revokes the whole sign-in if that one is spent. Several requests find the
+  // token due at once; the first to read storage takes the stored bundle,
+  // and the others must use that, not the copy they read before waiting.
+  it('lets no caller spend the old token after another took the stored one', async () => {
+    const SecureStore = await import('expo-secure-store');
+    const client = new JMAPClient();
+    mockFetch([{ status: 200, json: SESSION }]);
+    await client.connectWithOAuth('https://mail.example.com', {
+      accessToken: 'old',
+      refreshToken: 'r1',
+      expiresAt: Date.now() + 3_600_000,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    });
+    (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockResolvedValue(JSON.stringify({
+      serverUrl: 'https://mail.example.com',
+      username: 'user@example.com',
+      password: '',
+      accessToken: 'from-push',
+      refreshToken: 'r3',
+      expiresAt: Date.now() + 9_000_000,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    }));
+    try {
+      // Two hours frozen in the background.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 7_200_000);
+      await Promise.all(Array.from({ length: 7 }, () => client.ensureFreshToken()));
+      expect(mockRefresh).not.toHaveBeenCalled();
+      expect(client.authHeader).toBe('Bearer from-push');
+    } finally {
+      (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockReset();
+    }
+  });
+
+  // Two requests refused with the same expired token: the first takes the
+  // stored bundle, and the second retries with it instead of refreshing a
+  // token that is good.
+  it('retries concurrent 401s with tokens another caller took, without refreshing', async () => {
+    const SecureStore = await import('expo-secure-store');
+    const client = new JMAPClient();
+    mockFetch([{ status: 200, json: SESSION }]);
+    await client.connectWithOAuth('https://mail.example.com', {
+      accessToken: 'old',
+      refreshToken: 'r1',
+      expiresAt: Date.now() + 3_600_000,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    });
+    (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockResolvedValue(JSON.stringify({
+      serverUrl: 'https://mail.example.com',
+      username: 'user@example.com',
+      password: '',
+      accessToken: 'from-push',
+      refreshToken: 'r2',
+      expiresAt: Date.now() + 7_200_000,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    }));
+    try {
+      const results = await Promise.all([client.forceRefreshToken(), client.forceRefreshToken()]);
+      expect(results).toEqual([true, true]);
+      expect(mockRefresh).not.toHaveBeenCalled();
+      expect(client.authHeader).toBe('Bearer from-push');
+    } finally {
+      (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockReset();
+    }
+  });
+
+  // The Android push handler refreshes in the background too (#94) and may
+  // spend the refresh token a moment before the app does: the server then
+  // refuses the app's refresh, and the new bundle lands in storage right
+  // after. That is not a dead session.
+  it('takes tokens stored just after its own refresh was refused', async () => {
+    const SecureStore = await import('expo-secure-store');
+    const { HandoffError } = await import('../../lib/oauth');
+    const client = new JMAPClient();
+    mockFetch([{ status: 200, json: SESSION }]);
+    await client.connectWithOAuth('https://mail.example.com', {
+      accessToken: 'old',
+      refreshToken: 'r1',
+      expiresAt: Date.now() + 3_600_000,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    });
+    const bundle = (accessToken: string, refreshToken: string, expiresAt: number) => JSON.stringify({
+      serverUrl: 'https://mail.example.com',
+      username: 'user@example.com',
+      password: '',
+      accessToken,
+      refreshToken,
+      expiresAt,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    });
+    let stored = bundle('old', 'r1', Date.now() + 3_600_000);
+    (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockImplementation(async () => stored);
+    mockRefresh.mockImplementationOnce(async () => {
+      // The push handler won: its tokens are written while the app's refusal comes back.
+      setTimeout(() => { stored = bundle('from-push', 'r2', Date.now() + 7_200_000); }, 50);
+      throw new HandoffError('Token refresh failed: 400');
+    });
+    const onAuthFailure = vi.fn();
+    client.onAuthFailure(onAuthFailure);
+    const fetch = mockFetch([
+      { status: 401 },
+      { status: 200, json: { methodResponses: [['Mailbox/get', {}, '0']] } },
+    ]);
+    await client.request([['Mailbox/get', {}, '0']]);
+    expect(onAuthFailure).not.toHaveBeenCalled();
+    expect((fetch.mock.calls[1][1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer from-push' });
+    (SecureStore.getItemAsync as ReturnType<typeof vi.fn>).mockReset();
+  });
+
   it('updatePassword rewrites the stored credential', async () => {
     const SecureStore = await import('expo-secure-store');
     const client = await connected();
@@ -547,5 +717,79 @@ describe('JMAPClient hardening', () => {
     client.restoreSnapshot(snap);
     expect(client.isConnected).toBe(true);
     expect(client.accountId).toBe('acc-1');
+  });
+});
+
+describe('server status for the banner (#167)', () => {
+  const API = 'https://mail.example.com/jmap/';
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockRefresh.mockReset();
+  });
+
+  async function watched(client: JMAPClient) {
+    const seen: Array<[string | null, string | null]> = [];
+    client.onServerStatus((problem, accountId) => seen.push([problem, accountId]));
+    return seen;
+  }
+
+  it('reports an answer as fine and a 5xx as a server error, with the app account id', async () => {
+    const client = await connected();
+    const seen = await watched(client);
+    mockFetch([{ status: 200, json: {} }, { status: 502 }]);
+    await client.authenticatedFetch(API);
+    await client.authenticatedFetch(API);
+    expect(seen).toEqual([[null, 'user@mail.example.com'], ['server_error', 'user@mail.example.com']]);
+  });
+
+  it('reports no answer as unreachable and a 429 as rate limited', async () => {
+    const client = await connected();
+    const seen = await watched(client);
+    mockFetch([{ status: 0, throw: new TypeError('Network request failed') }]);
+    await expect(client.authenticatedFetch(API, undefined, { idempotent: false })).rejects.toBeInstanceOf(NetworkError);
+    mockFetch([{ status: 429, headers: { 'Retry-After': '5' } }]);
+    await expect(client.authenticatedFetch(API)).rejects.toBeInstanceOf(RateLimitError);
+    expect(seen.map(([p]) => p)).toEqual(['unreachable', 'rate_limited']);
+  });
+
+  it('reports a token that cannot be renewed as a failing sign-in, still a NetworkError', async () => {
+    const client = new JMAPClient();
+    mockFetch([{ status: 200, json: SESSION }]);
+    await client.connectWithOAuth('https://mail.example.com', {
+      accessToken: 'old',
+      refreshToken: 'r',
+      expiresAt: Date.now() + 3_600_000,
+      tokenEndpoint: 'https://mail.example.com/auth/token',
+      clientId: 'c',
+    });
+    const seen = await watched(client);
+    mockRefresh.mockRejectedValue(new TransientRefreshError('500'));
+    mockFetch([{ status: 401 }]);
+    const err = await client.authenticatedFetch(API).catch((e) => e);
+    expect(err).toBeInstanceOf(NetworkError);
+    expect(err.name).toBe('NetworkError');
+    expect(seen.map(([p]) => p)).toEqual(['sign_in_failing']);
+  });
+
+  it('reports nothing for a download that outran its own longer timeout', async () => {
+    const client = await connected();
+    const seen = await watched(client);
+    mockFetch([{ status: 200, delayMs: 200 }]);
+    await expect(client.authenticatedFetch(API, undefined, { timeoutMs: 50, idempotent: false })).rejects.toBeInstanceOf(RequestTimeoutError);
+    expect(seen).toEqual([]);
+  });
+
+  it('reports nothing for a request the caller cancelled, or a refused sign-in', async () => {
+    const client = await connected();
+    const seen = await watched(client);
+    const abort = new AbortController();
+    abort.abort();
+    const aborted = new Error('Aborted');
+    aborted.name = 'AbortError';
+    mockFetch([{ status: 0, throw: aborted }]);
+    await expect(client.authenticatedFetch(API, { signal: abort.signal })).rejects.toBeTruthy();
+    mockFetch([{ status: 401 }]);
+    await client.authenticatedFetch(API);
+    expect(seen).toEqual([]);
   });
 });

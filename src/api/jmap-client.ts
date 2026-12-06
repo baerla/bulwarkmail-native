@@ -16,6 +16,7 @@ import {
   type OAuthTokenSource,
 } from '../lib/oauth';
 import { FirstTouchGate } from './first-touch-gate';
+import { RequestSlots } from './request-slots';
 import { downloadNameSegment } from './download-name';
 import { writeSharedSecret, moveToSharedGroup } from '../lib/ios-push-shared';
 import { beginOwnWrite, recordOwnEmailWrites } from './own-writes';
@@ -36,8 +37,19 @@ export const BLOB_TIMEOUT_MS = 300_000;
 // too many in parallel (maxConcurrentRequests, #780).
 const CONCURRENT_REQUEST_RETRY_DELAYS_MS = [200, 400, 800];
 
+/** The wait before replay `attempt` of a refused request: its base plus up to as much jitter. */
+function concurrentRequestBackOff(attempt: number): Promise<void> {
+  const base = CONCURRENT_REQUEST_RETRY_DELAYS_MS[attempt];
+  return new Promise((r) => setTimeout(r, base + Math.random() * base));
+}
+
 // Delay before the single transient-network retry of an idempotent request.
 const TRANSIENT_RETRY_DELAY_MS = 1000;
+
+// After the token endpoint refused the refresh token: how long to wait for
+// the tokens of another process that spent it a moment earlier (the Android
+// push handler, the iOS notification extension) to land in storage.
+export const STORED_TOKENS_GRACE_MS = 1500;
 
 const LEGACY_CREDENTIALS_KEY = 'jmap_credentials';
 const CREDENTIALS_PREFIX = 'jmap_credentials__';
@@ -177,10 +189,15 @@ export class JMAPClient {
    */
   private sessionCacheId: string | null = null;
   private firstTouchGate = new FirstTouchGate();
+  // API requests and session fetches in flight, kept within the server's
+  // maxConcurrentRequests (#172). A refusal that still comes - another
+  // process of the app, a request of the webmail - is replayed.
+  private requestSlots = new RequestSlots(() => this.coreCapability?.maxConcurrentRequests);
   private rateLimitedUntil = 0;
   private authFailureListeners = new Set<(err: AuthenticationError) => void>();
   private rateLimitListeners = new Set<(retryAfterMs: number) => void>();
   private tokenRefreshListeners = new Set<() => void>();
+  private serverStatusListeners = new Set<(problem: ServerProblem | null, accountId: string | null) => void>();
   /** Hold limits learned from rejected scheduled sends, per server (seconds). */
   private learnedHoldLimits = new Map<string, number>();
 
@@ -254,6 +271,22 @@ export class JMAPClient {
   onTokenRefresh(listener: () => void): () => void {
     this.tokenRefreshListeners.add(listener);
     return () => this.tokenRefreshListeners.delete(listener);
+  }
+
+  /**
+   * How each request went: a `ServerProblem`, or null for an answer from the
+   * server, with the app's id of the account it was for. The server status
+   * banner (#167) listens.
+   */
+  onServerStatus(listener: (problem: ServerProblem | null, accountId: string | null) => void): () => void {
+    this.serverStatusListeners.add(listener);
+    return () => this.serverStatusListeners.delete(listener);
+  }
+
+  private notifyServerStatus(accountId: string | null, problem: ServerProblem | null): void {
+    for (const l of this.serverStatusListeners) {
+      try { l(problem, accountId); } catch { /* listener errors must not mask the request */ }
+    }
   }
 
   private notifyAuthFailure(err: AuthenticationError): void {
@@ -573,12 +606,16 @@ export class JMAPClient {
     if (expiresAt == null) return;
     if (expiresAt - Date.now() > TOKEN_REFRESH_LEEWAY_MS) return;
     // Another process may have refreshed already (the iOS notification
-    // extension); use its tokens rather than spend a refresh token the
-    // server has replaced.
-    if (await this.adoptStoredTokens()) {
-      current = this.currentOAuthTokens();
-      if (!current || (current.tokens.expiresAt != null && current.tokens.expiresAt - Date.now() > TOKEN_REFRESH_LEEWAY_MS)) return;
-    }
+    // extension, the Android push handler); use its tokens rather than spend
+    // a refresh token the server has replaced.
+    await this.adoptStoredTokens();
+    // Read again whatever that returned: another caller may have taken the
+    // stored tokens while this one waited, and the copy read above is then
+    // spent. Stalwart revokes the whole sign-in when a refresh token two
+    // rotations old comes back.
+    current = this.currentOAuthTokens();
+    if (!current || current.tokens.expiresAt == null) return;
+    if (current.tokens.expiresAt - Date.now() > TOKEN_REFRESH_LEEWAY_MS) return;
     try {
       const next = await refreshOAuthAccessToken(current.tokens);
       await this.persistRefreshedTokens(current.credentials, next);
@@ -594,21 +631,28 @@ export class JMAPClient {
   // the account instead of evicting it (webmail 1.7.6 "keep the session when
   // the auth server is briefly unreachable").
   async forceRefreshToken(): Promise<boolean> {
-    if (!this.currentOAuthTokens()) return false;
+    const refused = this.currentOAuthTokens();
+    if (!refused) return false;
     // A newer token in storage (refreshed by the iOS notification extension)
     // is worth a retry before refreshing again.
     if (await this.adoptStoredTokens()) return true;
     const current = this.currentOAuthTokens();
     if (!current) return false;
+    // Another caller took newer tokens while this one waited: retry with them.
+    if (current.tokens.accessToken !== refused.tokens.accessToken) return true;
     try {
       const next = await refreshOAuthAccessToken(current.tokens);
       await this.persistRefreshedTokens(current.credentials, next);
       return true;
     } catch (err) {
       if (err instanceof TransientRefreshError) {
-        throw new NetworkError(err.message);
+        throw new RefreshUnavailableError(err.message);
       }
-      return false;
+      // Refused: another process may have just spent this refresh token on
+      // a server that rotates them. Its tokens are about to be stored; take
+      // them rather than end the session.
+      await new Promise((r) => setTimeout(r, STORED_TOKENS_GRACE_MS));
+      return this.adoptStoredTokens();
     }
   }
 
@@ -972,6 +1016,36 @@ export class JMAPClient {
     if (this.isRateLimited()) {
       throw new RateLimitError(this.rateLimitRemainingMs());
     }
+    // The account the request was sent for: a switch while it is out
+    // replaces the credentials.
+    const creds = this.credentials;
+    const accountId = creds ? generateAccountId(creds.username, creds.serverUrl) : null;
+    let response: Response;
+    try {
+      response = await this.sendAuthenticated(url, init, opts);
+    } catch (err) {
+      // A request the caller cancelled says nothing about the server, nor
+      // does a download that outran its own longer timeout.
+      if (!init?.signal?.aborted) {
+        if (err instanceof RefreshUnavailableError) this.notifyServerStatus(accountId, 'sign_in_failing');
+        else if (err instanceof RateLimitError) this.notifyServerStatus(accountId, 'rate_limited');
+        else if (err instanceof NetworkError) this.notifyServerStatus(accountId, 'unreachable');
+        else if (err instanceof RequestTimeoutError && !opts?.timeoutMs) this.notifyServerStatus(accountId, 'unreachable');
+      }
+      throw err;
+    }
+    // A 401 left after the refresh is the sign-in refused, which the auth
+    // failure path reports.
+    if (response.status >= 500) this.notifyServerStatus(accountId, 'server_error');
+    else if (response.status !== 401) this.notifyServerStatus(accountId, null);
+    return response;
+  }
+
+  private async sendAuthenticated(
+    url: string,
+    init?: RequestInit,
+    opts?: { timeoutMs?: number; idempotent?: boolean },
+  ): Promise<Response> {
     const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
     const idempotent = opts?.idempotent ?? true;
 
@@ -1029,11 +1103,25 @@ export class JMAPClient {
     const primary = `${baseUrl}/jmap/session`;
     const fallback = `${baseUrl}/.well-known/jmap`;
     let requested = primary;
+    // The session GET counts against maxConcurrentRequests like an API call:
+    // in the burst of a launch Stalwart refuses it with the same 400 limit
+    // error, before doing anything, so it is replayed the way postRequest
+    // replays a refused POST (#172). Any other answer is returned as it came.
+    const getSessionDoc = async (url: string): Promise<Response> => {
+      for (let attempt = 0; ; attempt++) {
+        const r = await this.requestSlots.run(() =>
+          this.authenticatedFetch(url, { headers: { Accept: 'application/json' } }));
+        if (r.status !== 400 || attempt >= CONCURRENT_REQUEST_RETRY_DELAYS_MS.length) return r;
+        // Only the status of another 400 is read below, so its body may be spent here.
+        if (!isConcurrentRequestRefusal(r.status, await readBodyText(r))) return r;
+        await concurrentRequestBackOff(attempt);
+      }
+    };
     const fetchSessionDoc = async () => {
-      const r = await this.authenticatedFetch(primary, { headers: { Accept: 'application/json' } });
+      const r = await getSessionDoc(primary);
       if (r.status !== 404) return r;
       requested = fallback;
-      return this.authenticatedFetch(fallback, { headers: { Accept: 'application/json' } });
+      return getSessionDoc(fallback);
     };
     let response = await fetchSessionDoc();
 
@@ -1055,7 +1143,7 @@ export class JMAPClient {
         throw new Error(`Session discovery failed: redirected to ${finalUrl}`);
       }
       refetched = true;
-      return this.authenticatedFetch(finalUrl, { headers: { Accept: 'application/json' } });
+      return getSessionDoc(finalUrl);
     };
     if (redirected && response.status === 401) {
       response = await refetchRedirected();
@@ -1194,16 +1282,22 @@ export class JMAPClient {
     const idempotent = !hasNonIdempotentMethod(methodCalls);
 
     for (let attempt = 0; ; attempt++) {
-      const response = await this.firstTouchGate.run(methodCalls, () =>
-        this.authenticatedFetch(
-          apiUrl,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: serialized,
-          },
-          { idempotent },
-        ),
+      // The slot is taken inside the gate: a request the gate holds back
+      // must not hold one while the request it waits for needs one. It is
+      // kept until the answer is read, as the server works until then.
+      const { response, responseText } = await this.firstTouchGate.run(methodCalls, () =>
+        this.requestSlots.run(async () => {
+          const r = await this.authenticatedFetch(
+            apiUrl,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: serialized,
+            },
+            { idempotent },
+          );
+          return { response: r, responseText: r.status === 401 ? '' : await readBodyText(r) };
+        }),
       );
 
       if (response.status === 401) {
@@ -1211,8 +1305,6 @@ export class JMAPClient {
         this.notifyAuthFailure(err);
         throw err;
       }
-
-      const responseText = await readBodyText(response);
 
       if (!response.ok) {
         // Stalwart caps parallel API requests per user (maxConcurrentRequests,
@@ -1223,8 +1315,7 @@ export class JMAPClient {
           attempt < CONCURRENT_REQUEST_RETRY_DELAYS_MS.length &&
           isConcurrentRequestRefusal(response.status, responseText)
         ) {
-          const base = CONCURRENT_REQUEST_RETRY_DELAYS_MS[attempt];
-          await new Promise((r) => setTimeout(r, base + Math.random() * base));
+          await concurrentRequestBackOff(attempt);
           continue;
         }
         const detail = responseText ? ` - ${responseText.substring(0, 200)}` : '';
@@ -1274,10 +1365,10 @@ export class JMAPClient {
   }
 
   private get coreCapability():
-    | { maxObjectsInGet?: number; maxObjectsInSet?: number; maxCallsInRequest?: number; maxSizeUpload?: number; maxSizeRequest?: number }
+    | { maxObjectsInGet?: number; maxObjectsInSet?: number; maxCallsInRequest?: number; maxSizeUpload?: number; maxSizeRequest?: number; maxConcurrentRequests?: number }
     | undefined {
     return this.session?.capabilities?.[CAPABILITIES.CORE] as
-      | { maxObjectsInGet?: number; maxObjectsInSet?: number; maxCallsInRequest?: number; maxSizeUpload?: number; maxSizeRequest?: number }
+      | { maxObjectsInGet?: number; maxObjectsInSet?: number; maxCallsInRequest?: number; maxSizeUpload?: number; maxSizeRequest?: number; maxConcurrentRequests?: number }
       | undefined;
   }
 
@@ -1602,6 +1693,18 @@ export class NetworkError extends Error {
     this.name = 'NetworkError';
   }
 }
+
+/**
+ * The access token has run out and the token endpoint did not renew it (429,
+ * 5xx, no answer, or a wait after one of those). A `NetworkError`, so callers
+ * keep the account; the server status banner tells it apart.
+ */
+export class RefreshUnavailableError extends NetworkError {
+  // Keeps the name 'NetworkError': several callers match on the name.
+}
+
+/** Why requests to the active account's server are failing (#167). */
+export type ServerProblem = 'unreachable' | 'server_error' | 'rate_limited' | 'sign_in_failing';
 
 // No response headers within the deadline. The request may have reached the
 // server (a send may have gone out), so callers must not blindly retry.

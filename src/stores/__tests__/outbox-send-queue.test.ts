@@ -10,6 +10,7 @@ vi.mock('../../api/jmap-client', () => ({
     get isConnected() { return client.served !== null; },
     get username() { return client.served ? client.served.split('@')[0] : null; },
     get serverUrl() { return client.served ? `https://${client.served.split('@')[1]}` : null; },
+    accountId: 'acc-own',
   },
 }));
 
@@ -22,14 +23,21 @@ vi.mock('../../api/email', () => ({
   archiveEmails: vi.fn(),
   unprefixMailboxId: (id: string) => id,
   saveDraftVersion: (...a: any[]) => saveDraftVersion(...a),
+  cancelScheduledSend: (...a: any[]) => cancelScheduledSend(...a),
+  restoreEmailToDraft: (...a: any[]) => restoreEmailToDraft(...a),
 }));
+const cancelScheduledSend = vi.fn(async (..._a: any[]) => undefined);
+const restoreEmailToDraft = vi.fn(async (..._a: any[]) => undefined);
 
 const runQueuedSend = vi.fn(async (..._a: any[]): Promise<any> => ({ kind: 'sent', result: { scheduled: false } }));
+const takeBackQueuedSend = vi.fn(async (..._a: any[]): Promise<any> => ({ kind: 'notSent' }));
 vi.mock('../../api/queued-send', () => ({
   runQueuedSend: (...a: any[]) => runQueuedSend(...a),
+  takeBackQueuedSend: (...a: any[]) => takeBackQueuedSend(...a),
 }));
+const MAILBOXES = [{ id: 'sent', role: 'sent' }, { id: 'drafts', role: 'drafts' }];
 vi.mock('../email-store', () => ({
-  useEmailStore: { getState: () => ({ mailboxes: [{ id: 'sent', role: 'sent' }] }) },
+  useEmailStore: { getState: () => ({ mailboxes: MAILBOXES }) },
 }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock('../toast-store', () => ({ toast }));
@@ -139,6 +147,37 @@ describe('offline send queue', () => {
     expect(runQueuedSend).toHaveBeenCalledTimes(1);
   });
 
+  it('sends a message queued while another one is on its way', async () => {
+    let release!: () => void;
+    runQueuedSend.mockImplementationOnce(() => new Promise((r) => { release = () => r({ kind: 'sent', result: {} }); }));
+    useNetworkStore.setState({ online: true, connected: true });
+    useOutboxStore.getState().enqueueSend(payload('first'));
+    await flushed();
+    expect(runQueuedSend).toHaveBeenCalledTimes(1);
+    useOutboxStore.getState().enqueueSend(payload('second'));
+    release();
+    await vi.waitFor(() => expect(useOutboxStore.getState().sends).toEqual([]));
+    expect(runQueuedSend.mock.calls.map(([s]) => s.payload.outgoing.subject)).toEqual(['first', 'second']);
+  });
+
+  it('sends a message retried while another one is on its way', async () => {
+    useNetworkStore.setState({ online: true, connected: true });
+    runQueuedSend.mockRejectedValueOnce(new Error('Invalid envelope'));
+    const failed = useOutboxStore.getState().enqueueSend(payload('failed'))!;
+    await vi.waitFor(() => expect(useOutboxStore.getState().sends[0]?.status).toBe('failed'));
+
+    let release!: () => void;
+    runQueuedSend.mockImplementationOnce(() => new Promise((r) => { release = () => r({ kind: 'sent', result: {} }); }));
+    useOutboxStore.getState().enqueueSend(payload('other'));
+    await flushed();
+    expect(runQueuedSend).toHaveBeenCalledTimes(2);
+    const retried = useOutboxStore.getState().retrySend(failed);
+    release();
+    await retried;
+    await vi.waitFor(() => expect(useOutboxStore.getState().sends).toEqual([]));
+    expect(runQueuedSend.mock.calls.map(([s]) => s.payload.outgoing.subject)).toEqual(['failed', 'other', 'failed']);
+  });
+
   it('parks a refused message with its reason and leaves it until the user tries again', async () => {
     useNetworkStore.setState({ online: true, connected: true });
     runQueuedSend.mockRejectedValueOnce(new Error('Invalid envelope'));
@@ -152,6 +191,39 @@ describe('offline send queue', () => {
     await useOutboxStore.getState().retrySend(id);
     expect(runQueuedSend).toHaveBeenCalledTimes(2);
     expect(useOutboxStore.getState().sends).toEqual([]);
+  });
+
+  it('says so when a message fails after too many unconfirmed attempts, as for a refused one', async () => {
+    useNetworkStore.setState({ online: true, connected: true });
+    runQueuedSend.mockRejectedValueOnce(new Error('Invalid envelope'));
+    useOutboxStore.getState().enqueueSend(payload('refused'));
+    await flushed();
+    await flushed();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error.mock.calls[0][1]).toEqual({ message: 'refused: Invalid envelope' });
+
+    toast.error.mockClear();
+    const id = useOutboxStore.getState().enqueueSend(payload('unconfirmed'))!;
+    useOutboxStore.setState({ sends: useOutboxStore.getState().sends.map((s) => (s.id === id ? { ...s, attempts: 2 } : s)) });
+    runQueuedSend.mockRejectedValueOnce(named('SendUnconfirmedError', 'Send confirmation was not received'));
+    useOutboxStore.setState({ flushing: false });
+    await useOutboxStore.getState().flush();
+    await flushed();
+    expect(useOutboxStore.getState().sends.find((s) => s.id === id)).toMatchObject({ status: 'failed', attempts: 3 });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error.mock.calls[0]).toEqual([
+      'A message in the Outbox could not be sent', { message: 'unconfirmed: Send confirmation was not received' },
+    ]);
+  });
+
+  it('does not report an unconfirmed attempt that will be tried again', async () => {
+    useNetworkStore.setState({ online: true, connected: true });
+    runQueuedSend.mockRejectedValueOnce(named('SendUnconfirmedError', 'Send confirmation was not received'));
+    useOutboxStore.getState().enqueueSend(payload());
+    await flushed();
+    await flushed();
+    expect(useOutboxStore.getState().sends[0]).toMatchObject({ status: 'queued', attempts: 1 });
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('stops after an expired session without failing the message', async () => {
@@ -186,6 +258,79 @@ describe('offline send queue', () => {
     const again = useOutboxStore.getState().enqueueSend(payload('stays'))!;
     expect(await useOutboxStore.getState().cancelSend(again, { keepAsDraft: true })).toBe(false);
     expect(useOutboxStore.getState().sends[0]).toMatchObject({ id: again, status: 'failed' });
+  });
+
+  it('does not turn a message an earlier attempt sent into a draft, and says it was sent', async () => {
+    const id = useOutboxStore.getState().enqueueSend(payload('went-out'), { maybeSent: true })!;
+    takeBackQueuedSend.mockResolvedValueOnce({ kind: 'released' });
+    expect(await useOutboxStore.getState().cancelSend(id, { keepAsDraft: true })).toBe(true);
+    expect(takeBackQueuedSend).toHaveBeenCalledWith(expect.objectContaining({ id, maybeSent: true }), MAILBOXES);
+    expect(saveDraftVersion).not.toHaveBeenCalled();
+    expect(useOutboxStore.getState().sends).toEqual([]);
+    await flushed();
+    expect(toast.info).toHaveBeenCalledWith('This message was already sent', { message: 'went-out' });
+    expect(patchKeywordsForEmails).toHaveBeenCalledWith(['orig-1'], { $answered: true }, undefined);
+  });
+
+  it('moves a marked message to Drafts when no earlier attempt sent it, and looks only for marked ones', async () => {
+    const marked = useOutboxStore.getState().enqueueSend(payload('marked'), { maybeSent: true })!;
+    expect(await useOutboxStore.getState().cancelSend(marked, { keepAsDraft: true })).toBe(true);
+    expect(takeBackQueuedSend).toHaveBeenCalledTimes(1);
+    expect(saveDraftVersion).toHaveBeenCalledTimes(1);
+
+    const plain = useOutboxStore.getState().enqueueSend(payload('plain'))!;
+    expect(await useOutboxStore.getState().cancelSend(plain, { keepAsDraft: true })).toBe(true);
+    expect(takeBackQueuedSend).toHaveBeenCalledTimes(1);
+    expect(saveDraftVersion).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a marked message in the Outbox when the lookup fails', async () => {
+    const id = useOutboxStore.getState().enqueueSend(payload('unknown'), { maybeSent: true })!;
+    takeBackQueuedSend.mockRejectedValueOnce(named('NetworkError', 'Network request failed'));
+    expect(await useOutboxStore.getState().cancelSend(id, { keepAsDraft: true })).toBe(false);
+    expect(saveDraftVersion).not.toHaveBeenCalled();
+    expect(useOutboxStore.getState().sends[0]).toMatchObject({ id, status: 'failed' });
+  });
+
+  it('cancels a send later that an earlier attempt left held on the server, and moves it back to Drafts', async () => {
+    const id = useOutboxStore.getState().enqueueSend(payload('held'), { maybeSent: true })!;
+    takeBackQueuedSend.mockResolvedValueOnce({ kind: 'held', accountId: 'acc-own', emailId: 'copy-1', emailSubmissionId: 'sub-1' });
+    expect(await useOutboxStore.getState().cancelSend(id, { keepAsDraft: true })).toBe(true);
+    expect(cancelScheduledSend).toHaveBeenCalledWith('sub-1', 'acc-own');
+    expect(restoreEmailToDraft).toHaveBeenCalledWith('copy-1', 'drafts', 'sent', 'acc-own');
+    expect(saveDraftVersion).not.toHaveBeenCalled();
+    expect(useOutboxStore.getState().sends).toEqual([]);
+    await flushed();
+    expect(toast.info).toHaveBeenCalledWith('Send cancelled', { message: 'The message will not be sent. It goes back to your Drafts.' });
+    expect(patchKeywordsForEmails).not.toHaveBeenCalled();
+  });
+
+  it('cancels the held send on a discard too, and says the copy stays in Sent', async () => {
+    const id = useOutboxStore.getState().enqueueSend(payload('held'), { maybeSent: true })!;
+    takeBackQueuedSend.mockResolvedValueOnce({ kind: 'held', accountId: 'acc-own', emailId: 'copy-1', emailSubmissionId: 'sub-1' });
+    expect(await useOutboxStore.getState().cancelSend(id)).toBe(true);
+    expect(cancelScheduledSend).toHaveBeenCalledWith('sub-1', 'acc-own');
+    expect(restoreEmailToDraft).not.toHaveBeenCalled();
+    await flushed();
+    expect(toast.info).toHaveBeenCalledWith('Send cancelled', { message: 'The message will not be delivered. A copy stays in your Sent folder.' });
+  });
+
+  it('says it was sent when the server let the held send go before the cancel', async () => {
+    const { JMAPSetError } = await import('../../api/jmap-result');
+    const id = useOutboxStore.getState().enqueueSend(payload('too-late'), { maybeSent: true })!;
+    takeBackQueuedSend.mockResolvedValueOnce({ kind: 'held', accountId: 'acc-own', emailId: 'copy-1', emailSubmissionId: 'sub-1' });
+    cancelScheduledSend.mockRejectedValueOnce(new JMAPSetError('cannotUnsend', 'already delivered'));
+    expect(await useOutboxStore.getState().cancelSend(id, { keepAsDraft: true })).toBe(true);
+    expect(restoreEmailToDraft).not.toHaveBeenCalled();
+    await flushed();
+    expect(toast.info).toHaveBeenCalledWith('This message was already sent', { message: 'too-late' });
+  });
+
+  it('discards a message no attempt reached the server with without asking it', async () => {
+    const id = useOutboxStore.getState().enqueueSend(payload('plain'))!;
+    expect(await useOutboxStore.getState().cancelSend(id)).toBe(true);
+    expect(takeBackQueuedSend).not.toHaveBeenCalled();
+    expect(useOutboxStore.getState().sends).toEqual([]);
   });
 
   it('drops the queued messages with the rest when the server behind the account changed', async () => {

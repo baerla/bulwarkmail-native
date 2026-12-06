@@ -4,14 +4,15 @@ import {
   Animated, Dimensions, Easing, ActivityIndicator,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Inbox, Send, File as FileIcon, Trash2, Ban, Archive, Star,
   Folder, FolderOpen, ChevronDown, ChevronRight, X, Settings, LogOut, Check, Plus,
   Clock, Layers, Users, Tag, Mails, MoreHorizontal, Share2, MailOpen, StickyNote, AlarmClock, Flag,
   CheckCheck, Eraser, FolderPlus, Pencil, AlertTriangle, UserMinus, Bell, BellOff, RotateCcw,
+  ArrowUp, ArrowDown,
   type AppIcon,
 } from './icons';
+import { moveSharedMailAccountBy, sharedMailOrderIds, sortSharedMailAccounts } from '../lib/shared-mail-order';
 import { spacing, radius, typography, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
 import { useAnimDuration } from '../theme/dynamic';
@@ -22,12 +23,13 @@ import { useSettingsStore } from '../stores/settings-store';
 import { useKeywordsStore, keywordToken } from '../stores/keywords-store';
 import { useLocaleStore } from '../stores/locale-store';
 import { MAX_ACCOUNTS, accountRowText, serverHostLabel } from '../lib/account-utils';
+import { accountInboxUnread } from '../lib/account-inbox-unread';
 import { toUnicodeEmail } from '../lib/idn';
 import {
   buildMailboxTree, flattenVisible, mailboxSubtreeIds, ownMailboxes, type MailboxNode,
 } from '../lib/mailbox-tree';
 import { localizeMailboxName } from '../lib/mailbox-label';
-import { showUnifiedSection, visibleCrossViews } from '../lib/unified-section';
+import { showUnifiedSection, unifiedViewOffered, visibleCrossViews } from '../lib/unified-section';
 import { generateAvatarColor, getAccountInitials } from '../lib/avatar-utils';
 import { jmapClient } from '../api/jmap-client';
 import {
@@ -46,7 +48,12 @@ import type { Mailbox } from '../api/types';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
 import { confirmSignOut } from '../lib/sign-out-confirm';
 import { SafeAreaModal } from './SafeAreaModal';
+import { VacationDrawerBanner } from './VacationDrawerBanner';
+import { DrawerPanel } from './DrawerPanel';
 import { setPendingSettingsTab } from '../navigation/pending-settings-tab';
+import {
+  isUnifiedViewShown, showMailFolders, showUnifiedView, useUnifiedView, type UnifiedViewTarget,
+} from '../navigation/unified-view';
 import {
   isAccountMuted, isMailboxMuted, mailboxOverridesForAccount, resetMailboxMutes, setAccountMuted, setMailboxMuted,
   type NotificationMutes,
@@ -54,7 +61,11 @@ import {
 import { serverSupportsEmailPush } from '../lib/push-notifications';
 import { mailboxIconKind, type MailboxIconKind } from '../lib/mailbox-icon';
 import { useSheetBottomInset } from '../lib/sheet-bottom-inset';
+import { gateFolderActions, unreadInTree } from '../lib/folder-sheet-actions';
+import { compactSharedTree, type CompactMailboxNode } from '../lib/compact-shared-mailbox';
+import { useNetworkStore } from '../stores/network-store';
 import { unreadRowLabel } from '../lib/unread-row-label';
+import { DOCKED_WIDTH } from '../lib/use-layout';
 
 const CHEVRON_SLOT = 20;
 const INDENT_STEP = 12;
@@ -67,6 +78,8 @@ const STORAGE_KEYS = {
   collapsedTags: 'sidebar:collapsedTags',
   unifiedExpanded: 'sidebar:unifiedExpanded',
 };
+// The shared accounts' order, per login (lib/shared-mail-order.ts).
+const SHARED_ORDER_KEY = 'sidebar:sharedMailOrder';
 
 type UnifiedRole = 'inbox' | 'sent' | 'drafts' | 'junk' | 'archive' | 'trash';
 const UNIFIED_ROLES: UnifiedRole[] = ['sent', 'drafts', 'archive', 'junk', 'trash'];
@@ -242,10 +255,12 @@ interface SheetAction {
   label: string;
   icon: AppIcon;
   destructive?: boolean;
+  /** Greyed out: nothing to do (no unread mail) or no connection. */
+  disabled?: boolean;
   onPress: () => void;
 }
 
-function ActionSheet({ title, actions, onClose }: { title: string; actions: SheetAction[]; onClose: () => void }) {
+function ActionSheet({ title, note, actions, onClose }: { title: string; note?: string; actions: SheetAction[]; onClose: () => void }) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   // The Modal reaches under a tablet's taskbar: keep the last action above it.
@@ -255,13 +270,16 @@ function ActionSheet({ title, actions, onClose }: { title: string; actions: Shee
       <Pressable style={styles.sheetOverlay} onPress={onClose} />
       <View style={[styles.sheet, { paddingBottom: spacing.xl + bottomInset }]}>
         <Text style={styles.sheetTitle} numberOfLines={1}>{title}</Text>
+        {note && <Text style={[styles.sheetRowText, { paddingHorizontal: spacing.lg, color: c.textMuted }]}>{note}</Text>}
         {actions.map((a) => {
           const Icon = a.icon;
           return (
             <Pressable
               key={a.key}
+              disabled={a.disabled}
+              accessibilityState={{ disabled: !!a.disabled }}
               onPress={() => { onClose(); a.onPress(); }}
-              style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed]}
+              style={({ pressed }) => [styles.sheetRow, pressed && styles.rowPressed, a.disabled && { opacity: 0.4 }]}
             >
               <Icon size={16} color={a.destructive ? c.error : c.textSecondary} />
               <Text style={[styles.sheetRowText, a.destructive && { color: c.error }]}>{a.label}</Text>
@@ -339,6 +357,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
   const t = useLocaleStore((s) => s.t);
   const mailboxes = useEmailStore((s) => s.mailboxes);
   const accountSnapshots = useEmailStore((s) => s.accountSnapshots);
+  const shownAccountId = useEmailStore((s) => s.activeAccountId);
   const currentMailboxId = useEmailStore((s) => s.currentMailboxId);
   const filters = useEmailStore((s) => s.filters);
   const selectMailbox = useEmailStore((s) => s.selectMailbox);
@@ -379,7 +398,11 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
   // "Show all (N)": the tags the visibility settings hide, for now.
   const [showAllTags, setShowAllTags] = React.useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = React.useState(false);
-  const [sheet, setSheet] = React.useState<{ title: string; actions: SheetAction[] } | null>(null);
+  const [sheet, setSheet] = React.useState<{ title: string; note?: string; actions: SheetAction[] } | null>(null);
+  // Folder actions greyed out offline, under this note (webmail f92b7d942).
+  const offlineNote = () => (useNetworkStore.getState().online
+    ? undefined
+    : t('menuAudit.offline_header', "You're offline. Some actions need a connection."));
   const [prompt, setPrompt] = React.useState<{
     title: string; message?: string; initial?: string; confirmLabel: string; onSubmit: (v: string) => void;
   } | null>(null);
@@ -438,7 +461,35 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [mailboxes],
   );
-  const tree = React.useMemo(() => buildMailboxTree(mailboxes, { hideOwnRoles }), [mailboxes, hideOwnRoles]);
+  const [sharedOrder, setSharedOrder] = React.useState<Record<string, string[]>>({});
+  React.useEffect(() => {
+    void AsyncStorage.getItem(SHARED_ORDER_KEY).then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) setSharedOrder(parsed as Record<string, string[]>);
+      } catch { /* ignore */ }
+    }, () => undefined);
+  }, []);
+  // "Compact shared mailboxes" (webmail #1483): a shared account as its Inbox's row.
+  const compactShared = useSettingsStore((s) => s.compactSharedMailboxes);
+  const tree = React.useMemo<CompactMailboxNode[]>(() => {
+    const built = buildMailboxTree(mailboxes, { hideOwnRoles });
+    const shared = built.filter((n) => n.isAccountNode);
+    const full = shared.length < 2 ? built : [
+      ...built.filter((n) => !n.isAccountNode),
+      ...sortSharedMailAccounts(shared, sharedMailOrderIds(sharedOrder, activeAccountId)),
+    ];
+    return compactShared ? compactSharedTree(full) : full;
+  }, [mailboxes, hideOwnRoles, sharedOrder, activeAccountId, compactShared]);
+  const moveSharedAccount = (accountId: string, delta: -1 | 1) => {
+    if (!activeAccountId) return;
+    const current = tree.filter((n) => n.isAccountNode && n.accountId).map((n) => n.accountId!);
+    const next = moveSharedMailAccountBy(sharedOrder, activeAccountId, current, accountId, delta);
+    if (next === sharedOrder) return;
+    setSharedOrder(next);
+    void AsyncStorage.setItem(SHARED_ORDER_KEY, JSON.stringify(next)).catch(() => undefined);
+  };
   const visibleNodes = React.useMemo(
     () => flattenVisible(tree, expandedFolders),
     [tree, expandedFolders],
@@ -467,15 +518,26 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
     });
   };
 
+  // The unified view the Mail tab shows in place of the folder list, if any:
+  // its row is the selected one then, and no folder or tag is.
+  const unifiedShown = useUnifiedView((s) => s.target);
+  const allInboxesShown = isUnifiedViewShown(unifiedShown, { role: 'inbox' });
+  const openUnified = (target: UnifiedViewTarget) => {
+    onClose();
+    showUnifiedView(target);
+  };
+
   const handleSelect = React.useCallback((id: string) => {
     // A tag view was open: leave it so the folder shows its own mail.
     if (filters.keyword) clearSearchAndFilters();
+    showMailFolders();
     void selectMailbox(id);
     onClose();
   }, [selectMailbox, onClose, filters.keyword, clearSearchAndFilters]);
 
   // Tap the unread count → the folder filtered to unread (webmail sidebar).
   const handleSelectUnread = React.useCallback((id: string) => {
+    showMailFolders();
     void selectMailbox(id).then(() => setFilters({ isUnread: true }));
     onClose();
   }, [selectMailbox, setFilters, onClose]);
@@ -491,6 +553,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
 
   // Tag view (#175): every folder, messages carrying the tag.
   const selectTag = React.useCallback((id: string) => {
+    showMailFolders();
     setFilters({ keyword: keywordToken(id) });
     onClose();
   }, [setFilters, onClose]);
@@ -511,7 +574,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
 
   // The tag rows: nested under their parents with "Nested tags" on, and
   // without the tags whose visibility hides them (webmail sidebar).
-  const selectedTagId = filters.keyword ? tagIdFromKeyword(filters.keyword) : null;
+  const selectedTagId = filters.keyword && !unifiedShown ? tagIdFromKeyword(filters.keyword) : null;
   const tagRows = React.useMemo(
     () => sidebarTagRows(keywordDefs, nestedTags, tagCounts, {
       showAll: showAllTags, selectedId: selectedTagId, collapsed: collapsedTags,
@@ -725,7 +788,16 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
         ),
       });
     }
-    setSheet({ title: name, actions });
+    setSheet({
+      title: name,
+      note: offlineNote(),
+      actions: gateFolderActions(actions, {
+        offline: !useNetworkStore.getState().online,
+        unreadHere: mb.unreadEmails,
+        unreadBelow: unreadInTree(mb, mailboxes),
+        unreadAll: ownMailboxes(mailboxes).reduce((n, m) => n + (m.unreadEmails ?? 0), 0),
+      }),
+    });
   };
   const openSharedAccountSheet = (node: MailboxNode) => {
     const accountId = node.accountId;
@@ -739,6 +811,25 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
         onPress: () => markRead(mailboxes.filter((m) => m.isShared && m.accountId === accountId).map((m) => m.id)),
       },
     ];
+    // Reorder the shared accounts (webmail 2b3b672b7); no dragging here.
+    const sharedIds = tree.filter((n) => n.isAccountNode).map((n) => n.accountId);
+    const at = sharedIds.indexOf(accountId);
+    if (at > 0) {
+      actions.push({
+        key: 'move-up',
+        label: t('mailbox_context_menu.move_shared_account_up', 'Move up'),
+        icon: ArrowUp,
+        onPress: () => moveSharedAccount(accountId, -1),
+      });
+    }
+    if (at >= 0 && at < sharedIds.length - 1) {
+      actions.push({
+        key: 'move-down',
+        label: t('mailbox_context_menu.move_shared_account_down', 'Move down'),
+        icon: ArrowDown,
+        onPress: () => moveSharedAccount(accountId, 1),
+      });
+    }
     if (canMute) actions.push(...muteActionsForAccount(accountId));
     if (canCreate) {
       actions.push({
@@ -757,7 +848,14 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
         }),
       });
     }
-    setSheet({ title: node.name, actions });
+    setSheet({
+      title: node.name,
+      note: offlineNote(),
+      actions: gateFolderActions(actions, {
+        offline: !useNetworkStore.getState().online,
+        unreadHere: mailboxes.filter((m) => m.isShared && m.accountId === accountId).reduce((n, m) => n + (m.unreadEmails ?? 0), 0),
+      }),
+    });
   };
 
   // ── Unified rows ──────────────────────────────────────────────────────
@@ -776,6 +874,13 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
   const crossViews = visibleCrossViews({
     showUnified, enableCrossUnreadView, enableCrossStarredView, enableCrossAllView,
   });
+  // Judged once the accounts and folders are known: at start and during an
+  // account switch the lists are briefly empty.
+  const unifiedGone = !!unifiedShown && accounts.length > 0 && mailboxes.length > 0
+    && !unifiedViewOffered(unifiedShown, { showUnified, crossViews });
+  React.useEffect(() => {
+    if (unifiedGone) showMailFolders();
+  }, [unifiedGone]);
   const unifiedCounts = React.useMemo(() => {
     const pools: Mailbox[][] = [mailboxes];
     if (unifiedCrossAccount) {
@@ -880,7 +985,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
   const tagViewActive = !!filters.keyword;
 
   const panel = (
-      <SafeAreaView style={styles.drawerSafe} edges={['top', 'bottom', 'left']}>
+      <DrawerPanel style={styles.drawerSafe}>
         {/* Header: close + account switcher */}
         <View style={styles.header}>
           {!docked && (
@@ -929,6 +1034,8 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                 // The address leads when another account has the same name
                 // (webmail 3bb9f7df8).
                 const rowText = accountRowText(acc, accounts);
+                // The unread waiting in its Inbox (webmail 2a726c0f4).
+                const unread = accountInboxUnread(acc.id, shownAccountId, mailboxes, accountSnapshots);
                 return (
                   <Pressable
                     key={acc.id}
@@ -943,6 +1050,8 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                       if (isActive) return;
                       setAccountMenuOpen(false);
                       onClose();
+                      // The account's own mail, not a unified view left open.
+                      showMailFolders();
                       void switchAccount(acc.id);
                     }}
                     onLongPress={isActive ? undefined : () => confirmRemoveAccount(acc)}
@@ -1003,6 +1112,14 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                         )}
                       </View>
                     </View>
+                    {unread ? (
+                      <Text
+                        style={styles.countUnread}
+                        accessibilityLabel={t('sidebar.account_unread', '{count} unread', { count: unread })}
+                      >
+                        {unread}
+                      </Text>
+                    ) : null}
                     {!isActive && (
                       <Pressable
                         onPress={() => confirmRemoveAccount(acc)}
@@ -1091,15 +1208,23 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
           </View>
         )}
 
+        <VacationDrawerBanner
+          onOpenSettings={() => { onClose(); setPendingSettingsTab('vacation'); navigation.navigate('MainTabs', { screen: 'Settings' } as never); }}
+        />
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
           {/* Quick views */}
           {showUnified && (
             <Pressable
-              style={({ pressed }) => [styles.quickRow, pressed && styles.rowPressed]}
-              onPress={() => { onClose(); navigation.navigate('UnifiedInbox', { role: 'inbox' }); }}
+              style={({ pressed }) => [
+                styles.quickRow,
+                allInboxesShown && styles.rowSelected,
+                pressed && !allInboxesShown && styles.rowPressed,
+              ]}
+              onPress={() => openUnified({ role: 'inbox' })}
               // A name of its own, like a folder row: else TalkBack read its
               // texts one by one ("All inboxes, /, 9").
               accessibilityRole="button"
+              accessibilityState={{ selected: allInboxesShown }}
               accessibilityLabel={unreadRowLabel(unifiedInboxLabel, unifiedCounts.inbox.unread, t)}
             >
               <Layers size={16} color={c.textSecondary} />
@@ -1139,13 +1264,13 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                       icon={<row.Icon size={16} color={c.textSecondary} />}
                       label={row.label}
                       depth={0}
-                      isSelected={false}
+                      isSelected={isUnifiedViewShown(unifiedShown, { view: row.view })}
                       unread={row.unread}
                       total={0}
                       showTotal={false}
                       hasChildren={false}
                       isExpanded={false}
-                      onPress={() => { onClose(); navigation.navigate('UnifiedInbox', { view: row.view }); }}
+                      onPress={() => openUnified({ view: row.view })}
                       onToggleExpand={() => {}}
                     />
                   ))}
@@ -1157,13 +1282,13 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                         icon={<Icon size={16} color={iconColor(c, r.role, false)} />}
                         label={t(`sidebar.unified_${r.role}`, `All ${r.role}`)}
                         depth={0}
-                        isSelected={false}
+                        isSelected={isUnifiedViewShown(unifiedShown, { role: r.role })}
                         unread={r.unread}
                         total={r.total}
                         showTotal={showFolderTotalCount}
                         hasChildren={false}
                         isExpanded={false}
-                        onPress={() => { onClose(); navigation.navigate('UnifiedInbox', { role: r.role }); }}
+                        onPress={() => openUnified({ role: r.role })}
                         onToggleExpand={() => {}}
                       />
                     );
@@ -1218,7 +1343,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                 const Icon = node.isAccountNode
                   ? Users
                   : iconFor(node.role, hasChildren, isExpanded);
-                const isSelected = !node.isAccountNode && !tagViewActive && node.id === currentMailboxId;
+                const isSelected = !node.isAccountNode && !tagViewActive && !unifiedShown && node.id === currentMailboxId;
                 return (
                   <SidebarRow
                     key={node.id}
@@ -1228,7 +1353,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                         color={node.isAccountNode ? c.textMuted : iconColor(c, node.role, isSelected)}
                       />
                     }
-                    label={node.isAccountNode ? node.name : localizeMailboxName(node.role, node.name, t)}
+                    label={node.isAccountNode ? node.name : (node as CompactMailboxNode).compactAccountName ?? localizeMailboxName(node.role, node.name, t)}
                     depth={node.depth}
                     isSelected={isSelected}
                     isAccountHeader={node.isAccountNode}
@@ -1310,7 +1435,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
             </>
           )}
         </ScrollView>
-      </SafeAreaView>
+      </DrawerPanel>
   );
 
   // On a wide screen the drawer is a permanent sidebar next to the list.
@@ -1318,7 +1443,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
     return (
       <View style={styles.docked}>
         {panel}
-        {sheet && <ActionSheet title={sheet.title} actions={sheet.actions} onClose={() => setSheet(null)} />}
+        {sheet && <ActionSheet title={sheet.title} note={sheet.note} actions={sheet.actions} onClose={() => setSheet(null)} />}
         {prompt && (
           <NamePrompt
             title={prompt.title}
@@ -1334,9 +1459,8 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
     );
   }
 
-  // Its own safe-area provider: the panel's SafeAreaView starts off screen
-  // (it slides in), and without one it measured no insets on iOS, so the
-  // account header sat under the status bar.
+  // The Modal is its own window, with its own safe-area provider; the panel
+  // (DrawerPanel) pads itself from that provider's insets.
   return (
     <SafeAreaModal supportedOrientations={MODAL_ORIENTATIONS}
       visible={visible}
@@ -1354,7 +1478,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
         {panel}
       </Animated.View>
 
-      {sheet && <ActionSheet title={sheet.title} actions={sheet.actions} onClose={() => setSheet(null)} />}
+      {sheet && <ActionSheet title={sheet.title} note={sheet.note} actions={sheet.actions} onClose={() => setSheet(null)} />}
       {prompt && (
         <NamePrompt
           title={prompt.title}
@@ -1369,9 +1493,6 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
     </SafeAreaModal>
   );
 }
-
-/** Width of the permanent sidebar (the webmail's default sidebar is 256 px). */
-export const DOCKED_WIDTH = 272;
 
 function makeStyles(c: ThemePalette) {
   return StyleSheet.create({

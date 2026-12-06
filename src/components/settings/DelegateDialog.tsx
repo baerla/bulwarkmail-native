@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from '../../lib/window-controls';
 import { Info, X } from '../icons';
 import Button from '../Button';
 import SenderAvatar from '../SenderAvatar';
@@ -177,7 +177,7 @@ export function DelegateDialog({
           </View>
 
           {failures ? (
-            <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+            <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled">
               <Text style={styles.label} accessibilityLiveRegion="assertive">
                 {t('delegates.partial_title', "These couldn't be changed. The rest is done.")}
               </Text>

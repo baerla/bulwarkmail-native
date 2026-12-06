@@ -18,7 +18,7 @@ export type SettingsTabId =
   | 'appearance' | 'layout'
   | 'reading' | 'composing' | 'identities' | 'vacation'
   | 'filters' | 'recovery' | 'templates' | 'folders' | 'keywords' | 'downloads'
-  | 'security' | 'content_senders'
+  | 'security' | 'content_senders' | 'encryption'
   | 'calendar' | 'contacts' | 'files' | 'sidebar_apps'
   // about_data is Storage & backup (the id predates the split from About);
   // debug, licences and privacy are pages opened from inside another one.
@@ -89,12 +89,14 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.email_behavior.swipe_right_action',
     'settings.layout.swipe_mode',
     'settings.message_list_order',
+    'settings.layout.reading_pane',
     'settings.layout.show_folder_total_count',
     'settings.layout.show_avatars_in_junk',
     'settings.layout.unified_cross_account',
     'settings.appearance.cross_unread',
     'settings.appearance.cross_starred',
     'settings.appearance.cross_all',
+    'settings.appearance.compact_shared_mailboxes',
   ],
   reading: [
     'settings.email_behavior.mark_read',
@@ -112,6 +114,7 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.email_behavior.hide_inline_image_attachments',
     'settings.email_behavior.emails_per_page',
     'settings.email_behavior.clear_search_on_folder_change',
+    'settings.email_behavior.search_default_scope',
   ],
   composing: [
     'settings.email_behavior.quick_reply',
@@ -123,6 +126,8 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.email_behavior.request_read_receipt',
     'settings.email_behavior.empty_subject_warning',
     'settings.email_behavior.placeholder_warning',
+    'settings.email_behavior.signature_new_mail',
+    'settings.email_behavior.signature_reply_forward',
     'settings.email_behavior.signature_separator',
     'settings.email_behavior.signature_position',
     'settings.email_behavior.send_delay',
@@ -150,7 +155,6 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.filters.title',
     'settings.filters.add_rule',
     'settings.filters.expanded_view',
-    'settings.filters.vacation_active',
     'settings.filters.open_sieve_editor',
   ],
   templates: ['settings.templates.title', 'settings.templates.export_import'],
@@ -170,6 +174,12 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.downloads.strip_diacritics',
     'settings.downloads.after_export',
   ],
+  encryption: [
+    'encryption.own_title',
+    'encryption.others_title',
+    'encryption.find_key',
+    'encryption.check_title',
+  ],
   security: [
     'settings.security.client_cert',
     'settings.security.password',
@@ -180,6 +190,13 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.security.app_passwords.name_label',
     'settings.security.api_keys',
     'settings.security.email_client',
+    // The server names other mail apps need (the "Use your mail in other apps" panel).
+    'uxs_wording.mail_apps.imap',
+    'uxs_wording.mail_apps.smtp',
+    'uxs_wording.mail_apps.caldav',
+    'uxs_wording.mail_apps.carddav',
+    // The title only: the subtree holds the list's buttons and errors.
+    'settings.security.masked_addresses.title',
     'settings.security.public_keys',
     'settings.security.encryption.section_title',
     'settings.security.encryption.algorithm_label',
@@ -197,6 +214,7 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'calendar.settings.time_format',
     'calendar.settings.time_zone',
     'calendar.settings.show_time_in_month_view',
+    'calendar.settings.month_timed_events',
     'calendar.settings.show_week_numbers',
     'calendar.settings.show_birthday_calendar',
     'calendar.settings.enable_tasks',
@@ -207,6 +225,7 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
   contacts: [
     'settings.contacts.group_by_letter_label',
     'settings.contacts.sort_by_last_name_label',
+    'settings.contacts.show_directory_label',
     'settings.contacts.import_label',
     'settings.contacts.export_label',
     'settings.contacts.manage_title',
@@ -235,6 +254,8 @@ export const SETTINGS_SEARCH_PATHS: Record<SettingsTabId, string[]> = {
     'settings.offline.enabled',
     'settings.offline.keep_from',
     'settings.offline.use_at_most',
+    'settings.sync.title',
+    'settings.sync.enabled',
     'settings.backup.title',
     'settings.backup.export_import',
     'settings.advanced.reset_settings',
@@ -285,13 +306,14 @@ export const SETTINGS_SEARCH_KEYWORDS: Record<SettingsTabId, string> = {
   folders: 'mailbox rename role',
   keywords: 'tags labels colors',
   downloads: 'download filename template eml attachment save export',
-  security: 'password 2fa two-factor totp app password mfa api key certificate encryption',
+  encryption: 'pgp gpg openpgp s/mime smime certificate key sign signature encrypt decrypt p12 pfx keyserver',
+  security: 'password 2fa two-factor totp app password mfa api key certificate encryption masked alias hide address imap smtp caldav carddav thunderbird outlook server settings',
   content_senders: 'block sender remote images privacy tracking',
   calendar: `event schedule appointment meeting timezone${supportsDeviceSync ? ' android phone device sync' : ''}`,
-  contacts: `address book contact${supportsDeviceSync ? ' android phone device sync' : ''}`,
+  contacts: `address book contact directory colleagues${supportsDeviceSync ? ' android phone device sync' : ''}`,
   files: 'attachments cloud drive storage upload',
   sidebar_apps: 'apps webview iframe',
-  about_data: 'export import backup offline cache storage reset',
+  about_data: 'export import backup offline cache storage reset sync devices',
   about: 'version licence license privacy bug issue report source github',
   licences: 'licence license open source',
   privacy: 'privacy data relay push',
@@ -393,8 +415,10 @@ function leafSubResultKeys(dict: Dictionary, path: string): SubResultKeys {
   const parentPath = path.slice(0, dot);
   const key = path.slice(dot + 1);
   const parent = getByPath(dict, parentPath) as Dictionary;
+  // A section's `intro` is the text under its title; where it has one, its
+  // `description` is a field label (masked addresses: "Description (optional)").
   const desc = LABEL_FIELDS.includes(key) || key === 'section_title'
-    ? DESCRIPTION_FIELDS.find((f) => typeof parent[f] === 'string')
+    ? ['intro', ...DESCRIPTION_FIELDS].find((f) => typeof parent[f] === 'string')
     : descriptionFor(parent, key.replace(/_(label|title)$/, ''));
   return { label: path, description: desc && `${parentPath}.${desc}` };
 }

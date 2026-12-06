@@ -1,3 +1,6 @@
+import { forgetCachedIdentities } from '../lib/identity-cache';
+import { clearRescuedDrafts } from '../lib/compose-rescue';
+import { clearAppCookies } from '../lib/app-cookies';
 import { create } from 'zustand';
 import {
   jmapClient,
@@ -32,6 +35,7 @@ import {
   PairingError,
   forgetRefreshRotations,
   type HandoffResult,
+  type OAuthTokens,
 } from '../lib/oauth';
 import { discoverOAuthMetadata, endProviderSession, loginWithPkce, probeWebmail, revokeRefreshToken } from '../lib/oauth-native';
 import {
@@ -125,7 +129,8 @@ export interface AuthState {
   loginViaOAuth: (serverUrl: string, opts?: SignInOptions) => Promise<void>;
   loginViaPairing: (webmailUrl: string, code: string, opts?: SignInOptions) => Promise<void>;
   logout: () => Promise<void>;
-  logoutAll: () => Promise<void>;
+  /** False when the user chose to stay signed in (device sync had changes it could not upload). */
+  logoutAll: () => Promise<boolean>;
   switchAccount: (accountId: string) => Promise<void>;
   /** Sign a non-active account out and drop its caches; the active one stays. */
   removeAccount: (accountId: string) => Promise<void>;
@@ -134,6 +139,12 @@ export interface AuthState {
   clearError: () => void;
   /** Ask for a new sign-in to an account (sets reauth). */
   requestReauth: (accountId: string) => Promise<void>;
+  /**
+   * Open the sign-in to an account that still works, for a new grant (a
+   * Stalwart 1.0.3 grant with the account scopes); unlike requestReauth the
+   * account is not marked as refused.
+   */
+  signInAgain: (accountId: string) => Promise<void>;
   clearReauth: () => void;
 }
 
@@ -168,6 +179,11 @@ function clearAllFeatureStores(): void {
 function clearDeviceWideAccountData(): void {
   useSearchHistoryStore.getState().clearRecentSearches();
   useCalendarSubscriptionsStore.getState().clearAll();
+  // The next sign-in's idle time counts from that sign-in, not from the
+  // activity before this sign-out (lib/session-limits).
+  void import('../lib/session-limits').then((m) => m.forgetActivity()).catch(() => undefined);
+  // Cookies a server or its proxy set for the app (lib/app-cookies).
+  void clearAppCookies();
 }
 
 // An account left the registry: signed out, or evicted because its
@@ -176,6 +192,9 @@ function clearDeviceWideAccountData(): void {
 // until nobody is signed in. When it was the last account, the device-wide
 // data goes too.
 async function forgetRemovedAccount(accountId: string): Promise<void> {
+  void forgetCachedIdentities(accountId);
+  // Drafts its composers kept on the device while signed out of the server.
+  void clearRescuedDrafts(accountId);
   try {
     const feeds = useCalendarSubscriptionsStore;
     // On a cold start the stored list may not have been read yet; written
@@ -249,11 +268,17 @@ const SIGN_IN_AGAIN = 'Sign in again';
  * has expired", which lost everything kept for it. Its credentials stay too
  * until the new sign-in replaces them. Null when the account is gone.
  */
-async function keepForSignIn(accountId: string): Promise<ReauthTarget | null> {
+async function reauthTargetFor(accountId: string): Promise<ReauthTarget | null> {
   const entry = useAccountStore.getState().getAccountById(accountId);
   if (!entry) return null;
   const creds = await jmapClient.getStoredCredentials(accountId).catch(() => null);
   const method: ReauthTarget['method'] = creds?.accessToken ? (creds.tokenEndpoint ? 'oauth' : 'token') : 'password';
+  return { accountId, serverUrl: entry.serverUrl, username: creds?.username || entry.username, method };
+}
+
+async function keepForSignIn(accountId: string): Promise<ReauthTarget | null> {
+  const target = await reauthTargetFor(accountId);
+  if (!target) return null;
   if (useAccountStore.getState().getAccountById(accountId)) {
     useAccountStore.getState().updateAccount(accountId, {
       isConnected: false,
@@ -262,7 +287,7 @@ async function keepForSignIn(accountId: string): Promise<ReauthTarget | null> {
       needsSignIn: true,
     });
   }
-  return { accountId, serverUrl: entry.serverUrl, username: creds?.username || entry.username, method };
+  return target;
 }
 
 // The outbox replays against whatever account the JMAP client serves, and a
@@ -323,6 +348,26 @@ let restoreUnderWay: Promise<void> | null = null;
 // connect, until the server confirms it (revalidateRestoredSession). Its
 // session is not live yet: its server was not checked and its outbox waits.
 let unconfirmedStart: string | null = null;
+/** The reads that start sent with the saved session. */
+let unconfirmedStartReads: { accountId: string; promise: Promise<void> } | null = null;
+/**
+ * The check of the saved session under way. A session retry (the network
+ * coming back) during a start from the saved session waits for it instead of
+ * loading the account beside it.
+ */
+let revalidation: { accountId: string; promise: Promise<void> } | null = null;
+
+function readsOfStart(accountId: string): Promise<void> | undefined {
+  return unconfirmedStartReads?.accountId === accountId ? unconfirmedStartReads.promise : undefined;
+}
+
+function startRevalidation(accountId: string, reads?: Promise<void>): Promise<void> {
+  const promise: Promise<void> = revalidateRestoredSession(accountId, reads).finally(() => {
+    if (revalidation?.promise === promise) revalidation = null;
+  });
+  revalidation = { accountId, promise };
+  return promise;
+}
 
 async function switchesSettled(): Promise<void> {
   while (pendingSwitch) await pendingSwitch.settled;
@@ -389,6 +434,9 @@ async function signIn(
     let signedIn: SignedIn | null = null;
     let wasRegistered = true;
     const accountStore = useAccountStore.getState();
+    // What a sign-in to an account already here will replace (#1571).
+    const heldTokens = await storedRefreshTokens();
+    throwIfCancelled(signal);
     try {
       const connecting = connect();
       if (signal) {
@@ -428,6 +476,8 @@ async function signIn(
         hasError: false,
         ...(opts?.webmailUrl ? { webmailUrl: opts.webmailUrl.replace(/\/+$/, '') } : {}),
       });
+      // The organisation's maximum session length counts from here (lib/session-limits).
+      void import('../lib/session-limits').then((m) => m.noteSignedIn(signedIn!.accountId)).catch(() => undefined);
     } catch (err) {
       // A cancelled connect may already hold the client: take it back.
       putBack(!!signedIn || isSignInCancelled(err));
@@ -439,6 +489,7 @@ async function signIn(
       throw err;
     }
     const { session, serverUrl, username, accountId } = signedIn;
+    if (wasRegistered) void retireReplacedRefreshToken(accountId, heldTokens.get(accountId));
     accountStore.setActiveAccount(accountId);
     // Swap the email store's active view to the new account so the rest of
     // this function (and refetchFeatureStores) writes to the right bucket.
@@ -538,6 +589,52 @@ async function revokeStoredRefreshToken(accountId: string): Promise<void> {
   }
 }
 
+// The OAuth bundles the registered accounts hold, read before a sign-in
+// stores its own over one of them.
+async function storedRefreshTokens(): Promise<Map<string, OAuthTokens>> {
+  const held = new Map<string, OAuthTokens>();
+  await Promise.all(useAccountStore.getState().accounts.map(async (a) => {
+    try {
+      const tokens = await jmapClient.getStoredOAuthTokens(a.id);
+      if (tokens?.refreshToken) held.set(a.id, tokens);
+    } catch {
+      // nothing to replace then
+    }
+  }));
+  return held;
+}
+
+// Stalwart's own token rather than one from an external provider it hands
+// the sign-in to: no token endpoint, or one on the server's origin (webmail
+// lib/auth/lite-tokens.ts isStalwartToken).
+function isServerToken(serverUrl: string, tokens: OAuthTokens): boolean {
+  if (!tokens.tokenEndpoint) return true;
+  const origin = (url: string) => /^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)/i.exec(url)?.[1]?.toLowerCase() ?? null;
+  const a = origin(tokens.tokenEndpoint);
+  return !!a && a === origin(serverUrl);
+}
+
+// Signing in again to an account replaced its refresh token; revoke the old
+// one so it doesn't stay on the server as one more connected app (webmail
+// 66d46d23a, #1571). Runs once the new bundle is stored, and only on the
+// replaced token: the push task reads the stored one, which is the new one
+// by now. Only Stalwart's own tokens (there every sign-in is a grant of its
+// own; an external provider may tie the old and the new to one session), and
+// never a QR-paired one (see revokeStoredRefreshToken). Best effort.
+async function retireReplacedRefreshToken(accountId: string, previous: OAuthTokens | undefined): Promise<void> {
+  try {
+    const entry = useAccountStore.getState().getAccountById(accountId);
+    if (!entry || !previous?.refreshToken || previous.source === 'pairing') return;
+    if (!isServerToken(entry.serverUrl, previous)) return;
+    const current = await jmapClient.getStoredOAuthTokens(accountId).catch(() => null);
+    if (current?.refreshToken === previous.refreshToken) return;
+    forgetRefreshRotations(previous.refreshToken);
+    await revokeRefreshToken(entry.serverUrl, previous);
+  } catch {
+    // never fail a sign-in
+  }
+}
+
 // Refresh the registry's display name / address from the server (#900): the
 // primary identity first, then the Stalwart account's "Full name" when the
 // account advertises the extension. Read from x:AccountSettings, which every
@@ -627,6 +724,7 @@ function applyConnectedState(
   // A session from the server, or a start from the saved one, which sets
   // this again right after.
   unconfirmedStart = null;
+  unconfirmedStartReads = null;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -977,7 +1075,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const accountStore = useAccountStore.getState();
     const ids = accountStore.accounts.map((a) => a.id);
     // Device sync (#34): as in logout, for every account.
-    if (!(await releaseDeviceSyncBeforeSignOut(ids))) return;
+    if (!(await releaseDeviceSyncBeforeSignOut(ids))) return false;
     await teardownPushNotifications().catch(() => undefined);
     for (const id of ids) await revokeStoredRefreshToken(id);
     await jmapClient.clearAllCredentials(ids);
@@ -998,6 +1096,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       activeAccountId: null,
       client: null,
     });
+    return true;
   },
 
   switchAccount: async (accountId) => {
@@ -1057,7 +1156,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // still in the snapshot taken then, and its server was checked.
         jmapClient.restoreSnapshot(origin.client);
         if (origin.live) refetchFeatureStores(accountId);
-        else if (unconfirmedStart === accountId) void revalidateRestoredSession(accountId);
+        else if (unconfirmedStart === accountId) void startRevalidation(accountId);
         set({ isLoading: false });
         return;
       }
@@ -1072,7 +1171,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (origin.accountId && origin.live) resumeOutbox(origin.accountId);
         // A start from the saved session whose check this switch overtook.
         else if (origin.accountId && unconfirmedStart === origin.accountId) {
-          void revalidateRestoredSession(origin.accountId);
+          void startRevalidation(origin.accountId);
         }
       };
       try {
@@ -1202,6 +1301,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return false;
       }
 
+      // The organisation's idle or session limit ran out while the app was
+      // closed: sign out instead of restoring (webmail 6e5d8faec).
+      const limits = await import('../lib/session-limits');
+      const ended = await limits.sessionEndedWhileAway().catch(() => null);
+      if (ended) {
+        if (await get().logoutAll()) {
+          limits.announceSessionEnd(ended.kind, ended.limits);
+          return false;
+        }
+        // The user chose to stay signed in (device sync had changes it
+        // could not upload): the start goes on, and the limit asks again
+        // shortly.
+        limits.deferSessionEnd();
+      }
+
       // Point the email store at the target account before any await — so
       // the EmailListScreen, which re-renders the moment the persisted state
       // hydrates, sees the right account's cached emails instead of stale
@@ -1245,7 +1359,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         unconfirmedStart = target.id;
         perfMark('restore-done', { cached: true });
         const reads = reloadFeatureStores();
-        void revalidateRestoredSession(target.id, reads);
+        unconfirmedStartReads = { accountId: target.id, promise: reads };
+        void startRevalidation(target.id, reads);
         void syncAccountDisplayName(target.id);
         return true;
       }
@@ -1358,6 +1473,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!target) return false;
     // The server refused its sign-in: only a new one brings it back.
     if (target.needsSignIn) return false;
+    // A start from the saved session: its check brings the session up, after
+    // the reads that start sent. Loading the account beside it checked the
+    // server while those reads were still landing. Only a check that ended
+    // without network leaves the load below to try.
+    if (unconfirmedStart === activeAccountId) {
+      const running = revalidation?.accountId === activeAccountId
+        ? revalidation.promise
+        : startRevalidation(activeAccountId, readsOfStart(activeAccountId));
+      await running;
+      if (!isCurrent() || get().activeAccountId !== activeAccountId) return false;
+      if (get().session) return true;
+      if (get().reauth || unconfirmedStart === activeAccountId) return false;
+    }
+    const startReads = readsOfStart(activeAccountId);
     try {
       const ok = await jmapClient.loadAccount(activeAccountId);
       if (!ok || !isCurrent()) return false;
@@ -1369,6 +1498,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
       const fresh = jmapClient.currentSession!;
       followStoredServer(activeAccountId);
+      if (startReads) {
+        // What the start read from the saved session lands before a server
+        // that was replaced drops the caches.
+        const recorded = await readServerFingerprint(activeAccountId).catch(() => null);
+        if (recorded !== sessionFingerprint(fresh)) await startReads;
+        if (!isCurrent()) return false;
+      }
       await checkServerChange(activeAccountId, fresh);
       if (!isCurrent()) return false;
       applyConnectedState(set, fresh, target.serverUrl, target.username, activeAccountId);
@@ -1391,6 +1527,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   requestReauth: async (accountId) => {
     const reauth = await keepForSignIn(accountId);
+    if (reauth) set({ reauth });
+  },
+
+  signInAgain: async (accountId) => {
+    const reauth = await reauthTargetFor(accountId);
     if (reauth) set({ reauth });
   },
 
@@ -1449,6 +1590,7 @@ async function revalidateRestoredSession(accountId: string, reads?: Promise<void
   const live = jmapClient.currentSession;
   if (!isCurrent() || !live) return;
   unconfirmedStart = null;
+  unconfirmedStartReads = null;
   useAccountStore.getState().updateAccount(accountId, {
     isConnected: true,
     hasError: false,

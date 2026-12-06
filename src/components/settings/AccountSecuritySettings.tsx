@@ -33,6 +33,8 @@ import {
   fetchPublicKeys,
   createPublicKey,
   removePublicKey,
+  serverOffersSecurityScope,
+  encryptionDialect,
   updateEncryptionAtRest,
   changePassword,
   updateDisplayName,
@@ -50,6 +52,9 @@ import {
   type PublicKeyInfo,
 } from '../../api/account-security';
 import { generateTotpEnrolment, type TotpEnrolment } from '../../lib/totp';
+import { MaskedAddressesSection } from './MaskedAddressesSection';
+import { fetchMailClientConfig, type MailClientConfig, type MailSocketSecurity } from '../../lib/mail-client-config';
+import * as Clipboard from 'expo-clipboard';
 
 // ── TLS client certificate (mobile-only) ──────────────────
 // Picks an installed Android cert (iOS: imports a .p12 file) for mTLS handshakes. Independent of the
@@ -246,7 +251,7 @@ function PasswordChangeSection({ otpEnabled }: { otpEnabled: boolean }) {
             onPress={() => { void submit(); }}
             icon={<Key size={14} color={c.primaryForeground} />}
           >
-            {t('settings.security.password.change', "Change Password")}
+            {t('settings.security.password.change', "Change password")}
           </Button>
         </View>
       </View>
@@ -354,7 +359,7 @@ function TotpSection({ enabled, onChanged }: { enabled: boolean; onChanged: () =
     <View style={{ gap: spacing.md }}>
       <View style={styles.headerRow}>
         <Shield size={16} color={c.mutedForeground} />
-        <Text style={styles.headerTitle}>{t('settings.security.two_factor.section_title', "Two-Factor Authentication")}</Text>
+        <Text style={styles.headerTitle}>{t('settings.security.two_factor.section_title', "Two-factor authentication")}</Text>
       </View>
 
       <SettingItem label={t('settings.security.two_factor.label', "Authenticator app")} description={t('settings.security.two_factor.description', "Require a one-time code at login.")} noBorder>
@@ -505,7 +510,7 @@ function CredentialSection({ icon: Icon, title, description, nameLabel, namePlac
 
       {createdSecret && (
         <View style={styles.panel}>
-          <Text style={styles.panelHint}>{t('settings.security.credentials.copy_now', "Copy this now — it is shown only once. Tap and hold to select.")}</Text>
+          <Text style={styles.panelHint}>{t('settings.security.credentials.copy_now', "Copy this now. It is shown only once. Tap and hold to select.")}</Text>
           <Text selectable style={styles.secretText}>{createdSecret}</Text>
           <View style={{ alignItems: 'flex-start' }}>
             <Button variant="ghost" size="sm" onPress={() => setCreatedSecret(null)}>{t('common.done', "Done")}</Button>
@@ -581,24 +586,108 @@ function CredentialSection({ icon: Icon, title, description, nameLabel, namePlac
 }
 
 // ── Email client (OAuth accounts) ─────────────────────────
+// Settings > Security > "Use your mail in other apps" (webmail
+// components/settings/mail-apps-setup.tsx): the user name, the IMAP and SMTP
+// servers with port and encryption, and the CalDAV and CardDAV addresses,
+// each with a Copy button, from the mail server's autoconfig document. When
+// it has none, only the user name shows, with a line saying so.
+function MailAppCopyRow({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  const c = useColors();
+  const styles = React.useMemo(() => makeStyles(c), [c]);
+  const t = useLocaleStore((s) => s.t);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={styles.pwLabel}>{label}</Text>
+      <View style={styles.pwInputRow}>
+        <Text selectable style={[styles.secretText, { flex: 1 }]}>{value}</Text>
+        <Button
+          size="sm"
+          variant="outline"
+          accessibilityLabel={t('uxs_wording.mail_apps.copy_label', 'Copy {name}', { name: label })}
+          onPress={() => { void Clipboard.setStringAsync(value).then(() => setCopied(true), () => undefined); }}
+        >
+          {copied ? t('settings.security.email_client.copied', 'Copied') : t('settings.security.email_client.copy', 'Copy')}
+        </Button>
+      </View>
+      {detail ? <Text style={styles.panelHint}>{detail}</Text> : null}
+    </View>
+  );
+}
+
 function EmailClientSection() {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
+  const identities = useSettingsStore((s) => s.identities);
   const username = jmapClient.username ?? '';
+  const serverUrl = jmapClient.serverUrl ?? '';
+  // The autoconfig asks for an address; a bare login name takes the first identity's.
+  const emailAddress = username.includes('@') ? username : (identities.find((i) => i.email)?.email ?? '');
+  const [config, setConfig] = useState<MailClientConfig | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!serverUrl || !emailAddress) {
+      setConfig(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void fetchMailClientConfig(serverUrl, emailAddress).then((result) => {
+      if (cancelled) return;
+      setConfig(result);
+      setLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [serverUrl, emailAddress]);
+
+  const portSecurity = (port: number, security: MailSocketSecurity) => t('uxs_wording.mail_apps.port_security', 'Port {port}, {security}', {
+    port,
+    security: security === 'ssl' ? t('uxs_wording.mail_apps.security_ssl', 'SSL/TLS')
+      : security === 'starttls' ? t('uxs_wording.mail_apps.security_starttls', 'STARTTLS')
+        : t('uxs_wording.mail_apps.security_none', 'No encryption'),
+  });
 
   return (
     <View style={{ gap: spacing.md }}>
       <View style={styles.headerRow}>
         <Monitor size={16} color={c.mutedForeground} />
-        <Text style={styles.headerTitle}>{t('settings.security.email_client.title', "Email Client Setup")}</Text>
+        <Text style={styles.headerTitle}>{t('settings.security.email_client.title', 'Use your mail in other apps')}</Text>
       </View>
       <Text style={styles.panelHint}>
-        {t('settings.security.email_client.password_instructions', "Use your JMAP username above along with an app password to sign in to your email client. Create an app password in the section above if you haven't already.")}
+        {t('settings.security.email_client.description', 'Thunderbird, Apple Mail, Outlook and phone mail apps can use these settings.')}
       </Text>
       <View style={styles.panel}>
-        <Text style={styles.pwLabel}>{t('settings.security.email_client.jmap_username_label', "JMAP Username")}</Text>
-        <Text selectable style={styles.secretText}>{username}</Text>
+        <MailAppCopyRow label={t('settings.security.email_client.jmap_username_label', 'User name')} value={config?.username || username} />
+        {config?.imap && (
+          <MailAppCopyRow label={t('uxs_wording.mail_apps.imap', 'Incoming mail (IMAP)')} value={config.imap.hostname} detail={portSecurity(config.imap.port, config.imap.security)} />
+        )}
+        {config?.smtp && (
+          <MailAppCopyRow label={t('uxs_wording.mail_apps.smtp', 'Outgoing mail (SMTP)')} value={config.smtp.hostname} detail={portSecurity(config.smtp.port, config.smtp.security)} />
+        )}
+        {config?.caldav && <MailAppCopyRow label={t('uxs_wording.mail_apps.caldav', 'Calendars (CalDAV)')} value={config.caldav} />}
+        {config?.carddav && <MailAppCopyRow label={t('uxs_wording.mail_apps.carddav', 'Contacts (CardDAV)')} value={config.carddav} />}
+        {loading ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator size="small" color={c.mutedForeground} />
+            <Text style={styles.panelHint}>{t('uxs_wording.mail_apps.loading', 'Reading the settings from your mail server…')}</Text>
+          </View>
+        ) : !config ? (
+          <Text style={styles.panelHint}>
+            {t('uxs_wording.mail_apps.not_found', "Your mail server didn't share its server names for other apps. Ask your administrator for them.")}
+          </Text>
+        ) : null}
+        <Text style={styles.panelHint}>
+          {t('settings.security.email_client.password_instructions', 'For the password, use an app password, not your normal one. You can create one in the section below.')}
+        </Text>
       </View>
     </View>
   );
@@ -671,7 +760,7 @@ function PublicKeysSection({
       <View style={styles.headerRowBetween}>
         <View style={styles.headerRow}>
           <Key size={16} color={c.mutedForeground} />
-          <Text style={styles.headerTitle}>{t('settings.security.public_keys.title', 'Public Keys')}</Text>
+          <Text style={styles.headerTitle}>{t('settings.security.public_keys.title', 'Public keys')}</Text>
         </View>
         <Button variant="outline" size="sm" icon={<Plus size={14} color={c.text} />} onPress={() => setShowAdd((v) => !v)}>
           {t('common.add', 'Add')}
@@ -779,10 +868,20 @@ function EncryptionSection({
     || (enabled && encryptOnAppend !== info.encryptOnAppend)
     || (enabled && allowSpamTraining !== info.allowSpamTraining);
 
+  // Stalwart 1.0.2+ has no cipher to pick: encryption is on or off.
+  const dialect = encryptionDialect(info, keys);
+
   const save = async () => {
     setSaving(true);
     try {
-      await updateEncryptionAtRest({ type, publicKeyId: keyId, encryptOnAppend, allowSpamTraining });
+      await updateEncryptionAtRest({
+        type,
+        publicKeyId: keyId,
+        encryptOnAppend,
+        allowSpamTraining,
+        headerProtection: info.headerProtection,
+        dialect,
+      });
       await onChanged();
       Alert.alert(
         t('settings.security.encryption.section_title', 'Encryption at Rest'),
@@ -815,33 +914,49 @@ function EncryptionSection({
       <Text style={styles.panelHint}>
         {t('settings.security.encryption.description', 'Encrypt stored emails on the server for additional privacy')}
         {' '}
-        {info.type !== 'Disabled'
-          ? t('settings.security.encryption.active', '{type} encryption enabled', { type: info.type })
-          : t('settings.security.encryption.inactive', 'Disabled')}
+        {info.type === 'Enabled'
+          ? t('settings.security.encryption.enabled', 'Encryption at rest enabled')
+          : info.type !== 'Disabled'
+            ? t('settings.security.encryption.active', '{type} encryption enabled', { type: info.type })
+            : t('settings.security.encryption.inactive', 'Disabled')}
       </Text>
+      {info.turnedOffOnServer && (
+        <Text style={styles.errorText}>
+          {t(
+            'settings.security.encryption.turned_off_on_server',
+            'Encryption at rest was on and has been turned off on the server, as the update to Stalwart 1.0.2 does. New mail is stored unencrypted until you turn it on again here.',
+          )}
+        </Text>
+      )}
 
-      <View>
-        <Text style={styles.pwLabel}>{t('settings.security.encryption.algorithm_label', 'Encryption Algorithm')}</Text>
-        <View style={styles.rowGap}>
-          {algorithms.map((opt) => (
-            <Button
-              key={opt.value}
-              size="sm"
-              variant={type === opt.value ? 'default' : 'outline'}
-              onPress={() => setType(opt.value)}
-            >
-              {opt.label}
-            </Button>
-          ))}
+      {dialect === 'enabled' ? (
+        <SettingItem label={t('settings.security.encryption.label', 'Email encryption')} noBorder>
+          <ToggleSwitch checked={enabled} onChange={(on) => setType(on ? 'Enabled' : 'Disabled')} />
+        </SettingItem>
+      ) : (
+        <View>
+          <Text style={styles.pwLabel}>{t('settings.security.encryption.algorithm_label', 'Encryption Algorithm')}</Text>
+          <View style={styles.rowGap}>
+            {algorithms.map((opt) => (
+              <Button
+                key={opt.value}
+                size="sm"
+                variant={type === opt.value ? 'default' : 'outline'}
+                onPress={() => setType(opt.value)}
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </View>
         </View>
-      </View>
+      )}
 
       {enabled && (
         <View style={styles.panel}>
-          <Text style={styles.pwLabel}>{t('settings.security.public_keys.title', 'Public Keys')}</Text>
+          <Text style={styles.pwLabel}>{t('settings.security.public_keys.title', 'Public keys')}</Text>
           {keys.length === 0 ? (
             <Text style={styles.errorText}>
-              {t('settings.security.encryption.no_keys', 'Add a public key first - encryption at rest needs one.')}
+              {t('settings.security.encryption.no_keys', 'Add a public key first. Encryption at rest needs one.')}
             </Text>
           ) : (
             <View style={{ gap: spacing.xs }}>
@@ -897,9 +1012,15 @@ export function AccountSecuritySettings() {
 
   // null = still probing; false = server lacks the Stalwart extension.
   const [supported, setSupported] = useState<boolean | null>(null);
-  // The server has the extension but refuses it to this sign-in (Stalwart
-  // 1.0 with a client that isn't first-party).
+  // The server has the extension but refuses it to this sign-in: Stalwart
+  // 1.0.0 to 1.0.2 with a client that isn't first-party, or a 1.0.3+ grant
+  // without the `security` scope (one from before the upgrade).
   const [restricted, setRestricted] = useState(false);
+  // Restricted on a server that gives these settings to a new sign-in
+  // (1.0.3+ lists the `security` scope).
+  const [signInFixes, setSignInFixes] = useState(false);
+  const activeAccountId = useAuthStore((s) => s.activeAccountId);
+  const signInAgain = useAuthStore((s) => s.signInAgain);
   const [auth, setAuth] = useState<AuthInfo | null>(null);
   const t = useLocaleStore((s) => s.t);
   const [displayName, setDisplayName] = useState('');
@@ -974,6 +1095,13 @@ export function AccountSecuritySettings() {
     return () => { cancelled = true; };
   }, [isOAuth, reloadCrypto, t]);
 
+  useEffect(() => {
+    if (!restricted) { setSignInFixes(false); return; }
+    let cancelled = false;
+    void serverOffersSecurityScope().then((yes) => { if (!cancelled) setSignInFixes(yes); });
+    return () => { cancelled = true; };
+  }, [restricted]);
+
   return (
     <View style={styles.container}>
       {certSupported && <ClientCertSection />}
@@ -1003,9 +1131,22 @@ export function AccountSecuritySettings() {
           title={t('settings.security.title', 'Account Security')}
           description={t('settings.security.description', 'Manage your password, two-factor authentication, and security settings')}
         >
-          <Text style={styles.emptyText}>
-            {t('settings.security.restricted', "Your server lets only apps its administrator approved change the password, two-factor sign-in, app passwords and API keys. Bulwark signed in without that approval, so mail, contacts, calendars and files work, but these settings don't. Change them in your server's web interface or the Bulwark webmail.")}
-          </Text>
+          {signInFixes ? (
+            <View style={{ gap: spacing.md, alignItems: 'flex-start' }}>
+              <Text style={styles.emptyText}>
+                {t('settings.security.restricted_sign_in_again', 'Bulwark signed in before your server let apps manage these settings. Sign in again to manage the password, two-factor sign-in, app passwords and API keys here.')}
+              </Text>
+              {activeAccountId ? (
+                <Button size="sm" onPress={() => { void signInAgain(activeAccountId); }}>
+                  {t('sidebar.account_sign_in_again', 'Sign in again')}
+                </Button>
+              ) : null}
+            </View>
+          ) : (
+            <Text style={styles.emptyText}>
+              {t('settings.security.restricted', "Your server lets only apps its administrator approved change the password, two-factor sign-in, app passwords and API keys. Bulwark signed in without that approval, so mail, contacts, calendars and files work, but these settings don't. Change them in your server's web interface or the Bulwark webmail.")}
+            </Text>
+          )}
         </SettingsSection>
       )}
 
@@ -1020,6 +1161,8 @@ export function AccountSecuritySettings() {
             {passwordSignIn && <PasswordChangeSection otpEnabled={!!auth?.otpEnabled} />}
             {!isOAuth && <DisplayNameSection initial={displayName} onSaved={setDisplayName} />}
             {passwordSignIn && <TotpSection enabled={!!auth?.otpEnabled} onChanged={() => { void reloadAuth(); }} />}
+
+            <EmailClientSection />
 
             <CredentialSection
               icon={Smartphone}
@@ -1043,7 +1186,8 @@ export function AccountSecuritySettings() {
               onRemove={async (id) => { await removeApiKey(id); await reloadAuth(); }}
             />
 
-            {isOAuth && <EmailClientSection />}
+            <MaskedAddressesSection />
+
             {!isOAuth && (
               <>
                 <PublicKeysSection keys={publicKeys} onChanged={reloadCrypto} />

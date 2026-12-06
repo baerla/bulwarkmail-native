@@ -99,6 +99,7 @@ const PLURAL_RULES: Record<string, PluralRule> = {
   sk: czechSlovak,
   da: ({ n, i, f }) => (n === 1 || (f !== 0 && (i === 0 || i === 1)) ? 'one' : 'other'),
   de: oneForIntegerOne,
+  el: oneForOne,
   en: oneForIntegerOne,
   fa: ({ n, i }) => (i === 0 || n === 1 ? 'one' : 'other'),
   es: (o) => (o.n === 1 ? 'one' : isMillions(o) ? 'many' : 'other'),
@@ -121,6 +122,7 @@ const PLURAL_RULES: Record<string, PluralRule> = {
   },
   nl: oneForIntegerOne,
   nb: oneForOne,
+  nn: oneForOne,
   pl: ({ i, v }) => {
     if (v !== 0) return 'other';
     if (i === 1) return 'one';
@@ -136,6 +138,7 @@ const PLURAL_RULES: Record<string, PluralRule> = {
   tr: oneForOne,
   ru: eastSlavic,
   uk: eastSlavic,
+  vi: otherOnly,
   ko: otherOnly,
   ja: otherOnly,
   mn: oneForOne,

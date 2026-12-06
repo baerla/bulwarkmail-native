@@ -1,7 +1,10 @@
-import React, { useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, Animated, PanResponder, Pressable, Dimensions,
-} from 'react-native';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Dimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation, Extrapolation, FadeIn, FadeOut, interpolate, interpolateColor, runOnJS,
+  useAnimatedStyle, useSharedValue, withSpring, withTiming,
+} from 'react-native-reanimated';
 import {
   Archive, Trash2, ShieldAlert, ShieldCheck, MailOpen, Mail, Star, Pin, PinOff, FolderInput,
   type AppIcon,
@@ -10,11 +13,14 @@ import { typography, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
 import { useLocaleStore } from '../stores/locale-store';
 import type { SwipeAction, SwipeMode } from '../stores/settings-store';
+import { haptic } from '../lib/haptics';
 import {
-  shouldClaimGesture, dragOffset, resolveRelease, exitsRow,
-  COMMIT_THRESHOLD, REVEAL_WIDTH,
+  dragOffset, resolveRelease, exitsRow, releaseWouldAct, nextArmedState, flyPlan, flyProgress,
+  panTravel, decidePanActivation, restingOffset, armChange, releaseHaptic,
+  CLAIM_DX, COMMIT_THRESHOLD, DISARM_THRESHOLD, REVEAL_WIDTH, SETTLE_SPRING,
   type SwipeConfig,
 } from './swipe-gesture';
+import { SwipeScrollGestureContext, SwipeScrollLockContext } from './SwipeLockedFlatList';
 
 interface SwipeableRowProps {
   children: React.ReactNode;
@@ -30,6 +36,7 @@ interface SwipeableRowProps {
    * 'reveal': swipe past ACTIVATION_THRESHOLD reveals an action band that must be tapped.
    */
   mode?: SwipeMode;
+  appearing?: boolean;
 }
 
 export interface SwipeContext {
@@ -75,40 +82,6 @@ function actionIcon(action: Exclude<SwipeAction, 'none'>, context: SwipeContext)
   return ACTION_META[action].icon;
 }
 
-// What the instant-mode bands animate, keyed by the edge the band sits at. It
-// only depends on `dx`, which lives as long as the row, so it is built once
-// per row instead of on every render.
-function makeBandAnimations(dx: Animated.Value) {
-  return {
-    // Holds `rightAction`; shows under a rightward drag.
-    left: {
-      opacity: dx.interpolate({
-        inputRange: [-1, 0, 1],
-        outputRange: [0, 0, 1],
-        extrapolate: 'clamp',
-      }),
-      iconScale: dx.interpolate({
-        inputRange: [0, COMMIT_THRESHOLD],
-        outputRange: [0.85, 1.15],
-        extrapolate: 'clamp',
-      }),
-    },
-    // Holds `leftAction`; shows under a leftward drag.
-    right: {
-      opacity: dx.interpolate({
-        inputRange: [-1, 0, 1],
-        outputRange: [1, 0, 0],
-        extrapolate: 'clamp',
-      }),
-      iconScale: dx.interpolate({
-        inputRange: [-COMMIT_THRESHOLD, 0],
-        outputRange: [1.15, 0.85],
-        extrapolate: 'clamp',
-      }),
-    },
-  };
-}
-
 function sameContext(a: SwipeContext, b: SwipeContext): boolean {
   if (a === b) return true;
   const keys = Object.keys(a) as (keyof SwipeContext)[];
@@ -125,163 +98,352 @@ function sameRowProps(prev: SwipeableRowProps, next: SwipeableRowProps): boolean
   );
 }
 
+const ARM_POP = { stiffness: 550, damping: 24, mass: 1 };
+const ICON_POP = 0.12;
+const FILL_LIT_AT = 0.6;
+const FILL_MIN_DP = 1;
+const ICON_REVEAL = 48;
+const BAND_PAD = 16;
+const EDGE_MARGIN = 8;
+const RIDE_GAP = 16;
+const MUTED_TOWARD = '#6b7280';
+const MUTED_MIX = 0.55;
+
+function mixHex(from: string, to: string, amount: number): string {
+  const channel = (hex: string, i: number) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  const out = [0, 1, 2].map((i) => Math.round(channel(from, i) + (channel(to, i) - channel(from, i)) * amount));
+  return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function bandColors(action: SwipeAction): { muted: string; full: string } {
+  const full = action === 'none' ? MUTED_TOWARD : ACTION_META[action].bg;
+  return { muted: mixHex(full, MUTED_TOWARD, MUTED_MIX), full };
+}
+
+function bandIconStyle(offset: number, armed: number, sign: 1 | -1, contentWidth: number) {
+  'worklet';
+  const reach = Math.max(0, sign * offset);
+  const grow = interpolate(reach, [0, COMMIT_THRESHOLD], [0.75, 1], Extrapolation.CLAMP);
+  const baseScale = grow * (1 + ICON_POP * armed);
+  let scale = baseScale;
+  let shift = Math.min(armed, 1) * Math.max(0, reach - COMMIT_THRESHOLD);
+  if (contentWidth > 0) {
+    const fitWidth = Math.max(DISARM_THRESHOLD, reach) - 2 * EDGE_MARGIN;
+    scale = Math.min(baseScale, fitWidth / contentWidth);
+    const unshiftedCenter = BAND_PAD + contentWidth / 2;
+    const halfScaled = (contentWidth * scale) / 2;
+    const needed = BAND_PAD + contentWidth * (1 + ICON_POP / 2) + RIDE_GAP;
+    const ride = Math.min(armed, 1) * Math.max(0, reach - Math.max(COMMIT_THRESHOLD, needed));
+    const minCenter = EDGE_MARGIN + halfScaled;
+    const maxCenter = reach - EDGE_MARGIN - halfScaled;
+    const targetCenter = Math.max(minCenter, Math.min(unshiftedCenter + ride, maxCenter));
+    shift = targetCenter - unshiftedCenter;
+  }
+  return {
+    opacity: interpolate(reach, [0, ICON_REVEAL], [0, 1], Extrapolation.CLAMP),
+    transform: [
+      { translateX: sign * shift },
+      { scale },
+    ],
+  };
+}
+const ROW_EXIT = FadeOut.duration(150);
+const ROW_ENTER = FadeIn.duration(250);
+const COME_BACK_MS = 1500;
+
 export const SwipeableRow = React.memo(function SwipeableRow({
-  children, leftAction, rightAction, context, onAction, mode = 'instant',
+  children, leftAction, rightAction, context, onAction, mode = 'instant', appearing = false,
 }: SwipeableRowProps) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
-  const dx = useRef(new Animated.Value(0)).current;
-  const claimed = useRef(false);
-  const widthRef = useRef(Dimensions.get('window').width);
-  const bandAnimations = React.useMemo(() => makeBandAnimations(dx), [dx]);
-
-  // The action bands (colour, icon and label behind the row) are only mounted
-  // while the row is swiped or sits open, so an idle row renders just its
-  // content. They mount when a drag is granted and go again once the row is
-  // back at rest, where the row covers them anyway.
+  const tx = useSharedValue(0);
+  const armed = useSharedValue(false);
+  const armedProgress = useSharedValue(0);
+  const armedSide = useSharedValue<0 | 1 | -1>(0);
+  const startTx = useSharedValue(0);
+  const downX = useSharedValue(0);
+  const downY = useSharedValue(0);
+  const claimX = useSharedValue(0);
+  const hasClaimX = useSharedValue(false);
+  const decided = useSharedValue(false);
+  const rowWidth = useSharedValue(Dimensions.get('window').width || EXIT_DISTANCE);
+  const started = useSharedValue(false);
+  const leftIconWidth = useSharedValue(0);
+  const rightIconWidth = useSharedValue(0);
   const [bandsMounted, setBandsMounted] = useState(false);
   const dragging = useRef(false);
+  const touching = useRef(false);
+  const scrollLock = useContext(SwipeScrollLockContext);
+  const scrollGestures = useContext(SwipeScrollGestureContext);
+  const scrollLockRef = useRef(scrollLock);
+  scrollLockRef.current = scrollLock;
 
-  // The PanResponder below is built once, so its handlers close over the props
-  // of the render that built it. Reading them through a ref instead keeps the
-  // gesture in step with the row it is actually attached to. Three ways that
-  // went wrong before: changing a swipe action in settings kept firing the old
-  // one; entering selection mode (which passes 'none') still fired actions;
-  // and `onAction` captured a `handleSwipeAction` from before the mailbox ids
-  // had loaded, so on a slow connection swipe did nothing even untouched.
-  // Same idiom as RichTextEditor's callback refs.
   const latest = useRef<SwipeConfig & { onAction: (a: SwipeAction) => void }>({
     leftAction, rightAction, mode, onAction,
   });
   latest.current = { leftAction, rightAction, mode, onAction };
 
-  // Reveal-mode-only state: which side (if any) is currently sitting open.
   const openSideRef = useRef<'left' | 'right' | null>(null);
   const [openSide, setOpenSide] = useState<'left' | 'right' | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const comeBackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const unmountBandsAtRest = () => {
-    if (dragging.current || openSideRef.current !== null) return;
-    setBandsMounted(false);
-  };
-
-  const springTo = (toValue: number) => {
-    Animated.spring(dx, { toValue, useNativeDriver: true, speed: 24, bounciness: 4 }).start(
-      ({ finished }) => {
-        // Not `finished` when a new drag took over from the spring.
-        if (finished && toValue === 0) unmountBandsAtRest();
-      },
-    );
-  };
-  // Spring back to rest without changing which side is open.
-  const settle = () => springTo(0);
-
-  const close = () => {
-    springTo(0);
-    openSideRef.current = null;
-    setOpenSide(null);
-  };
-
-  const openTo = (side: 'left' | 'right') => {
-    springTo(side === 'right' ? REVEAL_WIDTH : -REVEAL_WIDTH);
-    openSideRef.current = side;
-    setOpenSide(side);
-  };
-
-  const fly = (toValue: number, action: SwipeAction) => {
-    // For destructive/move actions: race the row off-screen and fire the
-    // action - the parent will remove the row from the list. For toggle
-    // actions: fire immediately and snap back so the same row can update in
-    // place.
-    if (exitsRow(action)) {
-      Animated.timing(dx, {
-        toValue,
-        duration: 180,
-        useNativeDriver: true,
-      }).start(() => {
-        latest.current.onAction(action);
-        // The row is about to be removed; reset translation in case it isn't
-        // (e.g. the action failed silently) so we don't leave it off-screen.
-        dx.setValue(0);
-        unmountBandsAtRest();
+  const js = React.useMemo(() => {
+    let releaseHeld: (() => void) | null = null;
+    const releaseScroll = () => {
+      releaseHeld?.();
+      releaseHeld = null;
+    };
+    const unmountBandsAtRest = () => {
+      if (touching.current || dragging.current || openSideRef.current !== null) return;
+      setBandsMounted(false);
+    };
+    const springTo = (toValue: number, velocity = 0) => {
+      if (toValue === 0) {
+        armed.value = false;
+        armedProgress.value = withSpring(0, ARM_POP);
+      }
+      tx.value = withSpring(toValue, { ...SETTLE_SPRING, velocity }, (finished) => {
+        if (finished && toValue === 0) {
+          armedSide.value = 0;
+          runOnJS(unmountBandsAtRest)();
+        }
       });
-    } else {
+    };
+    const setOpen = (side: 'left' | 'right' | null) => {
+      openSideRef.current = side;
+      setOpenSide(side);
+    };
+    const close = (velocity = 0) => {
+      springTo(0, velocity);
+      setOpen(null);
+    };
+    const comeBack = () => {
+      comeBackTimer.current = null;
+      setLeaving(false);
+      springTo(0);
+    };
+    const startLeaving = () => setLeaving(true);
+    const afterFly = (action: SwipeAction) => {
       latest.current.onAction(action);
-      settle();
-    }
-  };
+      if (comeBackTimer.current) clearTimeout(comeBackTimer.current);
+      comeBackTimer.current = setTimeout(comeBack, COME_BACK_MS);
+    };
+    const fireInPlace = (action: SwipeAction) => latest.current.onAction(action);
+    const fireFromBandTap = (action: SwipeAction) => {
+      close();
+      if (action === 'none') return;
+      if (exitsRow(action)) {
+        requestAnimationFrame(() => latest.current.onAction(action));
+      } else {
+        latest.current.onAction(action);
+      }
+    };
+    const prepare = () => {
+      touching.current = true;
+      setBandsMounted(true);
+    };
+    const begin = () => {
+      releaseScroll();
+      releaseHeld = scrollLockRef.current.hold();
+      touching.current = true;
+      dragging.current = true;
+      setBandsMounted(true);
+    };
+    const endDrag = () => {
+      touching.current = false;
+      dragging.current = false;
+    };
+    return {
+      releaseScroll, unmountBandsAtRest, close, setOpen, startLeaving, afterFly, fireInPlace,
+      fireFromBandTap, prepare, begin, endDrag,
+    };
+  }, [tx, armed, armedProgress, armedSide]);
+  const {
+    releaseScroll, unmountBandsAtRest, close, setOpen, startLeaving, afterFly, fireInPlace,
+    fireFromBandTap, prepare, begin, endDrag,
+  } = js;
+  useEffect(() => releaseScroll, []);
+  useEffect(() => () => {
+    if (comeBackTimer.current) clearTimeout(comeBackTimer.current);
+  }, []);
 
-  const fireFromBandTap = (action: SwipeAction) => {
-    close();
-    if (action === 'none') return;
-    if (exitsRow(action)) {
-      // Let the row collapse a frame, then fire so the parent's list update
-      // has a clean starting point. Deferred, so read the callback on arrival
-      // rather than capturing today's.
-      requestAnimationFrame(() => latest.current.onAction(action));
-    } else {
-      latest.current.onAction(action);
-    }
-  };
-
-  // Built once. Every handler reads `latest.current`, so a rebuild would be a
-  // no-op anyway — which is what makes useMemo (free to discard its cache)
-  // safe here.
-  const responder = React.useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, g) => {
-          if (!shouldClaimGesture(g, latest.current, openSideRef.current)) return false;
-          claimed.current = true;
-          return true;
-        },
-        onPanResponderGrant: () => {
-          dragging.current = true;
-          setBandsMounted(true);
-        },
-        onPanResponderMove: (_, g) => {
-          dx.setValue(dragOffset(g, latest.current, openSideRef.current));
-        },
-        onPanResponderRelease: (_, g) => {
-          claimed.current = false;
-          dragging.current = false;
-          const outcome = resolveRelease(g, latest.current, openSideRef.current);
-          switch (outcome.kind) {
-            case 'open':
-              openTo(outcome.side);
-              break;
-            case 'close':
-              close();
-              break;
-            case 'fire':
-              fly(outcome.direction * (widthRef.current || EXIT_DISTANCE), outcome.action);
-              break;
-            case 'settle':
-              settle();
-              break;
+  const pan = React.useMemo(() => {
+    const config: SwipeConfig = { leftAction, rightAction, mode };
+    const side = openSide;
+    const springBack = (toValue: number, velocity: number) => {
+      'worklet';
+      if (toValue === 0) {
+        armed.value = false;
+        armedProgress.value = withSpring(0, ARM_POP);
+      }
+      tx.value = withSpring(toValue, { ...SETTLE_SPRING, velocity: velocity * 1000 }, (finished) => {
+        if (finished && toValue === 0) {
+          armedSide.value = 0;
+          runOnJS(unmountBandsAtRest)();
+        }
+      });
+    };
+    const gesture = Gesture.Pan()
+      .enabled(!leaving)
+      .manualActivation(true)
+      .onTouchesDown((e) => {
+        const touch = e.changedTouches[0];
+        if (!touch) return;
+        downX.value = touch.absoluteX;
+        downY.value = touch.absoluteY;
+        hasClaimX.value = false;
+        decided.value = false;
+      })
+      .onTouchesMove((e, stateManager) => {
+        if (decided.value) return;
+        const touch = e.allTouches[0] ?? e.changedTouches[0];
+        if (!touch) return;
+        const dx = touch.absoluteX - downX.value;
+        const dy = touch.absoluteY - downY.value;
+        const verdict = decidePanActivation(dx, dy, config, side);
+        if (verdict === 'activate') {
+          decided.value = true;
+          claimX.value = downX.value + (dx > 0 ? Math.min(dx, CLAIM_DX) : Math.max(dx, -CLAIM_DX));
+          hasClaimX.value = true;
+          stateManager.activate();
+        } else if (verdict === 'fail') {
+          decided.value = true;
+          stateManager.fail();
+        }
+      })
+      .onTouchesUp((e, stateManager) => {
+        if (e.numberOfTouches === 0 && !started.value) {
+          decided.value = true;
+          stateManager.fail();
+        }
+      })
+      .onTouchesCancelled((_e, stateManager) => {
+        if (!started.value) {
+          decided.value = true;
+          stateManager.fail();
+        }
+      })
+      .onBegin(() => {
+        started.value = false;
+        runOnJS(prepare)();
+      })
+      .onStart(() => {
+        cancelAnimation(tx);
+        started.value = true;
+        startTx.value = tx.value;
+        const alreadyArmed = releaseWouldAct(tx.value, config, side);
+        armed.value = alreadyArmed;
+        armedSide.value = alreadyArmed ? (tx.value > 0 ? 1 : -1) : 0;
+        runOnJS(begin)();
+      })
+      .onUpdate((e) => {
+        const travel = panTravel(e.absoluteX, claimX.value, hasClaimX.value, e.translationX);
+        const next = dragOffset({ dx: travel, dy: e.translationY, vx: 0 }, config, side, startTx.value);
+        tx.value = next;
+        if ((armedSide.value === 1 && next <= 0) || (armedSide.value === -1 && next >= 0)) {
+          armed.value = false;
+          armedSide.value = 0;
+          cancelAnimation(armedProgress);
+          armedProgress.value = 0;
+        }
+        const nowArmed = nextArmedState(next, armed.value, config, side);
+        if (armChange(armed.value, nowArmed)) {
+          armed.value = nowArmed;
+          if (nowArmed) armedSide.value = next > 0 ? 1 : -1;
+          runOnJS(haptic)('selection');
+          armedProgress.value = withSpring(nowArmed ? 1 : 0, ARM_POP);
+        }
+      })
+      .onEnd((e, success) => {
+        const vx = e.velocityX / 1000;
+        if (!success) {
+          springBack(0, 0);
+          runOnJS(setOpen)(null);
+          return;
+        }
+        const outcome = resolveRelease({ dx: tx.value - restingOffset(side), dy: e.translationY, vx }, config, side, armed.value);
+        const tick = releaseHaptic(outcome, armed.value);
+        if (tick) runOnJS(haptic)(tick);
+        if (outcome.kind === 'fire') {
+          const action = outcome.action;
+          armed.value = true;
+          armedSide.value = outcome.direction;
+          armedProgress.value = withSpring(1, ARM_POP);
+          if (exitsRow(action)) {
+            const toValue = outcome.direction * rowWidth.value;
+            const plan = flyPlan(toValue - tx.value, vx);
+            const slope = plan.startSlope;
+            tx.value = withTiming(toValue, {
+              duration: plan.duration,
+              easing: (u: number) => {
+                'worklet';
+                return flyProgress(slope, u);
+              },
+            }, (finished) => {
+              if (finished) runOnJS(afterFly)(action);
+            });
+            runOnJS(startLeaving)();
+          } else {
+            springBack(0, vx);
+            runOnJS(fireInPlace)(action);
           }
-        },
-        onPanResponderTerminate: () => {
-          dragging.current = false;
-          if (latest.current.mode === 'reveal') close();
-          else settle();
-          claimed.current = false;
-        },
-        onPanResponderTerminationRequest: () => !claimed.current,
-      }),
-    [],
+        } else if (outcome.kind === 'open') {
+          springBack(outcome.side === 'right' ? REVEAL_WIDTH : -REVEAL_WIDTH, vx);
+          runOnJS(setOpen)(outcome.side);
+        } else {
+          springBack(0, vx);
+          runOnJS(setOpen)(null);
+        }
+      })
+      .onFinalize(() => {
+        hasClaimX.value = false;
+        decided.value = false;
+        runOnJS(endDrag)();
+        runOnJS(releaseScroll)();
+        if (!started.value) runOnJS(unmountBandsAtRest)();
+      });
+    return scrollGestures.length > 0 ? gesture.blocksExternalGesture(...scrollGestures) : gesture;
+  }, [
+    leftAction, rightAction, mode, openSide, leaving, scrollGestures, tx, armed, armedProgress, armedSide,
+    startTx, downX, downY, claimX, hasClaimX, decided, started, rowWidth,
+    prepare, begin, endDrag, setOpen, startLeaving, afterFly, fireInPlace, releaseScroll, unmountBandsAtRest,
+  ]);
+
+  const contentStyle = useAnimatedStyle(() => ({ transform: [{ translateX: tx.value }] }));
+  const leftBandStyle = useAnimatedStyle(() => ({
+    opacity: tx.value >= FILL_MIN_DP ? 1 : 0,
+  }));
+  const rightBandStyle = useAnimatedStyle(() => ({
+    opacity: tx.value <= -FILL_MIN_DP ? 1 : 0,
+  }));
+  const leftColors = bandColors(rightAction);
+  const rightColors = bandColors(leftAction);
+  const hasFill = mode !== 'reveal' && (leftAction !== 'none' || rightAction !== 'none');
+  const fillStyle = useAnimatedStyle(() => {
+    const toRight = tx.value > 0;
+    const progress = (toRight && armedSide.value === -1) || (!toRight && armedSide.value === 1) ? 0 : armedProgress.value;
+    const lit = Math.min(1, Math.max(0, progress / FILL_LIT_AT));
+    return {
+      opacity: Math.abs(tx.value) < FILL_MIN_DP ? 0 : 1,
+      backgroundColor: toRight
+        ? interpolateColor(lit, [0, 1], [leftColors.muted, leftColors.full])
+        : interpolateColor(lit, [0, 1], [rightColors.muted, rightColors.full]),
+    };
+  }, [leftColors.muted, leftColors.full, rightColors.muted, rightColors.full]);
+  const leftIconStyle = useAnimatedStyle(() =>
+    bandIconStyle(tx.value, armedSide.value === -1 ? 0 : armedProgress.value, 1, leftIconWidth.value),
+  );
+  const rightIconStyle = useAnimatedStyle(() =>
+    bandIconStyle(tx.value, armedSide.value === 1 ? 0 : armedProgress.value, -1, rightIconWidth.value),
   );
 
   const onLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
-    widthRef.current = e.nativeEvent.layout.width;
+    if (e.nativeEvent.layout.width > 0) rowWidth.value = e.nativeEvent.layout.width;
   };
 
   if (mode === 'reveal') {
-    // Reveal mode: bands sit at the row edges with a fixed REVEAL_WIDTH and
-    // are tap targets. The row slides over them; releasing past the activation
-    // threshold snaps the row to the open position so the band is fully
-    // visible and tappable.
     const renderRevealBand = (action: SwipeAction, side: 'left' | 'right') => {
       if (action === 'none') return null;
       const meta = ACTION_META[action];
@@ -305,63 +467,81 @@ export const SwipeableRow = React.memo(function SwipeableRow({
     };
 
     return (
-      <View style={styles.wrap} onLayout={onLayout} {...responder.panHandlers}>
-        {bandsMounted ? renderRevealBand(rightAction, 'left') : null}
-        {bandsMounted ? renderRevealBand(leftAction, 'right') : null}
-        <Animated.View style={[styles.content, { transform: [{ translateX: dx }] }]}>
-          {children}
-          {/* When an action is revealed, an overlay absorbs taps on the row so
-              a tap closes the swipe instead of opening the email. */}
-          {openSide ? (
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={close}
-            />
-          ) : null}
+      <GestureDetector gesture={pan}>
+        <Animated.View
+          style={styles.wrap}
+          onLayout={onLayout}
+          entering={appearing ? ROW_ENTER : undefined}
+          exiting={leaving ? ROW_EXIT : undefined}
+        >
+          {bandsMounted ? renderRevealBand(rightAction, 'left') : null}
+          {bandsMounted ? renderRevealBand(leftAction, 'right') : null}
+          <Animated.View style={[styles.content, contentStyle]}>
+            {children}
+            {openSide ? (
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => close()}
+              />
+            ) : null}
+          </Animated.View>
         </Animated.View>
-      </View>
+      </GestureDetector>
     );
   }
 
-  // Instant mode: bands fill the gap behind the row as it's dragged.
   const renderInstantBand = (action: SwipeAction, side: 'left' | 'right') => {
     if (action === 'none') return null;
-    const meta = ACTION_META[action];
     const Icon = actionIcon(action, context);
     const label = actionLabel(action, context, t);
-    const { iconScale } = bandAnimations[side];
     return (
-      <View
+      <Animated.View
         style={[
           styles.bandInstant,
-          { backgroundColor: meta.bg },
           side === 'left' ? { justifyContent: 'flex-start' } : { justifyContent: 'flex-end' },
         ]}
       >
-        <Animated.View style={[styles.bandInner, { transform: [{ scale: iconScale }] }]}>
+        <Animated.View
+          style={[styles.bandInner, side === 'left' ? leftIconStyle : rightIconStyle]}
+          onLayout={(e) => {
+            const width = e.nativeEvent.layout.width;
+            if (width > 0) {
+              if (side === 'left') leftIconWidth.value = width;
+              else rightIconWidth.value = width;
+            }
+          }}
+        >
           <Icon size={22} color="#fff" />
           <Text style={styles.bandLabel}>{label}</Text>
         </Animated.View>
-      </View>
+      </Animated.View>
     );
   };
 
   return (
-    <View style={styles.wrap} onLayout={onLayout} {...responder.panHandlers}>
-      {bandsMounted ? (
-        <Animated.View style={[StyleSheet.absoluteFill, { opacity: bandAnimations.left.opacity }]} pointerEvents="none">
-          {renderInstantBand(rightAction, 'left')}
+    <GestureDetector gesture={pan}>
+      <Animated.View
+        style={styles.wrap}
+        onLayout={onLayout}
+        entering={appearing ? ROW_ENTER : undefined}
+        exiting={leaving ? ROW_EXIT : undefined}
+      >
+        {hasFill ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, fillStyle]} /> : null}
+        {bandsMounted ? (
+          <Animated.View style={[StyleSheet.absoluteFill, leftBandStyle]} pointerEvents="none">
+            {renderInstantBand(rightAction, 'left')}
+          </Animated.View>
+        ) : null}
+        {bandsMounted ? (
+          <Animated.View style={[StyleSheet.absoluteFill, rightBandStyle]} pointerEvents="none">
+            {renderInstantBand(leftAction, 'right')}
+          </Animated.View>
+        ) : null}
+        <Animated.View style={[styles.content, contentStyle]}>
+          {children}
         </Animated.View>
-      ) : null}
-      {bandsMounted ? (
-        <Animated.View style={[StyleSheet.absoluteFill, { opacity: bandAnimations.right.opacity }]} pointerEvents="none">
-          {renderInstantBand(leftAction, 'right')}
-        </Animated.View>
-      ) : null}
-      <Animated.View style={[styles.content, { transform: [{ translateX: dx }] }]}>
-        {children}
       </Animated.View>
-    </View>
+    </GestureDetector>
   );
 }, sameRowProps);
 
@@ -373,7 +553,7 @@ function makeStyles(c: ThemePalette) {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 24,
+      paddingHorizontal: BAND_PAD,
     },
     bandReveal: {
       position: 'absolute',

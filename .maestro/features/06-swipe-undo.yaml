@@ -21,7 +21,8 @@ tags:
     duration: 400
 # The undo bar shows for 5 s; when it goes, the Compose button slides into
 # its place, and a late tap on UNDO opens the composer. So tap at once and
-# check the rest afterwards.
+# check the rest afterwards: on the CI simulator, waiting for the bar to
+# settle first took longer than those 5 s (each command reads the screen).
 - tapOn:
     text: "UNDO"
     waitToSettleTimeoutMs: 500

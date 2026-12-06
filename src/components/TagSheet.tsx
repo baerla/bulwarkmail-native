@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, ScrollView, Pressable, Modal, Animated, Easing,
 } from 'react-native';
 import { X, Check, Tag } from './icons';
+import { tagCheckedState, tagRowAccessibility } from '../lib/tag-row-a11y';
 import { spacing, radius, typography, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
 import { useSheetDrag } from '../lib/use-sheet-drag';
@@ -24,9 +25,13 @@ interface TagSheetProps {
   selectedEmails: Email[];
   /** Toggle a keyword token on/off across the whole selection. */
   onToggle: (token: string, on: boolean) => void;
+  /** Offer "New tag" (not in a group account: see NewTagRow). Default true. */
+  allowNewTag?: boolean;
+  /** The heading instead of "N emails selected" (the composer's Tags). */
+  title?: string;
 }
 
-export function TagSheet({ visible, onClose, keywords, selectedEmails, onToggle }: TagSheetProps) {
+export function TagSheet({ visible, onClose, keywords, selectedEmails, onToggle, allowNewTag = true, title }: TagSheetProps) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
@@ -98,7 +103,7 @@ export function TagSheet({ visible, onClose, keywords, selectedEmails, onToggle 
             <Text style={styles.title}>
               {/* Not context_menu.items_selected: "{count} emails selected" has no
                   singular, and the sheet opens for one email too. */}
-              {t('context_menu.emails_selected', '{count, plural, one {# email selected} other {# emails selected}}', { count: selectedEmails.length })}
+              {title ?? t('context_menu.emails_selected', '{count, plural, one {# email selected} other {# emails selected}}', { count: selectedEmails.length })}
             </Text>
             <Pressable onPress={onClose} hitSlop={10} style={styles.close}
               accessibilityRole="button"
@@ -120,6 +125,7 @@ export function TagSheet({ visible, onClose, keywords, selectedEmails, onToggle 
                 <Pressable
                   key={kw.id}
                   onPress={() => onToggle(token, !applied)}
+                  {...tagRowAccessibility(tagCheckedState(selectedEmails, token))}
                   style={({ pressed }) => [styles.row, tagRowIndent(kw.depth), pressed && styles.rowPressed]}
                 >
                   <Tag size={16} color={dot} fill={dot} />
@@ -136,6 +142,7 @@ export function TagSheet({ visible, onClose, keywords, selectedEmails, onToggle 
               <Pressable
                 key={`unknown:${id}`}
                 onPress={() => onToggle(token, !applied)}
+                {...tagRowAccessibility(tagCheckedState(selectedEmails, token))}
                 style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
               >
                 <Tag size={16} color={c.tags.gray.dot} fill={c.tags.gray.dot} />
@@ -145,7 +152,7 @@ export function TagSheet({ visible, onClose, keywords, selectedEmails, onToggle 
               </Pressable>
             );
           })}
-          <NewTagRow keywords={keywords} onCreated={(token) => onToggle(token, true)} />
+          {allowNewTag && <NewTagRow keywords={keywords} onCreated={(token) => onToggle(token, true)} />}
         </ScrollView>
       </Animated.View>
     </Modal>

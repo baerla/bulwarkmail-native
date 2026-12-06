@@ -2,9 +2,10 @@
  * Live calendar checks against a real Stalwart server.
  *
  * Opt-in like live-stalwart.test.ts: skipped unless `BULWARK_LIVE_JMAP` and
- * `BULWARK_LIVE_PASS` are set. `BULWARK_LIVE_USER2` (same password) is the
- * attendee of the invitations and the account that shares a calendar and a
- * mail folder with the first one; without it those checks are skipped.
+ * `BULWARK_LIVE_PASS` are set. `BULWARK_LIVE_USER2` (password
+ * `BULWARK_LIVE_PASS2`, else the first one) is the attendee of the
+ * invitations and the account that shares a calendar and a mail folder with
+ * the first one; without it those checks are skipped.
  *
  *   BULWARK_LIVE_JMAP=http://10.10.10.62:8120 \
  *   BULWARK_LIVE_USER=e2e-tablet-light@example.org \
@@ -33,6 +34,7 @@ import {
   getCalendars,
   getEvents,
   queryEvents,
+  updateEvent,
   isCalendarAccessDenied,
 } from '../calendar';
 import { searchCalendarEvents, useCalendarStore } from '../../stores/calendar-store';
@@ -45,11 +47,14 @@ import { getEventStartDate } from '../../lib/calendar-utils';
 import { alertsToReminders, calendarDefaultAlerts, defaultAlertIdPrefix, remindersToDefaultAlerts } from '../../lib/calendar-alerts';
 import { getEffectiveAlerts } from '../../lib/calendar-alert-scheduler';
 import { removeCancelledMeeting } from '../../lib/calendar-cancellation';
+import { taskChips } from '../../lib/calendar-tasks';
+import { descriptionAsText, descriptionFieldsToSave } from '../../lib/calendar-description';
 
 const SERVER = process.env.BULWARK_LIVE_JMAP;
 const USER = process.env.BULWARK_LIVE_USER ?? 'usera@example.org';
 const USER2 = process.env.BULWARK_LIVE_USER2;
 const PASS = process.env.BULWARK_LIVE_PASS ?? '';
+const PASS2 = process.env.BULWARK_LIVE_PASS2 ?? PASS;
 const live = SERVER && PASS ? describe : describe.skip;
 const liveTwo = SERVER && PASS && USER2 ? describe : describe.skip;
 
@@ -215,7 +220,7 @@ live('live Stalwart calendar', () => {
     await connectSingleton();
     if (USER2) {
       other = new JMAPClient();
-      await other.connect(SERVER!, USER2, PASS);
+      await other.connect(SERVER!, USER2, PASS2);
     }
     calendarId = await ownCalendarId();
   }, 60_000);
@@ -1053,7 +1058,113 @@ live('live Stalwart calendar', () => {
     }, 90_000);
   });
 
+  describe('an HTML description', () => {
+    it('reads as text and an edit saves it as text/plain', async () => {
+      const created = await createEvent({
+        '@type': 'Event', title: `${RUN} html description`, start: '2027-10-04T10:00:00', duration: 'PT1H',
+        timeZone: 'Europe/Berlin',
+        description: '<p>Agenda</p><p>1. Budget<br>2. <b>Hiring</b></p>', descriptionContentType: 'text/html',
+      } as Partial<CalendarEvent>, calendarId);
+      const [stored] = await getEvents([created.id]);
+      expect(stored.descriptionContentType).toMatch(/^text\/html/);
+      const shown = descriptionAsText(stored);
+      expect(shown).not.toMatch(/<\/?[a-z]/i);
+      expect(shown).toContain('2. Hiring');
+
+      // Untouched, the editor leaves it as it was.
+      expect(descriptionFieldsToSave(stored, shown, true)).toEqual({});
+      await updateEvent(created.id, descriptionFieldsToSave(stored, `${shown}\n3. Rooms`, true));
+
+      const [back] = await getEvents([created.id]);
+      expect(back.descriptionContentType ?? 'text/plain').toMatch(/^text\/plain/);
+      expect(back.description).toBe(`${shown}\n3. Rooms`.trim());
+    }, 60_000);
+  });
+
   describe('tasks', () => {
+    // #1621: the tick completed the whole series.
+    it('ticks one occurrence of a weekly task and leaves the series open', async () => {
+      const [[, created]] = await raw(client, [['CalendarEvent/set', {
+        accountId: client.accountId,
+        create: { t: {
+          '@type': 'Task', title: `${RUN} weekly task`, calendarIds: { [calendarId]: true },
+          start: '2027-11-01T09:00:00', due: '2027-11-01T10:00:00', timeZone: 'Europe/Berlin',
+          recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly', count: 4 },
+        } },
+      }, '0']]);
+      expect(created.created?.t?.id, JSON.stringify(created.notCreated)).toBeTruthy();
+      useCalendarStore.getState().reset();
+      await useCalendarStore.getState().fetchCalendars();
+      await useCalendarStore.getState().fetchTasks();
+      const task = useCalendarStore.getState().tasks.find((x) => x.title === `${RUN} weekly task`)!;
+      expect(task.recurrenceRules?.[0]?.frequency).toBe('weekly');
+      const { events, targets } = taskChips([task], new Date('2027-11-01T00:00:00'), new Date('2027-11-30T00:00:00'));
+      expect(events.map((e) => e.start)).toEqual([
+        '2027-11-01T10:00:00', '2027-11-08T10:00:00', '2027-11-15T10:00:00', '2027-11-22T10:00:00',
+      ]);
+      const second = targets.get(events[1].id)!;
+
+      await useCalendarStore.getState().toggleTaskComplete(second.taskId, second.recurrenceId);
+
+      const [back] = await getEvents([task.originalId || task.id]);
+      expect(back.progress ?? 'needs-action').toBe('needs-action');
+      expect(back.due).toBe('2027-11-01T10:00:00');
+      expect(Object.entries(back.recurrenceOverrides ?? {}).map(([k, v]) => [k, (v as CalendarEvent).progress]))
+        .toEqual([['2027-11-08T10:00:00', 'completed']]);
+      const after = taskChips([back], new Date('2027-11-01T00:00:00'), new Date('2027-11-30T00:00:00'));
+      expect([...after.targets.values()].map((x) => x.completed)).toEqual([false, true, false, false]);
+    }, 60_000);
+
+    // 0.16 read an override of a floating all-day series back as the whole
+    // task: one tick left a nameless, completed task without dates or rule.
+    it('ticks one day of a daily all-day task and keeps its title, rule and dates', async () => {
+      const [[, created]] = await raw(client, [['CalendarEvent/set', {
+        accountId: client.accountId,
+        create: { t: {
+          '@type': 'Task', title: `${RUN} daily all-day task`, description: 'Balcony', calendarIds: { [calendarId]: true },
+          // A start too: 1.0 hands out no rule for a repeating task without one.
+          start: '2027-11-01T00:00:00', due: '2027-11-01T00:00:00', showWithoutTime: true,
+          recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },
+        } },
+      }, '0']]);
+      const id = created.created?.t?.id as string;
+      expect(id, JSON.stringify(created.notCreated)).toBeTruthy();
+      try {
+        useCalendarStore.getState().reset();
+        await useCalendarStore.getState().fetchCalendars();
+        await useCalendarStore.getState().fetchTasks();
+        const task = useCalendarStore.getState().tasks.find((x) => x.title === `${RUN} daily all-day task`)!;
+        expect(task.recurrenceRules?.[0]?.frequency).toBe('daily');
+        const range = [new Date('2027-11-01T00:00:00'), new Date('2027-11-04T00:00:00')] as const;
+        const { events, targets } = taskChips([task], ...range);
+        expect(events.map((e) => e.start.slice(0, 10))).toEqual(['2027-11-01', '2027-11-02', '2027-11-03', '2027-11-04']);
+
+        const second = targets.get(events[1].id)!;
+        await useCalendarStore.getState().toggleTaskComplete(second.taskId, second.recurrenceId);
+
+        const [back] = await getEvents([id]);
+        expect(back).toMatchObject({ title: `${RUN} daily all-day task`, description: 'Balcony', showWithoutTime: true });
+        expect(back.due?.slice(0, 10)).toBe('2027-11-01');
+        expect(back.start?.slice(0, 10)).toBe('2027-11-01');
+        expect(back.recurrenceRules?.[0]?.frequency).toBe('daily');
+        expect(back.progress ?? 'needs-action').toBe('needs-action');
+        const ticked = taskChips([back], ...range);
+        expect([...ticked.targets.values()].map((x) => x.completed)).toEqual([false, true, false, false]);
+
+        // A second day, now through a patch path into the overrides.
+        useCalendarStore.setState({ tasks: [{ ...back, id: task.id, originalId: task.originalId, accountId: task.accountId }] });
+        const fourth = ticked.targets.get(ticked.events[3].id)!;
+        await useCalendarStore.getState().toggleTaskComplete(fourth.taskId, fourth.recurrenceId);
+        const [again] = await getEvents([id]);
+        expect(again).toMatchObject({ title: `${RUN} daily all-day task`, showWithoutTime: true });
+        expect(again.recurrenceRules?.[0]?.frequency).toBe('daily');
+        expect([...taskChips([again], ...range).targets.values()].map((x) => x.completed)).toEqual([false, true, false, true]);
+      } finally {
+        // By id: a task that lost its title escapes the run's clean-up.
+        await raw(client, [['CalendarEvent/set', { accountId: client.accountId, destroy: [id] }, 'd']]);
+      }
+    }, 60_000);
+
     it('lists the account\'s own tasks and none of another account\'s', async () => {
       const [[, created]] = await raw(client, [['CalendarEvent/set', {
         accountId: client.accountId,
@@ -1077,7 +1188,7 @@ live('live Stalwart calendar', () => {
       // The first account's task load is still waiting for its tasks when
       // the client switches to the second account and loads that one's.
       const second = new JMAPClient();
-      await second.connect(SERVER!, USER2, PASS);
+      await second.connect(SERVER!, USER2, PASS2);
       const jmap = await singleton();
       const request = jmap.request.bind(jmap);
       let switched = false;
@@ -1111,9 +1222,12 @@ live('live Stalwart calendar', () => {
 
         // Untouched by the first account's load, which reads its task ids in
         // the second account by then: the e2e accounts repeat each other's
-        // ids, so what that finds can even look right.
+        // ids, so what that finds can even look right. The first account's
+        // task may still show as a shared one, when it shares its calendar
+        // with the second (the test servers' seed does), but never as the
+        // second account's own.
         expect(useCalendarStore.getState().tasks).toBe(loaded);
-        expect(loaded.map((t) => t.title)).not.toContain(`${RUN} task`);
+        expect(loaded.filter((t) => !t.accountId || t.accountId === second.accountId).map((t) => t.title)).not.toContain(`${RUN} task`);
       } finally {
         release();
         spy.mockRestore();

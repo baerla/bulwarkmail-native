@@ -76,7 +76,7 @@ describe('settings search index (English catalog)', () => {
   // Panes whose sub-result labels must be the keys the pane renders, so a
   // result never points at a setting the phone does not have. Panes that
   // still render literal English are left out.
-  const PANE_FILES: Partial<Record<SettingsTabId, string>> = {
+  const PANE_FILES: Partial<Record<SettingsTabId, string | string[]>> = {
     account: 'AccountSettings.tsx',
     language: 'LanguageSettings.tsx',
     notifications: 'NotificationSettings.tsx',
@@ -92,7 +92,7 @@ describe('settings search index (English catalog)', () => {
     folders: 'FolderSettings.tsx',
     keywords: 'KeywordSettings.tsx',
     downloads: 'DownloadsSettings.tsx',
-    security: 'AccountSecuritySettings.tsx',
+    security: ['AccountSecuritySettings.tsx', 'MaskedAddressesSection.tsx'],
     calendar: 'CalendarSettings.tsx',
     contacts: 'ContactsSettings.tsx',
     files: 'FilesSettings.tsx',
@@ -105,9 +105,12 @@ describe('settings search index (English catalog)', () => {
     recovery: 'RecoverDeletedSettings.tsx',
   };
 
-  for (const [tab, file] of Object.entries(PANE_FILES) as [SettingsTabId, string][]) {
-    it(`${tab}: every result is a setting ${file} renders`, () => {
-      const source = readFileSync(join(__dirname, '..', '..', 'components', 'settings', file), 'utf8');
+  for (const [tab, files] of Object.entries(PANE_FILES) as [SettingsTabId, string | string[]][]) {
+    const list = Array.isArray(files) ? files : [files];
+    it(`${tab}: every result is a setting ${list.join(' or ')} renders`, () => {
+      const source = list
+        .map((file) => readFileSync(join(__dirname, '..', '..', 'components', 'settings', file), 'utf8'))
+        .join('\n');
       const notRendered = collectTabKeys(en, tab).subResults
         .map((r) => r.label)
         .filter((key) => !source.includes(`'${key}'`));
@@ -115,17 +118,40 @@ describe('settings search index (English catalog)', () => {
     });
   }
 
+  // The emulator walkthrough: these three found nothing, and "out of office"
+  // listed the filters page's banner as if it were a setting.
+  it('finds Search in, Compact shared mailboxes and Timed events in month view', () => {
+    const index = buildSettingsSearchIndex(en, tEn);
+    const q = (tab: SettingsTabId, text: string) =>
+      subResultsForQuery(index, tab, normalizeSettingsQuery(text)).map((r) => r.label);
+    expect(q('reading', 'search in')).toContain('Search in');
+    expect(q('layout', 'compact')).toContain('Compact shared mailboxes');
+    expect(q('calendar', 'timed')).toContain('Timed events in month view');
+    expect(labelsFor('filters')).not.toContain('Out of office is on');
+    expect(q('filters', 'out of office')).toEqual([]);
+  });
+
   it('lists settings where the native app shows them', () => {
     // Text size moved to Accessibility (webmail 1.19), with the presets.
     expect(labelsFor('accessibility')).toContain('Text size');
     expect(labelsFor('accessibility')).toContain('Low vision');
     expect(labelsFor('appearance')).not.toContain('Font Size');
     expect(labelsFor('layout')).toContain('Message list order');
+    expect(labelsFor('layout')).toContain('Reading pane');
     expect(labelsFor('notifications')).toContain('Parse email invitations');
     expect(labelsFor('calendar')).toContain('Show week numbers');
     expect(labelsFor('reading')).toContain('Clear search when switching folders');
     expect(labelsFor('composing')).toContain('Quick reply');
     expect(labelsFor('notifications')).toContain('Unread count on app icon');
+    expect(labelsFor('security')).toContain('Masked addresses');
+    expect(labelsFor('security')).toContain('Incoming mail (IMAP)');
+    expect(labelsFor('contacts')).toContain('Show the directory');
+    expect(labelsFor('composing')).toContain('Signature on new mail');
+    expect(labelsFor('composing')).toContain('Signature on replies & forwards');
+    // A section title takes the section's intro, not its "Description" field label.
+    const index = buildSettingsSearchIndex(en, tEn);
+    expect(subResultsForQuery(index, 'security', 'masked')[0]?.description)
+      .toBe(tEn('settings.security.masked_addresses.intro'));
     // Webmail-only settings are not offered.
     expect(labelsFor('calendar')).not.toContain('Free scrolling');
     expect(labelsFor('notifications')).not.toContain('Notification sound');
@@ -186,7 +212,7 @@ describe('matching', () => {
 
   it('returns the matching settings of a pane, by label or description', () => {
     expect(subResultsForQuery(index, 'accessibility', 'text size')).toEqual([
-      { label: 'Text size', description: "Scales the app's text on top of your phone's text size. 100% is your phone's size." },
+      { label: 'Text size', description: "Scales the app's text on top of your device's text size. 100% is your device's size." },
     ]);
     expect(subResultsForQuery(index, 'accessibility', 'archived').map((r) => r.label)).toEqual(['Confirm before archiving']);
     expect(subResultsForQuery(index, 'accessibility', '')).toEqual([]);

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Keyboard } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, Keyboard, Dimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useHeaderBesideWindowControls } from '../lib/window-controls';
+import { useKeyboardObstruction } from '../lib/use-keyboard-obstruction';
 import { useLayout } from '../lib/use-layout';
 import { confirmSignOut } from '../lib/sign-out-confirm';
 import {
@@ -8,7 +10,7 @@ import {
   Palette, User, Shield, UserPen, Palmtree, Calendar,
   Filter, FileText, FolderOpen, Tags, HardDrive,
   BookUser, PanelLeftClose, Bell, RefreshCw,
-  LayoutGrid, BookOpen, PenLine, EyeOff, Languages, Info, Download,
+  LayoutGrid, BookOpen, PenLine, EyeOff, Languages, Info, Download, KeyRound,
   Database, Bug, Scale, Users, RotateCcw,
   type AppIcon,
 } from '../components/icons';
@@ -38,6 +40,7 @@ import { FilterSettings } from '../components/settings/FilterSettings';
 import { TemplateSettings } from '../components/settings/TemplateSettings';
 import { KeywordSettings } from '../components/settings/KeywordSettings';
 import { AccountSecuritySettings } from '../components/settings/AccountSecuritySettings';
+import { EncryptionSettings } from '../components/settings/EncryptionSettings';
 import { SidebarAppsSettings } from '../components/settings/SidebarAppsSettings';
 import { ThemesSettings } from '../components/settings/ThemesSettings';
 import { ContentSendersSettings } from '../components/settings/ContentSendersSettings';
@@ -70,10 +73,16 @@ import {
   type SettingsTabId, type SubResult,
 } from '../lib/settings-search';
 import { SearchHighlightContext, type SearchHighlight } from '../components/settings/search-highlight';
+import {
+  SettingsKeyboardContext, revealScrollY, settingsPagePaddingBottom, visibleHeightAboveKeyboard, type ViewInstance,
+} from '../components/settings/keyboard-reveal';
 import { BUILTIN_THEMES } from '../theme/builtin-themes';
 import { getDictionary } from '../i18n';
+import { OrgAnnouncementBanner } from '../components/OrgAnnouncementBanner';
 
 type Tab = SettingsTabId;
+
+const DETAIL_PADDING_BOTTOM = 40;
 
 type TabGroup = 'general' | 'appearance' | 'mail' | 'privacy' | 'apps' | 'advanced';
 
@@ -94,7 +103,7 @@ const GROUP_LABELS: Record<TabGroup, string> = {
   general: 'General',
   appearance: 'Appearance',
   mail: 'Mail',
-  privacy: 'Privacy & Security',
+  privacy: 'Privacy & security',
   apps: 'Apps',
   advanced: 'Advanced',
 };
@@ -105,7 +114,7 @@ const TABS: TabDef[] = [
   // General
   { id: 'account',         label: 'Account',            icon: User,           group: 'general',    implemented: true  },
   { id: 'sharing',         label: 'Sharing',            icon: Users,          group: 'general',    implemented: true  },
-  { id: 'language',        label: 'Language',           icon: Languages,      group: 'general',    implemented: true  },
+  { id: 'language',        label: 'Language, region & time', icon: Languages,      group: 'general',    implemented: true  },
   { id: 'notifications',   label: 'Notifications',      icon: Bell,           group: 'general',    implemented: true  },
   { id: 'accessibility',   label: 'Accessibility',      icon: Accessibility,  group: 'general',    implemented: true  },
 
@@ -117,32 +126,33 @@ const TABS: TabDef[] = [
   { id: 'reading',         label: 'Reading',            icon: BookOpen,       group: 'mail',       implemented: true  },
   { id: 'composing',       label: 'Composing',          icon: PenLine,        group: 'mail',       implemented: true  },
   { id: 'identities',      label: 'Identities',         icon: UserPen,        group: 'mail',       implemented: true  },
-  { id: 'vacation',        label: 'Vacation Responder', icon: Palmtree,       group: 'mail',       implemented: true  },
-  { id: 'filters',         label: 'Filters & Rules',    icon: Filter,         group: 'mail',       implemented: true  },
+  { id: 'vacation',        label: 'Out of office',      icon: Palmtree,       group: 'mail',       implemented: true  },
+  { id: 'filters',         label: 'Filters',            icon: Filter,         group: 'mail',       implemented: true  },
   { id: 'recovery',        label: 'Recover deleted items', icon: RotateCcw,   group: 'mail',       implemented: true  },
   { id: 'templates',       label: 'Templates',          icon: FileText,       group: 'mail',       implemented: true  },
   { id: 'folders',         label: 'Folders',            icon: FolderOpen,     group: 'mail',       implemented: true  },
-  { id: 'keywords',        label: 'Keywords & Labels',  icon: Tags,           group: 'mail',       implemented: true  },
+  { id: 'keywords',        label: 'Tags',               icon: Tags,           group: 'mail',       implemented: true  },
   { id: 'downloads',       label: 'Downloads',          icon: Download,       group: 'mail',       implemented: true  },
 
   // Privacy & Security
   { id: 'security',        label: 'Security',           icon: Shield,         group: 'privacy',    implemented: true  },
-  { id: 'content_senders', label: 'Content & Senders',  icon: EyeOff,         group: 'privacy',    implemented: true  },
+  { id: 'content_senders', label: 'Content & senders',  icon: EyeOff,         group: 'privacy',    implemented: true  },
+  // PGP and S/MIME keys (#58); the webmail has them in its plugins' settings.
+  { id: 'encryption',      label: 'Encryption',         icon: KeyRound,       group: 'privacy',    implemented: true  },
 
   // Apps
   { id: 'calendar',        label: 'Calendar',           icon: Calendar,       group: 'apps',       implemented: true  },
   { id: 'contacts',        label: 'Contacts',           icon: BookUser,       group: 'apps',       implemented: true  },
   { id: 'files',           label: 'Files',              icon: HardDrive,      group: 'apps',       implemented: true  },
-  { id: 'sidebar_apps',    label: 'Sidebar Apps',       icon: PanelLeftClose, group: 'apps',       implemented: true  },
+  { id: 'sidebar_apps',    label: 'Sidebar apps',       icon: PanelLeftClose, group: 'apps',       implemented: true  },
 
-  // Advanced. S/MIME and plugins come from webmail plugins, so the app has
-  // no page for them.
+  // Advanced. Plugins come from the webmail, so the app has no page for them.
   { id: 'themes',          label: 'Themes',             icon: Palette,        group: 'advanced',   implemented: true  },
   { id: 'about_data',      label: 'Storage & backup',   icon: Database,       group: 'advanced',   implemented: true  },
   { id: 'updates',         label: 'Updates',            icon: RefreshCw,      group: 'advanced',   implemented: true  },
   { id: 'about',           label: 'About',              icon: Info,           group: 'advanced',   implemented: true  },
   { id: 'debug',           label: 'Troubleshooting',    icon: Bug,            group: 'advanced',   implemented: true, hidden: true, parent: 'about_data' },
-  { id: 'licences',        label: 'Open-source licences', icon: Scale,        group: 'advanced',   implemented: true, hidden: true, parent: 'about' },
+  { id: 'licences',        label: 'Open-source licenses', icon: Scale,        group: 'advanced',   implemented: true, hidden: true, parent: 'about' },
   { id: 'privacy',         label: 'Privacy',            icon: Shield,         group: 'advanced',   implemented: true, hidden: true, parent: 'about' },
 ];
 
@@ -155,6 +165,7 @@ const TAB_LABEL_KEYS: Partial<Record<Tab, string>> = {
   privacy: 'settings.about.privacy',
   sharing: 'delegates.tab',
   recovery: 'recover_deleted.tab',
+  encryption: 'encryption.tab',
 };
 const tabLabelKey = (id: Tab) => TAB_LABEL_KEYS[id] ?? `settings.tabs.${id}`;
 
@@ -178,6 +189,7 @@ const TAB_COMPONENTS: Partial<Record<Tab, React.ComponentType<any>>> = {
   recovery: RecoverDeletedSettings,
   security: AccountSecuritySettings,
   content_senders: ContentSendersSettings,
+  encryption: EncryptionSettings,
   calendar: CalendarSettings,
   contacts: ContactsSettings,
   files: FilesSettings,
@@ -212,6 +224,7 @@ interface SettingsScreenProps {
 }
 
 export default function SettingsScreen({ onLogout, onBack, onTabSelect }: SettingsScreenProps) {
+  const besideControls = useHeaderBesideWindowControls();
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const [selectedTab, setSelectedTab] = useState<Tab | null>(null);
@@ -387,6 +400,46 @@ export default function SettingsScreen({ onLogout, onBack, onTabSelect }: Settin
     }
     setPendingHighlight(null);
   }, []);
+  // The window does not shrink for the keyboard (Android edge to edge, iOS):
+  // the page pads its end by the keyboard and scrolls the form being typed
+  // in above it (Settings > Tags > Add tag sat under the keyboard).
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardObstruction(insets.bottom);
+  const keyboardRef = React.useRef(keyboard);
+  keyboardRef.current = keyboard;
+  const paneScrollY = React.useRef(0);
+  const revealForm = React.useRef<ViewInstance | null>(null);
+  const revealFocused = React.useCallback(() => {
+    if (keyboardRef.current <= 0) return;
+    const scroll = paneScrollRef.current;
+    const viewport = scroll?.getNativeScrollRef();
+    const target = revealForm.current ?? (TextInput.State.currentlyFocusedInput() as unknown as ViewInstance | null);
+    if (!scroll || !viewport || !target) return;
+    viewport.measureInWindow((_vx, viewportTop, _vw, viewportHeight) => {
+      target.measureInWindow((_x, top, _w, height) => {
+        const keyboardTop = Dimensions.get('screen').height - keyboardRef.current;
+        const visible = visibleHeightAboveKeyboard(viewportTop, viewportHeight, keyboardTop);
+        // Window coordinates turned into the page's own.
+        const formTop = top - viewportTop + paneScrollY.current;
+        const y = revealScrollY(paneScrollY.current, formTop, formTop + height, visible);
+        if (y !== null) scroll.scrollTo({ y, animated: true });
+      });
+    });
+  }, []);
+  const revealOnKeyboard = React.useCallback((form: ViewInstance | null) => {
+    revealForm.current = form;
+    revealFocused();
+  }, [revealFocused]);
+  useEffect(() => {
+    if (keyboard <= 0) {
+      revealForm.current = null;
+      return undefined;
+    }
+    // After the keyboard padding is laid out, so the page can scroll that far.
+    const frame = requestAnimationFrame(revealFocused);
+    return () => cancelAnimationFrame(frame);
+  }, [keyboard, revealFocused]);
+
   const searchHighlight = React.useMemo<SearchHighlight | null>(
     () => (pendingHighlight && pendingHighlight.tab === selectedTab
       ? { label: pendingHighlight.label, reveal: revealHighlight }
@@ -436,7 +489,7 @@ export default function SettingsScreen({ onLogout, onBack, onTabSelect }: Settin
 
     return (
       <SafeAreaView style={styles.container} edges={isSplit ? ['top', 'right'] : ['top', 'left', 'right']}>
-        <View style={[styles.header, (!isSplit || tabDef.parent) && styles.headerWithBack]}>
+        <View style={besideControls([styles.header, (!isSplit || tabDef.parent) && styles.headerWithBack])}>
           {(!isSplit || tabDef.parent) && (
             <Pressable
               onPress={closePane}
@@ -452,8 +505,17 @@ export default function SettingsScreen({ onLogout, onBack, onTabSelect }: Settin
 
         {/* Keyed per page: React would otherwise reuse the list's ScrollView
             and open the page at the list's scroll offset. */}
-        <ScrollView key={`page-${selectedTab}`} ref={paneScrollRef} style={styles.scrollArea} contentContainerStyle={styles.detailContent}>
+        <ScrollView
+          key={`page-${selectedTab}`}
+          ref={paneScrollRef}
+          style={styles.scrollArea}
+          contentContainerStyle={[styles.detailContent, { paddingBottom: settingsPagePaddingBottom(DETAIL_PADDING_BOTTOM, keyboard) }]}
+          keyboardShouldPersistTaps="handled"
+          onScroll={(e) => { paneScrollY.current = e.nativeEvent.contentOffset.y; }}
+          scrollEventThrottle={64}
+        >
           <View ref={paneContentRef}>
+            <SettingsKeyboardContext.Provider value={revealOnKeyboard}>
             <SearchHighlightContext.Provider value={searchHighlight}>
               {scopeBanner}
               {selectedTab === 'filters' ? (
@@ -466,6 +528,7 @@ export default function SettingsScreen({ onLogout, onBack, onTabSelect }: Settin
                 <StorageSettings onOpenTroubleshooting={() => openPage('debug')} />
               ) : Component ? <Component /> : null}
             </SearchHighlightContext.Provider>
+            </SettingsKeyboardContext.Provider>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -479,7 +542,7 @@ export default function SettingsScreen({ onLogout, onBack, onTabSelect }: Settin
     <SafeAreaView style={styles.container} edges={isSplit ? ['top', 'left'] : ['top', 'left', 'right']}>
       {/* Settings is a tab root, so the back button is only rendered when a
           parent passes onBack (it'd otherwise lead nowhere). */}
-      <View style={[styles.header, onBack && styles.headerWithBack]}>
+      <View style={besideControls([styles.header, onBack && styles.headerWithBack])}>
         {onBack && (
           <Pressable
             onPress={onBack}
@@ -492,6 +555,7 @@ export default function SettingsScreen({ onLogout, onBack, onTabSelect }: Settin
         )}
         <Text style={styles.headerTitle} accessibilityRole="header">{t('settings.title', 'Settings')}</Text>
       </View>
+      <OrgAnnouncementBanner />
 
       <ScrollView
         key="list"
@@ -658,7 +722,7 @@ function makeStyles(c: ThemePalette) {
     scrollContent: { paddingTop: spacing.md, paddingBottom: 40 },
     // A page keeps form width on a wide pane: labels and their controls
     // 700 dp apart are hard to read across.
-    detailContent: { padding: spacing.lg, paddingBottom: 40, width: '100%', maxWidth: 720, alignSelf: 'center' },
+    detailContent: { padding: spacing.lg, paddingBottom: DETAIL_PADDING_BOTTOM, width: '100%', maxWidth: 720, alignSelf: 'center' },
 
     accountCard: {
       flexDirection: 'row',

@@ -128,16 +128,17 @@ describe('useModalKeyboardPadding', () => {
 const SRC = path.resolve(__dirname, '../..');
 const WITH_INPUTS = [
   'components/Dialog.tsx',
+  'components/MoveSheet.tsx',
   'components/TagSheet.tsx',
   'components/TemplateSheet.tsx',
   'components/files/ShareSheet.tsx',
-  'components/filters/FilterRuleModal.tsx',
   'components/filters/SieveEditorSheet.tsx',
   'components/settings/ContentSendersSettings.tsx',
   'components/settings/DelegateDialog.tsx',
   'components/settings/FolderSettings.tsx',
   'components/settings/IdentitySettings.tsx',
   'components/settings/TemplateSettings.tsx',
+  'screens/EmailThreadScreen.tsx',
   'screens/FilesScreen.tsx',
 ];
 

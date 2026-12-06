@@ -5,13 +5,14 @@ import {
   Keyboard, Dimensions, Platform,
 } from 'react-native';
 import type { LayoutChangeEvent, NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useHeaderBesideWindowControls, useHeaderLeading } from '../lib/window-controls';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
   ArrowLeft, Star, Trash2, MoreVertical, Reply, ReplyAll, Forward,
   ChevronLeft, ChevronRight, Archive, Mail, MailOpen,
   FolderInput, ShieldAlert, ShieldCheck, X, Check,
-  Code, Download, Tag, Sun, Moon, FileInput, UserRoundPlus, Filter, FileText, Type,
+  Code, Download, Tag, Sun, Moon, FileInput, UserRoundPlus, Filter, FileText, Type, RotateCcw,
 } from '../components/icons';
 import { pickEmailBody } from '../lib/email-body';
 import { confirmMailRemoval } from '../lib/mail-removal-confirm';
@@ -36,7 +37,10 @@ import {
   REPLY_QUICK_ACTIONS,
   type QuickAction,
 } from '../stores/settings-store';
-import { usePolicyFeature } from '../stores/policy-store';
+import { usePolicyFeature, usePolicyStore } from '../stores/policy-store';
+import { isReportable, phishingReportSetup } from '../lib/phishing-report';
+import { reportEmailAsPhishing } from '../lib/phishing-report-flow';
+import { loadTrashOrigins, restoreTarget } from '../lib/trash-origin';
 import { bottomQuickActionsFor } from '../lib/swipe-actions';
 import { patchKeywordsForEmails } from '../api/email';
 import {
@@ -53,15 +57,22 @@ import {
   findArchiveMailbox, findTrashMailbox, mailboxAccountId, mailboxesOfAccount, mailboxOfEmail,
 } from '../lib/mailbox-tree';
 import { replyComposeParams } from '../lib/reply-compose';
+import { heldReplyDraftContext, prepareReplyDrafts, resumableReplyDraftIds } from '../lib/reply-draft-resume';
 import { singleLine } from '../lib/single-line';
 import { buildForwardAsAttachmentPayload } from '../lib/forward-as-attachment';
 import { viewerInstance, viewerPages, type ViewerInstance } from '../lib/viewer-pages';
 import { accountScopedId, quickReplyTarget } from '../lib/thread-utils';
 import { scheduledEmailIdsInThread } from '../api/thread-scheduled';
+import { useProtectedSubject } from '../components/email/use-secure-message';
 import type { Email, EmailAddress, Identity } from '../api/types';
 import type { RootStackParamList } from '../navigation/types';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
 import { useSheetInsets } from '../lib/use-layout';
+import { useSheetBottomInset } from '../lib/sheet-bottom-inset';
+import { Watermark } from '../components/Watermark';
+import { createPaneSwipeGuard } from '../lib/body-swipe';
+
+const TOOLBAR_ACTION_MIN = 48;
 
 type Props = NativeStackScreenProps<RootStackParamList, 'EmailThread'> & {
   /** Shown in a split view's detail pane: no back button. */
@@ -78,6 +89,9 @@ const REVEAL_WINDOW_MS = 2000;
 
 // How long the pages beside the one on screen wait for its body at most.
 const NEIGHBOUR_FALLBACK_MS = 1500;
+
+// How long a widget's Reply waits for the saved reply to be read at most.
+const REPLY_DRAFT_WAIT_MS = 500;
 
 // Actions finish after the viewer may already have gone back, so a failure is
 // reported as a toast instead of vanishing with the promise (webmail
@@ -100,6 +114,8 @@ export default function EmailThreadScreen(props: Props) {
 }
 
 function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Props) {
+  const besideControls = useHeaderBesideWindowControls();
+  const headerLeading = useHeaderLeading();
   const c = useColors();
   const scaledType = useTypography();
   const styles = React.useMemo(() => makeStyles(c, scaledType), [c, scaledType]);
@@ -492,9 +508,22 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     [scopedMailboxes, email, currentMailboxId],
   );
   const isInTrash = !!(trashMailbox && sourceMailbox?.id === trashMailbox.id);
-  const canArchive = archiveEnabled && !!archiveMailbox && sourceMailbox?.id !== archiveMailbox.id;
+  // Restore: back where this device saw it come from, else the Inbox (webmail e8d8486b8).
+  React.useEffect(() => { void loadTrashOrigins(); }, []);
+  const restoreTo = isInTrash && email && trashMailbox ? restoreTarget(email.id, trashMailbox.id, scopedMailboxes) : undefined;
+  // Without an Archive folder the store makes one (webmail #1176).
+  const canArchive = archiveEnabled && (!archiveMailbox || sourceMailbox?.id !== archiveMailbox.id);
   // Not spam files back into the Inbox, so it needs one.
   const canToggleSpam = isInJunk ? !!inboxMailbox : !!junkMailbox;
+  // Report phishing, when the organisation set a report address (webmail
+  // 50f95f446): not for the user's own mail or a message reported already.
+  const policy = usePolicyStore((s) => s.effective);
+  const phishingSetup = React.useMemo(() => phishingReportSetup(policy), [policy]);
+  const canReportPhishing = !!phishingSetup && !!email && isReportable(
+    email,
+    sourceMailbox?.role,
+    scopedMailboxes.filter((m) => email.mailboxIds?.[m.originalId ?? m.id]).map((m) => m.role),
+  );
 
   const onToggleKeyword = (token: string) => {
     if (!email) return;
@@ -608,6 +637,45 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     navigation.goBack();
   };
 
+  const onReportPhishing = () => {
+    if (!email || !phishingSetup || !canReportPhishing) return;
+    setMoreMenuOpen(false);
+    const setup = phishingSetup;
+    const target = email;
+    Alert.alert(
+      t('phishing_report.confirm_title', 'Report phishing?'),
+      t(
+        'phishing_report.confirm_message',
+        '{count, plural, one {The message goes to {address} and moves to Junk.} other {Each of the # messages goes to {address} as its own report and moves to Junk.}}',
+        { count: 1, address: setup.address },
+      ),
+      [
+        { text: t('phishing_report.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: t('phishing_report.confirm', 'Report'),
+          style: 'destructive',
+          onPress: () => {
+            reportEmailAsPhishing(target, ownerAccountId, setup, t)
+              .then((result) => {
+                if (result === 'notMoved') {
+                  toast.error(t(
+                    'phishing_report.not_moved',
+                    "{count, plural, one {Reported to {address}, but the message couldn't be moved to Junk.} other {Reported to {address}, but # messages couldn't be moved to Junk.}}",
+                    { count: 1, address: setup.address },
+                  ));
+                }
+              })
+              .catch((err) => toastFailure(
+                t('phishing_report.failed', "{count, plural, one {The message couldn't be reported.} other {# messages couldn't be reported.}}", { count: 1 }),
+                err,
+              ));
+            navigation.goBack();
+          },
+        },
+      ],
+    );
+  };
+
   const onMoveToMailbox = (toId: string) => {
     if (!email || !sourceMailbox || toId === sourceMailbox.id) return;
     setMoveMenuOpen(false);
@@ -617,22 +685,48 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     navigation.goBack();
   };
 
+  // The conversation's saved replies are read as the message opens (webmail
+  // compose-p2-6), and again when its drafts change (one saved or discarded
+  // meanwhile), so Reply finds them at hand instead of asking the server.
+  const replyThreadId = email?.threadId;
+  const replyDraftIds = replyThreadId
+    ? resumableReplyDraftIds(replyThreadId, ownerAccountId, scopedMailboxes).join(',')
+    : '';
+  React.useEffect(() => {
+    if (replyThreadId) void prepareReplyDrafts(replyThreadId, ownerAccountId, scopedMailboxes);
+  }, [replyThreadId, replyDraftIds, ownerAccountId, scopedMailboxes]);
+
   // Reply / forward the given message (a thread card's own, or the active one).
+  // A reply already saved as a draft opens again instead of a second one. Only
+  // what is held counts: Reply never waits for the network, and starts a new
+  // reply while the saved one is still being read.
   const navigateCompose = React.useCallback((mode: 'reply' | 'replyAll' | 'forward', target?: Email, typed?: string) => {
     const source = target ?? email;
     if (!source) return;
+    if (mode !== 'forward' && !typed?.trim()) {
+      const draft = heldReplyDraftContext(mode, source, ownerAccountId, scopedMailboxes);
+      if (draft) {
+        navigation.navigate('Compose', { draft });
+        return;
+      }
+    }
     const params = replyComposeParams(mode, source, ownerAccountId, typed);
     if (params) navigation.navigate('Compose', params);
-  }, [email, navigation, ownerAccountId]);
+  }, [email, navigation, ownerAccountId, scopedMailboxes]);
 
   // Opened to reply (a widget's Reply): the composer follows as soon as the
   // message is here, once. If it never loads, the reader's error says why.
+  // The saved reply has only just started loading then, so it gets a moment.
   const replyPending = React.useRef(route.params.action === 'reply');
   React.useEffect(() => {
     if (!replyPending.current || email?.id !== route.params.emailId) return;
     replyPending.current = false;
-    navigateCompose('reply', email);
-  }, [email, route.params.emailId, navigateCompose]);
+    const prepared = email.threadId
+      ? prepareReplyDrafts(email.threadId, ownerAccountId, scopedMailboxes)
+      : Promise.resolve();
+    void Promise.race([prepared, new Promise((r) => setTimeout(r, REPLY_DRAFT_WAIT_MS))])
+      .then(() => navigateCompose('reply', email));
+  }, [email, route.params.emailId, navigateCompose, ownerAccountId, scopedMailboxes]);
 
   // Forward the raw message as a message/rfc822 attachment (webmail 1.8.1).
   const onForwardAsAttachment = () => {
@@ -735,8 +829,11 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   const kbObstruction = useKeyboardObstruction(insets.bottom);
 
   // Drop optional toolbar buttons on narrow screens.
-  const showMarkUnread = windowWidth >= 340;
-  const showArchive = windowWidth >= 400 && canArchive;
+  const toolbarWidth = windowWidth - headerLeading;
+  const toolbarFits = (optional: number) => headerLeading === 0
+    || spacing.sm * 2 + (embedded ? 0 : componentSizes.buttonLg) + (relocatedActions.length + 3 + optional) * TOOLBAR_ACTION_MIN <= toolbarWidth;
+  const showMarkUnread = toolbarWidth >= 340 && toolbarFits(1);
+  const showArchive = toolbarWidth >= 400 && canArchive && toolbarFits(showMarkUnread ? 2 : 1);
 
   // The active message read as plain text, and whether it has HTML to switch from.
   const activePlainView = email ? plainOverrides[email.id] ?? plainTextMode : false;
@@ -750,7 +847,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Toolbar */}
-      <View style={[styles.toolbar, embedded && styles.toolbarEmbedded]}>
+      <View style={besideControls([styles.toolbar, embedded && styles.toolbarEmbedded])}>
         {!embedded && (
           <Pressable
             onPress={() => navigation.goBack()}
@@ -835,6 +932,8 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
             keyExtractor={(item) => item.id}
             horizontal
             pagingEnabled
+            // Else the first tap on the quick reply's Send only closes the keyboard.
+            keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             initialScrollIndex={initialIndexRef.current}
             getItemLayout={(_, index) => ({ length: pageWidth, offset: pageWidth * index, index })}
@@ -931,6 +1030,8 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
         canMove={!!sourceMailbox}
         showSpam={canToggleSpam}
         isInJunk={isInJunk}
+        onReportPhishing={canReportPhishing ? onReportPhishing : undefined}
+        onRestore={restoreTo ? () => onMoveToMailbox(restoreTo) : undefined}
         canViewSource={!!email?.blobId}
         canExport={!!email?.blobId}
         canTag
@@ -1001,10 +1102,11 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
         keywords={keywordDefs}
         activeKeywords={email?.keywords ?? {}}
         onToggle={onToggleKeyword}
+        allowNewTag={!ownerAccountId}
       />
 
       <AddressActionSheet address={addressSheet} onClose={() => setAddressSheet(null)} />
-      <QuickRuleSheet visible={rulesOpen} email={email ?? null} mailboxes={scopedMailboxes} onClose={() => setRulesOpen(false)} />
+      <QuickRuleSheet visible={rulesOpen} email={email ?? null} mailboxes={scopedMailboxes} sourceMailboxId={sourceMailbox?.id ?? null} onClose={() => setRulesOpen(false)} />
     </SafeAreaView>
   );
 }
@@ -1067,6 +1169,8 @@ function EmailPane({
   const t = useLocaleStore((s) => s.t);
   // The quick reply box can be turned off (webmail #1370).
   const quickReplyEnabled = useSettingsStore((s) => s.quickReplyEnabled);
+  // An encrypted message whose sender obscured the subject (RFC 9788).
+  const protectedSubject = useProtectedSubject(email);
   // Freeze the pane's vertical scroll while a pinch is in flight so a two-
   // finger zoom can't fling the page.
   const [pinching, setPinching] = React.useState(false);
@@ -1154,6 +1258,17 @@ function EmailPane({
     if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
   }, []);
   React.useEffect(() => stopReveal, [stopReveal]);
+  // A flick the body reports while this pane was being dragged was a scroll:
+  // on iOS the drag moves the body under the finger, so the body can't tell
+  // the two apart itself (#185).
+  const [swipeGuard] = React.useState(createPaneSwipeGuard);
+  const onPaneDragBegin = React.useCallback(() => {
+    swipeGuard.noteDrag();
+    stopReveal();
+  }, [swipeGuard, stopReveal]);
+  const onBodySwipe = React.useCallback((dir: 'prev' | 'next', durationMs?: number) => {
+    if (swipeGuard.accept(durationMs)) onSwipe(dir);
+  }, [swipeGuard, onSwipe]);
   React.useEffect(() => {
     if (kbObstruction > 0 && isInputFocused.current) {
       setTimeout(() => {
@@ -1187,7 +1302,7 @@ function EmailPane({
     return <EmailPaneSkeleton styles={styles} />;
   }
 
-  const subject = singleLine(shown.subject) || t('email_viewer.no_subject', '(No Subject)');
+  const subject = singleLine(protectedSubject ?? shown.subject) || t('email_viewer.no_subject', '(No Subject)');
   const conversation = threading && threadId && threadIds && threadIds.length > 1
     ? threadIds.map((mid) => memberOf(threadId, mid)).filter((m): m is Email => !!m)
     : null;
@@ -1235,7 +1350,7 @@ function EmailPane({
       contentContainerStyle={[styles.paneContent, { paddingBottom: bottomPadding }]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      onScrollBeginDrag={stopReveal}
+      onScrollBeginDrag={onPaneDragBegin}
       onLayout={(e) => { viewportHeightRef.current = e.nativeEvent.layout.height; }}
       scrollEnabled={!pinching}
     >
@@ -1302,7 +1417,7 @@ function EmailPane({
               themeOverride={themeOverrides[m.id] ?? null}
               plainView={plainOverrides[m.id] ?? null}
               onShowFormatted={onShowFormatted}
-              onSwipe={onSwipe}
+              onSwipe={onBodySwipe}
               onZoomChange={onPaneZoom}
               onToggleStar={onToggleStar}
               onAddressPress={onAddressPress}
@@ -1333,6 +1448,7 @@ function EmailPane({
           />
         )}
       </View>
+      <Watermark />
     </ScrollView>
   );
 }
@@ -1399,6 +1515,10 @@ interface MoreMenuSheetProps {
   onMove: () => void;
   onTag: () => void;
   onToggleSpam: () => void;
+  /** Report phishing; absent while the organisation set no report address. */
+  onReportPhishing?: () => void;
+  /** Restore a message in Trash; absent elsewhere. */
+  onRestore?: () => void;
   onToggleTheme: () => void;
   onSenderActions: () => void;
   onForwardAsAttachment: () => void;
@@ -1411,7 +1531,7 @@ interface MoreMenuSheetProps {
 function MoreMenuSheet({
   visible, onClose, unread, canArchive, canMarkUnread, canMove, canTag,
   showSpam, isInJunk, canViewSource, canExport, renderDark, plainView, onTogglePlainView, hasSender,
-  onArchive, onToggleUnread, onMove, onTag, onToggleSpam, onToggleTheme, onSenderActions,
+  onArchive, onToggleUnread, onMove, onTag, onToggleSpam, onReportPhishing, onRestore, onToggleTheme, onSenderActions,
   onForwardAsAttachment, onRules, onViewSource, onExport,
 }: MoreMenuSheetProps) {
   const c = useColors();
@@ -1467,7 +1587,7 @@ function MoreMenuSheet({
             </Pressable>
           </View>
         </View>
-        <ScrollView style={styles.sheetScroll} bounces={false}>
+        <ScrollView style={styles.sheetScroll} bounces={false} keyboardShouldPersistTaps="handled">
           {canArchive && (
             <MoreMenuItem
               icon={<Archive size={18} color={c.textSecondary} />}
@@ -1515,6 +1635,20 @@ function MoreMenuSheet({
               }
               label={isInJunk ? t('email_viewer.not_spam_short', 'Not spam') : t('email_viewer.spam.button_title', 'Report spam')}
               onPress={onToggleSpam}
+            />
+          )}
+          {onRestore && (
+            <MoreMenuItem
+              icon={<RotateCcw size={18} color={c.textSecondary} />}
+              label={t('recover_deleted.restore', 'Restore')}
+              onPress={onRestore}
+            />
+          )}
+          {onReportPhishing && (
+            <MoreMenuItem
+              icon={<ShieldAlert size={18} color={c.error} />}
+              label={t('phishing_report.action', 'Report phishing…')}
+              onPress={onReportPhishing}
             />
           )}
           {plainView !== null && (
@@ -1578,14 +1712,17 @@ interface TagMenuSheetProps {
   keywords: KeywordDef[];
   activeKeywords: Record<string, boolean>;
   onToggle: (token: string) => void;
+  /** Offer "New tag" (not for a group account's message: see NewTagRow). */
+  allowNewTag: boolean;
 }
 
-function TagMenuSheet({ visible, onClose, keywords, activeKeywords, onToggle }: TagMenuSheetProps) {
+function TagMenuSheet({ visible, onClose, keywords, activeKeywords, onToggle, allowNewTag }: TagMenuSheetProps) {
   const c = useColors();
   const scaledType = useTypography();
   const styles = React.useMemo(() => makeStyles(c, scaledType), [c, scaledType]);
   const t = useLocaleStore((s) => s.t);
-  const insets = useSafeAreaInsets();
+  // Above the taskbar, and above the keyboard while "New tag" is typed in.
+  const bottomInset = useSheetBottomInset(visible);
   const slideY = React.useRef(new Animated.Value(500)).current;
   // Centred on a wide window, clear of side insets in landscape.
   const sheetInsets = useSheetInsets();
@@ -1614,7 +1751,7 @@ function TagMenuSheet({ visible, onClose, keywords, activeKeywords, onToggle }: 
       <Animated.View
         style={[
           styles.sheet,
-          { paddingBottom: Math.max(insets.bottom, spacing.md), transform: [{ translateY: slideY }], ...sheetInsets },
+          { paddingBottom: Math.max(bottomInset, spacing.md), transform: [{ translateY: slideY }], ...sheetInsets },
         ]}
       >
         <View {...dragHandlers}>
@@ -1657,7 +1794,7 @@ function TagMenuSheet({ visible, onClose, keywords, activeKeywords, onToggle }: 
             );
           })}
           {/* "New tag" (webmail 19676a14f): made, saved and put on the message. */}
-          <NewTagRow keywords={keywords} onCreated={onToggle} />
+          {allowNewTag && <NewTagRow keywords={keywords} onCreated={onToggle} />}
         </ScrollView>
       </Animated.View>
     </Modal>
@@ -1765,7 +1902,7 @@ function makeStyles(c: ThemePalette, typography: ScaledTypography = tokenTypogra
   },
   toolbarAction: {
     flexShrink: 1,
-    minWidth: 48,
+    minWidth: TOOLBAR_ACTION_MIN,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,

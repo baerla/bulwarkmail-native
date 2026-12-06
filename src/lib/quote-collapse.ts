@@ -19,6 +19,8 @@
  *    to the end of the body is hidden.
  */
 
+import { PAGE_DOM_SOURCE } from './page-dom';
+
 export interface QuoteCollapseLabels {
   /** Accessible label while collapsed, e.g. "Show quoted text". */
   show: string;
@@ -45,11 +47,19 @@ export const QUOTE_SEPARATOR_SELECTORS = [
   // quoted message body follows as siblings.
   '#divRplyFwdMsg',
   '#appendonsend',
+  // Outlook for Windows: the same header block without the id, marked only by
+  // its top rule (webmail #1476). Older versions draw it in #B5C4DF.
+  'div[style*="border-top:solid #E1E1E1" i]',
+  'div[style*="border-top: solid #E1E1E1" i]',
+  'div[style*="border-top:solid #B5C4DF" i]',
+  'div[style*="border-top: solid #B5C4DF" i]',
+  // Outlook for iOS and Android.
+  '#mail-editor-reference-message-container',
   // Thunderbird attribution line ("On …, X wrote:"); the blockquote follows.
   'div.moz-cite-prefix',
 ];
 
-/** Marks the injected toggle button (also the idempotence guard). */
+/** Marks the injected toggle button. */
 export const QUOTE_TOGGLE_ATTR = 'data-quote-toggle';
 /** Marks elements hidden by the collapse; value stores the original inline display. */
 export const QUOTE_COLLAPSED_ATTR = 'data-quote-collapsed';
@@ -73,66 +83,101 @@ export function buildQuoteCollapseScript(labels: QuoteCollapseLabels): string {
 (function () {
   var C = ${cfg};
   var doc = document;
-  var body = doc.body;
-  if (!body || body.querySelector('[' + C.toggleAttr + ']')) return;
+  ${PAGE_DOM_SOURCE}
+  var body = pagePart(doc, 'body');
+  if (!body || pageMarked(doc, 'quoteCollapse')) return;
   var all = C.containers.concat(C.separators).join(',');
 
+  // The mail's elements are read through nodePart and nodeCall: a <form>
+  // with <input name="closest"> has that input as its closest.
+  function isText(node) { return nodePart(node, 'nodeType') === Node.TEXT_NODE; }
+  function textOf(node) { return (nodePart(node, 'nodeValue') || '').trim(); }
   function hasVisibleContent(marker, side) {
     var bit = side === 'before' ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
-    var walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    var walker = pageCall(doc, 'createTreeWalker', [body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT]);
     for (var node = walker.nextNode(); node; node = walker.nextNode()) {
-      var rel = marker.compareDocumentPosition(node);
+      var rel = nodeCall(marker, 'compareDocumentPosition', [node]);
       if (rel & Node.DOCUMENT_POSITION_CONTAINED_BY) continue;
       if (!(rel & bit)) continue;
-      if (node.nodeType === Node.TEXT_NODE) {
-        if ((node.nodeValue || '').trim() !== '') return true;
-      } else if (node.tagName === 'IMG') {
-        if (!node.hasAttribute('data-blocked-src') && node.style.display !== 'none') return true;
+      if (isText(node)) {
+        if (textOf(node) !== '') return true;
+      } else if (nodePart(node, 'tagName') === 'IMG') {
+        if (!nodeCall(node, 'hasAttribute', ['data-blocked-src']) && nodePart(node, 'style').display !== 'none') return true;
       }
     }
     return false;
+  }
+  // True when every visible piece of content after the marker sits inside a
+  // quote container. iPhone Mail puts its attribution line in a cite
+  // blockquote of its own and the original in a second one, so the first
+  // quote is followed by more quote, not by a reply below it (#1476).
+  function onlyQuotesAfter(marker) {
+    var containers = C.containers.join(',');
+    var walker = pageCall(doc, 'createTreeWalker', [body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT]);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var rel = nodeCall(marker, 'compareDocumentPosition', [node]);
+      if (rel & Node.DOCUMENT_POSITION_CONTAINED_BY) continue;
+      if (!(rel & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      var text = isText(node);
+      var visible = text
+        ? textOf(node) !== ''
+        : nodePart(node, 'tagName') === 'IMG' && !nodeCall(node, 'hasAttribute', ['data-blocked-src']);
+      if (!visible) continue;
+      var el = text ? nodePart(node, 'parentElement') : node;
+      if (!el || !nodeCall(el, 'closest', [containers])) return false;
+    }
+    return true;
   }
   // One walk in document order, remembering the last non-blank text: a
   // blockquote is reached before its own text, so that is the text preceding
   // it. Walking from the start again per blockquote took quadratic time and
   // froze the reader on a mail full of blockquotes (webmail quote-collapse.ts).
   function findAttributedBlockquote() {
-    var walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    var walker = pageCall(doc, 'createTreeWalker', [body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT]);
     var last = null;
     for (var node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        var text = (node.nodeValue || '').trim();
+      if (isText(node)) {
+        var text = textOf(node);
         if (text !== '') last = text;
         continue;
       }
-      if (node.tagName !== 'BLOCKQUOTE') continue;
-      if (node.parentElement && node.parentElement.closest('blockquote')) continue;
+      if (nodePart(node, 'tagName') !== 'BLOCKQUOTE') continue;
+      var parent = nodePart(node, 'parentElement');
+      if (parent && nodeCall(parent, 'closest', ['blockquote'])) continue;
       if (last !== null && /:$/.test(last)) return node;
     }
     return null;
   }
   function hideElement(el) {
-    el.setAttribute(C.collapsedAttr, el.style.display || '');
-    el.style.display = 'none';
+    var style = nodePart(el, 'style');
+    nodeCall(el, 'setAttribute', [C.collapsedAttr, style.display || '']);
+    style.display = 'none';
   }
   function collectSeparatorRange(marker) {
     var range = [marker];
     var el = marker;
     while (el && el !== body) {
-      for (var sib = el.nextElementSibling; sib; sib = sib.nextElementSibling) range.push(sib);
-      el = el.parentElement;
+      for (var sib = nodePart(el, 'nextElementSibling'); sib; sib = nodePart(sib, 'nextElementSibling')) range.push(sib);
+      el = nodePart(el, 'parentElement');
     }
     return range;
   }
 
-  var marker = body.querySelector(all) || findAttributedBlockquote();
+  var marker = nodeCall(body, 'querySelector', [all]) || findAttributedBlockquote();
   if (!marker) return;
-  var isSeparator = C.separators.some(function (sel) { return marker.matches(sel); });
+  var isSeparator = C.separators.some(function (sel) { return nodeCall(marker, 'matches', [sel]); });
   if (!hasVisibleContent(marker, 'before')) return;
-  if (!isSeparator && hasVisibleContent(marker, 'after')) return;
+  if (!isSeparator && hasVisibleContent(marker, 'after')) {
+    // Interleaved reply: real content after the quote container - leave as is.
+    if (!onlyQuotesAfter(marker)) return;
+    // More quote follows: fold the whole run from here to the end.
+    isSeparator = true;
+  }
 
   var hidden = isSeparator ? collectSeparatorRange(marker) : [marker];
-  var button = doc.createElement('button');
+  // Once collapsed, the next injection leaves it as it is.
+  pageOnce(doc, 'quoteCollapse');
+  var button = pageCall(doc, 'createElement', ['button']);
   button.type = 'button';
   button.setAttribute(C.toggleAttr, '');
   button.setAttribute('aria-expanded', 'false');
@@ -143,7 +188,8 @@ export function buildQuoteCollapseScript(labels: QuoteCollapseLabels): string {
     'display:inline-block;margin:12px 0 4px;padding:6px 14px;border:none;' +
     'border-radius:999px;background:#e3e6ea;color:#3c4043;font-size:11px;' +
     'line-height:1;letter-spacing:2px;cursor:pointer;font-family:inherit;';
-  marker.parentNode && marker.parentNode.insertBefore(button, marker);
+  var markerParent = nodePart(marker, 'parentNode');
+  if (markerParent) nodeCall(markerParent, 'insertBefore', [button, marker]);
   hidden.forEach(hideElement);
   button.addEventListener('click', function (ev) {
     ev.preventDefault();
@@ -153,15 +199,16 @@ export function buildQuoteCollapseScript(labels: QuoteCollapseLabels): string {
       if (expanded) {
         hideElement(el);
       } else {
-        el.style.display = el.getAttribute(C.collapsedAttr) || '';
-        el.removeAttribute(C.collapsedAttr);
+        nodePart(el, 'style').display = nodeCall(el, 'getAttribute', [C.collapsedAttr]) || '';
+        nodeCall(el, 'removeAttribute', [C.collapsedAttr]);
       }
     });
     button.setAttribute('aria-expanded', String(!expanded));
     var label = expanded ? C.show : C.hide;
     button.setAttribute('aria-label', label);
     button.title = label;
-    if (window.__rnReport) setTimeout(window.__rnReport, 0);
+    var report = pageGlobal(window, '__rnReport');
+    if (typeof report === 'function') setTimeout(report, 0);
   });
 })();
 true;

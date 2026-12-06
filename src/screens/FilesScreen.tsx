@@ -62,6 +62,7 @@ import {
 import { toast } from '../stores/toast-store';
 import { jmapClient } from '../api/jmap-client';
 import { downloadAttachment, shareAttachment } from '../lib/email-export';
+import { assertCanDownload } from '../lib/download-guard';
 import { secureFetch } from '../lib/client-cert';
 import { getUniqueName } from '../lib/filenode-name';
 import { fileNameProblem, type FileNameProblem } from '../lib/file-name-rules';
@@ -71,7 +72,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatListDate } from '../lib/date-format';
 import { useLayout, useSheetInsets } from '../lib/use-layout';
 import { useSheetBottomInset } from '../lib/sheet-bottom-inset';
-import { filesListWidth } from '../lib/files-split';
+import { filesListWidth, filesTitleOnOwnRow } from '../lib/files-split';
 import { radioOptionA11y } from '../components/radio-a11y';
 import { useBackWhileFocused } from '../lib/use-back-while-focused';
 import { filesBackStep } from '../lib/files-back';
@@ -89,12 +90,16 @@ import Dialog from '../components/Dialog';
 import ShareSheet from '../components/files/ShareSheet';
 import { FilePreviewModal, canPreviewInApp } from '../components/files/FilePreviewModal';
 import { previewNeighbours } from '../lib/files-preview-neighbours';
+import { UploadConflictDialog, type UploadConflictQuestion } from '../components/files/UploadConflictDialog';
+import { uploadChoices, type ConflictAnswer } from '../lib/files-upload-conflicts';
 import {
   RECENT_FILES_SHOWN, folderPathOf, nodePlace, resolveFolderPath, type FolderStep,
 } from '../lib/files-places';
 import { NO_FILES_PLACES, useFilesPlacesStore } from '../stores/files-places-store';
 import { usePendingFilesLink, type FilesLink } from '../navigation/pending-files-link';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
+import { OrgAnnouncementBanner } from '../components/OrgAnnouncementBanner';
+import { useHeaderBesideWindowControls } from '../lib/window-controls';
 
 // A file row carries the display name alongside the rest of the node.
 interface FileRow extends FileNode {
@@ -224,6 +229,7 @@ interface UploadProgress {
 }
 
 export default function FilesScreen() {
+  const besideControls = useHeaderBesideWindowControls();
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
@@ -232,6 +238,9 @@ export default function FilesScreen() {
   // whole screen keeps clear of the side insets in landscape.
   const insets = useSafeAreaInsets();
   const headerInsets = { paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.md };
+  // The header's width: next to the docked preview the folder name moves
+  // under the buttons when they leave it too little room.
+  const [headerWidth, setHeaderWidth] = useState(0);
 
   // Folder navigation stack. Hierarchy is real parentId nesting (#379) — each
   // entry is the folder's node id (namespaced "accountId:nodeId" inside a
@@ -245,6 +254,8 @@ export default function FilesScreen() {
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  // A name the upload would take is there already: Replace, Keep both or Skip.
+  const [conflictQuestion, setConflictQuestion] = useState<UploadConflictQuestion | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const [batchBusy, setBatchBusy] = useState<string | null>(null);
 
@@ -571,6 +582,7 @@ export default function FilesScreen() {
     clearSelection();
     setBatchBusy(`0/${entries.length}`);
     try {
+      assertCanDownload();
       const zip = new JSZip();
       const header = { Authorization: jmapClient.authHeader };
       for (let i = 0; i < entries.length; i++) {
@@ -820,17 +832,34 @@ export default function FilesScreen() {
     }
     if (accepted.length === 0) return;
 
+    const parentId = currentParentId;
+    const siblingNodes = allNodes.filter((n) => (n.parentId ?? null) === parentId);
+    const plan = await uploadChoices(
+      accepted.map((a) => a.name),
+      siblingNodes.map((n) => ({ id: n.id, name: n.name, isDirectory: isFolder(n), isSymlink: isSymlink(n) })),
+      (conflict, index, total) => new Promise<ConflictAnswer>((resolve) => {
+        setConflictQuestion({
+          conflict,
+          remaining: total - index,
+          answer: (answer) => { setConflictQuestion(null); resolve(answer); },
+        });
+      }),
+    );
+    if (!plan) return;
+    const toUpload = accepted.filter((a) => !plan.skip.has(a.name));
+    if (toUpload.length === 0) return;
+
     const controller = new AbortController();
     uploadAbortRef.current = controller;
-    const parentId = currentParentId;
-    const siblings = allNodes.filter((n) => (n.parentId ?? null) === parentId).map((n) => n.name);
+    const siblings = siblingNodes.map((n) => n.name);
     // A file picked as ".Trash" gets a number at the root, where the name is the trash's.
     if (takesTrashName(TRASH_FOLDER_NAME, parentId)) siblings.push(TRASH_FOLDER_NAME);
     // A refused file no longer stops the rest; the ones that failed are
     // reported once the batch is done.
-    const { failed } = await uploadFileBatch(accepted, parentId, siblings, {
+    const { failed } = await uploadFileBatch(toUpload, parentId, siblings, {
+      replace: plan.replace,
       signal: controller.signal,
-      onFile: (index, name) => setUploadProgress({ current: index + 1, total: accepted.length, name, percent: 0 }),
+      onFile: (index, name) => setUploadProgress({ current: index + 1, total: toUpload.length, name, percent: 0 }),
       onProgress: (sent, total) =>
         setUploadProgress((p) => (p ? { ...p, percent: total > 0 ? sent / total : 0 } : p)),
     }).finally(() => {
@@ -840,7 +869,7 @@ export default function FilesScreen() {
     await loadFiles('refresh');
     if (failed.length > 0) {
       Alert.alert(
-        t('files.upload_failed', '{count, plural, one {1 file could not be uploaded} other {# files could not be uploaded}}', {
+        t('files.upload_failed', '{count, plural, one {# file could not be uploaded} other {# files could not be uploaded}}', {
           count: failed.length,
         }),
         uploadFailureDetail(failed, t),
@@ -963,7 +992,7 @@ export default function FilesScreen() {
     if (selectionMode) {
       const selectedRows = visibleFiles.filter((r) => selection.has(r.id));
       return (
-        <View style={[styles.header, headerInsets]}>
+        <View style={besideControls([styles.header, headerInsets])}>
           <View style={styles.headerRow}>
             <Pressable
               onPress={clearSelection}
@@ -1015,8 +1044,12 @@ export default function FilesScreen() {
         </View>
       );
     }
+    // Search and view toggle; New folder and Upload; Trash at the top level.
+    // Only the list column next to the docked preview is that narrow.
+    const headerButtons = 2 + (canCreateHere ? 2 : 0) + (path.length === 0 && !inTrash ? 1 : 0);
+    const titleOwnRow = isSplit && previewTarget != null && filesTitleOnOwnRow(headerWidth, headerButtons, canBack);
     return (
-      <View style={[styles.header, headerInsets]}>
+      <View style={besideControls([styles.header, headerInsets])} onLayout={(e) => setHeaderWidth(e.nativeEvent.layout.width)}>
         <View style={styles.headerRow}>
           <View style={styles.headerLeft}>
             {canBack ? (
@@ -1030,9 +1063,11 @@ export default function FilesScreen() {
                 <ChevronLeft size={22} color={c.text} />
               </Pressable>
             ) : null}
-            <Text style={styles.title} numberOfLines={1}>
-              {headerName}
-            </Text>
+            {!titleOwnRow ? (
+              <Text style={styles.title} numberOfLines={1}>
+                {headerName}
+              </Text>
+            ) : null}
           </View>
           <View style={styles.headerActions}>
             <Pressable
@@ -1092,6 +1127,11 @@ export default function FilesScreen() {
             ) : null}
           </View>
         </View>
+        {titleOwnRow ? (
+          <Text style={styles.title} numberOfLines={2}>
+            {headerName}
+          </Text>
+        ) : null}
         {canBack ? (
           <Text style={styles.breadcrumb} numberOfLines={1}>
             {[rootLabel, ...(inTrash ? [trashLabel] : path.map((p) => p.name))].join(' / ')}
@@ -1129,7 +1169,7 @@ export default function FilesScreen() {
             onPress={() => setSortSheetOpen(true)}
             hitSlop={6}
             style={styles.sortChip}
-            accessibilityLabel={t('files.settings_default_sort', 'Default Sort')}
+            accessibilityLabel={t('files.settings_default_sort', 'Default sort')}
           >
             <ArrowUpDown size={13} color={c.textMuted} />
             <Text style={styles.sortChipText}>{sortLabel}</Text>
@@ -1573,6 +1613,7 @@ export default function FilesScreen() {
     >
       <View style={[styles.listColumn, previewDocked && { flex: 0, width: filesListWidth(contentWidth) }]}>
         {renderHeader()}
+        <OrgAnnouncementBanner />
         {body}
       </View>
       {previewDocked && (
@@ -1699,6 +1740,7 @@ export default function FilesScreen() {
         />
       )}
 
+      <UploadConflictDialog question={conflictQuestion} />
       <ShareSheet
         node={shareTarget}
         onClose={() => setShareTarget(null)}
@@ -2092,7 +2134,7 @@ function FolderPickerSheet({ target, allNodes, rootLabel, t, onClose, onPick }: 
               <Text style={styles.sheetTitle} numberOfLines={1}>
                 {t('files.move_to', 'Move to…')} · {target.displayName}
               </Text>
-              <ScrollView style={{ maxHeight: 360 }}>
+              <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
                 {options.map((opt) => {
                   const isCurrent = opt.id === currentParent;
                   return (
@@ -2147,7 +2189,7 @@ function SortSheet({ visible, sortKey, sortDir, t, onClose, onChangeKey, onChang
         <View style={[styles.backdrop, { paddingLeft: sheetInsets.left, paddingRight: sheetInsets.right }]}>
           <TouchableWithoutFeedback accessible={false}>
             <View style={[styles.sheet, { paddingBottom: spacing.xxl + bottomInset }]}>
-              <Text style={styles.sheetTitle}>{t('files.settings_default_sort', 'Sort')}</Text>
+              <Text style={styles.sheetTitle}>{t('files.settings_default_sort', 'Default sort')}</Text>
               {keys.map((k) => (
                 <Pressable key={k} style={styles.action} {...radioOptionA11y(sortKey === k)} onPress={() => { onChangeKey(k); onClose(); }}>
                   <Text style={[styles.actionLabel, sortKey === k && { color: c.primary, fontWeight: '600' }]}>
