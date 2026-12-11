@@ -18,11 +18,14 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import {
-  ChevronLeft, FileText, Folder, FolderPlus, HardDrive, FileImage, FileVideo,
-  FileAudio, FileArchive, FileSpreadsheet, FileCode2, LayoutGrid, List as ListIcon,
-  MoreVertical, Pencil, Share2, Trash2, Upload, Users, X, Download, Search,
-  ArrowUpDown, ArrowUp, ArrowDown, FolderInput, Copy, Check, Eye, ExternalLink, FileSymlink, RotateCcw, Star, Clock,
+  ChevronLeft, FileText, Folder, FolderPlus, FileImage, FileVideo,
+  FileAudio, FileArchive, FileSpreadsheet, FileCode2, LayoutGrid,
+  MoreVertical, Trash2, Upload, X, Download, Search,
+  ArrowUpDown, FolderInput, Copy, Check, Eye, ExternalLink, FileSymlink, Star,
   FolderOpen, type AppIcon,
+  TrashX, Restore,
+  History,
+  CursorText, Share, ArrowDownWideNarrow, ArrowUpNarrowWide, LayoutList,
 } from '../components/icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { File, Paths } from 'expo-file-system';
@@ -984,11 +987,11 @@ export default function FilesScreen() {
   }, [clearSelection, loadFiles, t]);
 
   const sortLabel = t(`files.${sortKey}`, sortKey);
-  const SortDirIcon = sortDir === 'desc' ? ArrowDown : ArrowUp;
+  const SortDirIcon = sortDir === 'desc' ? ArrowDownWideNarrow : ArrowUpNarrowWide;
 
   const renderHeader = () => {
     const canBack = path.length > 0 || inTrash;
-    const ToggleIcon = viewMode === 'list' ? LayoutGrid : ListIcon;
+    const ToggleIcon = viewMode === 'list' ? LayoutGrid : LayoutList;
     if (selectionMode) {
       const selectedRows = visibleFiles.filter((r) => selection.has(r.id));
       return (
@@ -1014,7 +1017,7 @@ export default function FilesScreen() {
                   style={styles.headerBtn}
                   accessibilityLabel={t('files.restore', 'Restore')}
                 >
-                  <RotateCcw size={20} color={c.text} />
+                  <Restore size={20} color={c.text} />
                 </Pressable>
               ) : (
                 <Pressable
@@ -1161,7 +1164,7 @@ export default function FilesScreen() {
               accessibilityRole="button"
               accessibilityState={{ disabled: trashItems.length === 0 }}
             >
-              <Trash2 size={13} color={c.error} />
+              <TrashX size={12} color={c.error} />
               <Text style={[styles.sortChipText, { color: c.error }]}>{t('files.empty_trash', 'Empty trash')}</Text>
             </Pressable>
           ) : null}
@@ -1171,7 +1174,7 @@ export default function FilesScreen() {
             style={styles.sortChip}
             accessibilityLabel={t('files.settings_default_sort', 'Default sort')}
           >
-            <ArrowUpDown size={13} color={c.textMuted} />
+            <ArrowUpDown size={12} color={c.textMuted} />
             <Text style={styles.sortChipText}>{sortLabel}</Text>
             <SortDirIcon size={12} color={c.textMuted} />
           </Pressable>
@@ -1255,11 +1258,7 @@ export default function FilesScreen() {
             <Text style={styles.fileName} numberOfLines={1}>
               {item.displayName}
             </Text>
-            {item.isShared ? (
-              <Share2 size={13} color={c.primary} />
-            ) : sharedOut ? (
-              <Users size={13} color={c.primary} />
-            ) : null}
+            {item.isShared || sharedOut ? <Share size={14} color={c.primary} /> : null}
           </View>
           <View style={styles.fileMetaRow}>
             {origin ? (
@@ -1321,11 +1320,7 @@ export default function FilesScreen() {
           <Text style={styles.gridName} numberOfLines={2}>
             {item.displayName}
           </Text>
-          {item.isShared ? (
-            <Share2 size={12} color={c.primary} />
-          ) : sharedOut ? (
-            <Users size={12} color={c.primary} />
-          ) : null}
+          {item.isShared || sharedOut ? <Share size={12} color={c.primary} /> : null}
         </View>
         {item.isShared && item.accountName ? (
           <Text style={styles.gridMeta} numberOfLines={1}>
@@ -1453,7 +1448,7 @@ export default function FilesScreen() {
           >
             {showIcons ? (
               <Icon size={20} color={coloredIcons ? fileIconColor(entry.name, c) : c.textMuted} />
-            ) : <Clock size={20} color={c.textMuted} />}
+            ) : <History size={20} color={c.textMuted} />}
             <Text style={[styles.fileName, styles.placeName]} numberOfLines={1}>{entry.name}</Text>
             <Pressable
               onPress={() => recentActions(entry.id, entry.name)}
@@ -1549,7 +1544,7 @@ export default function FilesScreen() {
   } else if (visibleFiles.length === 0) {
     body = (
       <View style={styles.center}>
-        <HardDrive size={48} color={c.textMuted} />
+        <Folder size={48} color={c.textMuted} />
         <Text style={styles.emptyText}>
           {searchQuery.trim()
             ? t('files.no_results', 'No files match your search')
@@ -1910,7 +1905,7 @@ function ActionsSheet({
                   ].filter(Boolean).join(' · ')}
                 </Text>
                 <Pressable style={styles.action} onPress={() => onRestore(target)}>
-                  <RotateCcw size={18} color={c.text} />
+                  <Restore size={18} color={c.text} />
                   <Text style={styles.actionLabel}>{t('files.restore', 'Restore')}</Text>
                 </Pressable>
                 {isFile && canPreviewInApp(target) ? (
@@ -1980,7 +1975,7 @@ function ActionsSheet({
               ) : null}
               {canShare ? (
                 <Pressable style={styles.action} onPress={() => onShare(target)}>
-                  <Users size={18} color={c.text} />
+                  <Share size={18} color={c.text} />
                   <Text style={styles.actionLabel}>{t('files.sharing_access', 'Sharing & access')}</Text>
                 </Pressable>
               ) : null}
@@ -1998,7 +1993,7 @@ function ActionsSheet({
               ) : null}
               {access.rename ? (
                 <Pressable style={styles.action} onPress={() => onRename(target)}>
-                  <Pencil size={18} color={c.text} />
+                  <CursorText size={18} color={c.text} />
                   <Text style={styles.actionLabel}>{t('files.rename', 'Rename')}</Text>
                 </Pressable>
               ) : null}
@@ -2145,7 +2140,7 @@ function FolderPickerSheet({ target, allNodes, rootLabel, t, onClose, onPick }: 
                       disabled={isCurrent}
                     >
                       {opt.id === null ? (
-                        <HardDrive size={18} color={c.text} />
+                        <Folder size={18} color={c.text} />
                       ) : (
                         <Folder size={18} color={c.calendar.blue} />
                       )}
@@ -2201,7 +2196,7 @@ function SortSheet({ visible, sortKey, sortDir, t, onClose, onChangeKey, onChang
               <View style={styles.sheetDivider} />
               {(['asc', 'desc'] as FilesSortDir[]).map((d) => (
                 <Pressable key={d} style={styles.action} {...radioOptionA11y(sortDir === d)} onPress={() => { onChangeDir(d); onClose(); }}>
-                  {d === 'asc' ? <ArrowUp size={18} color={c.text} /> : <ArrowDown size={18} color={c.text} />}
+                  {d === 'asc' ? <ArrowUpNarrowWide size={18} color={c.text} /> : <ArrowDownWideNarrow size={18} color={c.text} />}
                   <Text style={[styles.actionLabel, sortDir === d && { color: c.primary, fontWeight: '600' }]}>
                     {d === 'asc'
                       ? t('files.settings_ascending', 'Ascending')

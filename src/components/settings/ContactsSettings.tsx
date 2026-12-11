@@ -3,7 +3,9 @@ import { Alert, Share, Text, View, StyleSheet, Pressable, TextInput } from 'reac
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {
-  Download, Upload, Plus, Pencil, Trash2, Check, X, BookUser, Star, Users,
+  Download, Upload, Plus, Trash2, Check, X, Star,
+  Book,
+  CursorText, Share as ShareIcon,
 } from '../icons';
 import { SettingsSection, SettingItem, ToggleSwitch } from './settings-section';
 import Button from '../Button';
@@ -249,7 +251,7 @@ export function ContactsSettings() {
       >
         {books.map((book) => (
           <View key={book.id} style={styles.bookRow}>
-            <BookUser size={16} color={c.textSecondary} />
+            <Book size={16} color={c.textSecondary} />
             {editingId === book.id ? (
               <>
                 <TextInput
@@ -301,7 +303,7 @@ export function ContactsSettings() {
                     accessibilityRole="button"
                     accessibilityLabel={t('contacts.address_books.share', 'Share address book')}
                   >
-                    <Users
+                    <ShareIcon
                       size={15}
                       color={Object.keys(book.shareWith ?? {}).length > 0 ? c.primary : c.textSecondary}
                     />
@@ -319,9 +321,9 @@ export function ContactsSettings() {
                       : t('contacts.address_books.set_default', 'Set as default')}
                   >
                     <Star
-                      size={15}
-                      color={book.isDefault ? c.primary : c.textSecondary}
-                      fill={book.isDefault ? c.primary : 'transparent'}
+                      size={16}
+                      color={book.isDefault ? c.textMuted : c.textSecondary}
+                      fill={book.isDefault ? c.textMuted : 'transparent'}
                     />
                   </Pressable>
                 )}
@@ -333,7 +335,7 @@ export function ContactsSettings() {
                     accessibilityRole="button"
                     accessibilityLabel={t('contacts.address_books.rename', 'Rename address book')}
                   >
-                    <Pencil size={15} color={c.textSecondary} />
+                    <CursorText size={16} color={c.textSecondary} />
                   </Pressable>
                 )}
                 {/* The default book and shared books cannot be deleted (the server rejects it). */}
@@ -345,7 +347,7 @@ export function ContactsSettings() {
                     accessibilityRole="button"
                     accessibilityLabel={t('contacts.address_books.delete', 'Delete address book')}
                   >
-                    <Trash2 size={15} color={c.error} />
+                    <Trash2 size={16} color={c.error} />
                   </Pressable>
                 )}
               </>
@@ -355,7 +357,7 @@ export function ContactsSettings() {
 
         {adding ? (
           <View style={styles.bookRow}>
-            <BookUser size={16} color={c.textSecondary} />
+            <Book size={16} color={c.textSecondary} />
             <TextInput accessibilityLabel={t('contacts.address_books.name_label', 'Address book name')}
               style={styles.bookInput}
               value={newName}

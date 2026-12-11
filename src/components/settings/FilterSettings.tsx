@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator, Alert } from 'react-native';
 import {
-  Plus, X, Code, AlertTriangle, Filter, RotateCcw, Lock,
-  ChevronUp, ChevronDown, Palmtree, ChevronRight,
+  Plus, Code, AlertTriangle, RotateCcw, Lock,
+  Palmtree, ChevronRight,
+  Trash2, FilterCog,
+  ArrowUp, ArrowDown,
 } from '../icons';
 import { SettingsSection, ToggleSwitch } from './settings-section';
 import Button from '../Button';
@@ -88,7 +90,7 @@ function VisualRuleSummary({ rule, t, c }: { rule: FilterRule; t: Translate; c: 
           const action = t(`settings.filters.action_types.${a.type}`, a.type);
           return (
             <React.Fragment key={i}>
-              {i > 0 && <Text style={styles.joiner}>›</Text>}
+              {i > 0 && <ChevronRight size={12} color={c.mutedForeground} />}
               <View style={styles.chip}>
                 <Text style={styles.chipText}>
                   <Text style={[styles.chipKey, { color: c.success }]}>{action}</Text>
@@ -389,7 +391,7 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
 
         {!isOpaque && rules.length === 0 && !showVacationBanner && (
           <View style={styles.emptyState}>
-            <Filter size={40} color={c.mutedForeground} style={{ opacity: 0.4 }} />
+            <FilterCog size={40} color={c.mutedForeground} style={{ opacity: 0.4 }} />
             <Text style={styles.emptyText}>{t('settings.filters.no_rules', 'No filter rules')}</Text>
           </View>
         )}
@@ -477,7 +479,7 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
                       accessibilityRole="button"
                       accessibilityLabel={t('settings.appearance.message_list_order.move_up', 'Move up')}
                     >
-                      <ChevronUp size={16} color={c.mutedForeground} />
+                      <ArrowUp size={16} color={c.mutedForeground} />
                     </Pressable>
                     <Pressable
                       onPress={() => moveRule(rule.id, 1)}
@@ -487,7 +489,7 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
                       accessibilityRole="button"
                       accessibilityLabel={t('settings.appearance.message_list_order.move_down', 'Move down')}
                     >
-                      <ChevronDown size={16} color={c.mutedForeground} />
+                      <ArrowDown size={16} color={c.mutedForeground} />
                     </Pressable>
                   </View>
 
@@ -498,7 +500,7 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
                     accessibilityRole="button"
                     accessibilityLabel={t('settings.filters.delete_rule', 'Delete Rule')}
                   >
-                    <X size={16} color={c.mutedForeground} />
+                    <Trash2 size={16} color={c.mutedForeground} />
                   </Pressable>
                 </View>
               );

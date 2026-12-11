@@ -5,7 +5,9 @@ import {
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
-  X, Users, Tag, BookUser, Inbox, ChevronDown, ChevronRight, Plus, Share2, Check, Trash2,
+  X, Users, UsersGroup, Tag, ChevronDown, ChevronRight, Check, Trash2,
+  Book, UsersPlus,
+  Share,
 } from '../icons';
 import { toast } from '../../stores/toast-store';
 import type { RootStackParamList } from '../../navigation/types';
@@ -183,7 +185,7 @@ export default function ContactsSidebarDrawer({ visible, onClose }: Props) {
   const renderBook = (book: AddressBook & { count: number }) => (
     <CategoryRow
       key={book.id}
-      icon={<BookUser size={16} color={c.textSecondary} />}
+      icon={<Book size={16} color={c.textSecondary} />}
       label={collectionNames.addressBook(book)}
       count={book.count}
       badge={book.isDefault ? t('contacts.address_books.default', 'Default') : undefined}
@@ -215,7 +217,7 @@ export default function ContactsSidebarDrawer({ visible, onClose }: Props) {
 
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
             <CategoryRow
-              icon={<Inbox size={16} color={c.primary} />}
+              icon={<Users size={16} color={c.primary} />}
               label={t('contacts.all_contacts', 'All Contacts')}
               count={totalCount}
               active={selectedCategory.type === 'all'}
@@ -233,7 +235,7 @@ export default function ContactsSidebarDrawer({ visible, onClose }: Props) {
               <React.Fragment key={section.accountId}>
                 <SectionHeader
                   label={t('contacts.address_books.shared_prefix', 'Shared: {name}', { name: section.name })}
-                  icon={<Share2 size={12} color={c.textMuted} />}
+                  icon={<Share size={12} color={c.textMuted} />}
                   expanded={expanded.shared}
                   onPress={() => setExpanded((e) => ({ ...e, shared: !e.shared }))}
                 />
@@ -249,7 +251,7 @@ export default function ContactsSidebarDrawer({ visible, onClose }: Props) {
             {expanded.groups && groups.map((g) => (
               <CategoryRow
                 key={g.id}
-                icon={<Users size={16} color={c.textSecondary} />}
+                icon={<UsersGroup size={16} color={c.textSecondary} />}
                 label={getContactDisplayName(g) || t('contacts.group', 'Group')}
                 count={memberCountByGroup.get(g.id) ?? 0}
                 active={isSameCategory(selectedCategory, { type: 'group', groupId: g.id })}
@@ -258,7 +260,7 @@ export default function ContactsSidebarDrawer({ visible, onClose }: Props) {
             ))}
             {expanded.groups && (
               <CategoryRow
-                icon={<Plus size={16} color={c.primary} />}
+                icon={<UsersPlus size={16} color={c.primary} />}
                 label={t('contacts.groups.create', 'New Group')}
                 count={0}
                 active={false}

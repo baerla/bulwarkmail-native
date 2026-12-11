@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
-import { Lock, ShieldCheck, ShieldAlert, Shield } from '../icons';
+import { Lock, RosetteDiscountCheck, CircleDashed, AlertTriangle } from '../icons';
 import Button from '../Button';
 import { UnlockKeyDialog } from '../crypto/UnlockKeyDialog';
 import { spacing, radius, typography, type ThemePalette } from '../../theme/tokens';
@@ -55,7 +55,7 @@ export function SecureMessageBanner({ status, loading, offeredKey }: { status: S
   return (
     <View style={styles.wrap} accessibilityRole="summary">
       {rows.map((row) => {
-        const Icon = row.key === 'dec' || row.key === 'locked' ? Lock : row.tone === 'ok' ? ShieldCheck : row.tone === 'muted' ? Shield : ShieldAlert;
+        const Icon = row.key === 'dec' || row.key === 'locked' ? Lock : row.tone === 'ok' ? RosetteDiscountCheck : row.tone === 'muted' ? CircleDashed : AlertTriangle;
         return (
           <View key={row.key} style={[styles.row, { borderColor: color(row.tone) }]}>
             <Icon size={16} color={color(row.tone)} />
@@ -68,7 +68,7 @@ export function SecureMessageBanner({ status, loading, offeredKey }: { status: S
       })}
       {offer && (
         <View style={[styles.row, { borderColor: c.border }]}>
-          <Shield size={16} color={c.textMuted} />
+          <Lock size={16} color={c.textMuted} />
           <Text style={[styles.text, { color: c.textMuted }]}>{offer.text}</Text>
           <Button size="sm" variant="outline" disabled={saving} onPress={() => { void saveOffered(); }}>{offer.action}</Button>
         </View>

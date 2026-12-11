@@ -20,7 +20,11 @@ import { useBackWhileFocused } from '../lib/use-back-while-focused';
 import { listBackStep } from '../lib/list-back';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
-  Search, Plus, UserCircle, X, Trash2, Tag, FolderInput, Upload, CheckSquare, Share2, Filter, Mail, Users, MoreHorizontal,
+  Search, X, Trash2, Tag, FolderInput, Upload, CheckSquare, Filter, Mail, Users, UsersGroup,
+  
+  Download,
+  UserPlus, UsersPlus,
+  MoreVertical,
 } from '../components/icons';
 import { HeaderMenuButton, headerLeadingButton, screenHeaderRow } from '../components/ScreenHeader';
 import { ContactFiltersPanel } from '../components/contacts/ContactFiltersPanel';
@@ -500,7 +504,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
                 accessibilityRole="button"
                 accessibilityLabel={t('contacts.bulk.add_to_group', 'Add to group')}
               >
-                <Users size={20} color={c.text} />
+                <UsersPlus size={20} color={c.text} />
               </Pressable>
               <Pressable
                 onPress={() => setBulkMoreOpen(true)}
@@ -509,7 +513,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
                 accessibilityRole="button"
                 accessibilityLabel={t('contacts.detail.more_actions', 'More actions')}
               >
-                <MoreHorizontal size={20} color={c.text} />
+                <MoreVertical size={20} color={c.text} />
               </Pressable>
               <Pressable
                 onPress={() => setConfirmBulkDelete(true)}
@@ -559,7 +563,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
                 accessibilityLabel={t('contacts.create_new', 'New Contact')}
                 accessibilityHint={t('contacts.create_hint_mobile', 'Long-press to create a group instead')}
               >
-                <Plus size={18} color={c.primaryForeground} />
+                <UserPlus size={18} color={c.primaryForeground} />
               </Pressable>
             </View>
           </>
@@ -694,7 +698,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
             </View>
           ) : (
             <View style={styles.emptyState}>
-              <UserCircle size={48} color={c.surfaceActive} />
+              <Users size={48} color={c.surfaceActive} />
               <Text style={styles.emptyTitle}>
                 {searchQuery
                   ? t('contacts.empty_search', 'No contacts match your search')
@@ -752,13 +756,13 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
         items={[
           ...groups.map((g): ActionListItem => ({
             key: g.id,
-            icon: <Users size={16} color={c.textSecondary} />,
+            icon: <UsersGroup size={16} color={c.textSecondary} />,
             label: getContactDisplayName(g) || t('contacts.group', 'Group'),
             onPress: () => { void handleBulkGroupPick(g.id); },
           })),
           {
             key: 'new-group',
-            icon: <Plus size={16} color={c.primary} />,
+            icon: <UsersPlus size={16} color={c.primary} />,
             label: t('contacts.groups.create_ellipsis', 'New group…'),
             onPress: createGroupFromSelection,
             primary: true,
@@ -773,7 +777,7 @@ export default function ContactsScreen({ onOpenContact, activeContactId = null }
         items={[
           {
             key: 'export',
-            icon: <Share2 size={16} color={c.textSecondary} />,
+            icon: <Download size={16} color={c.textSecondary} />,
             label: t('contacts.bulk.export', 'Export'),
             onPress: () => { void exportSelected(); },
           },

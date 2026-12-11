@@ -22,12 +22,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
-  Columns4,
-  Grid3x3,
   ListChecks,
-  Rows2,
   Search,
-  Square,
+  Columns1, LayoutGrid, LayoutList, Calendar as CalendarIcon,
 } from '../components/icons';
 import { HeaderMenuButton, headerLeadingButton, screenHeaderRow } from '../components/ScreenHeader';
 import {
@@ -46,7 +43,6 @@ import { CalendarAccountChangedError, calendarOperationScope, useCalendarStore }
 import { useSettingsStore } from '../stores/settings-store';
 import { appendEventNote } from '../lib/calendar-event-note';
 import { toast } from '../stores/toast-store';
-import { CalendarFrame } from '../components/calendar/calendar-frame-icon';
 import { MonthView } from '../components/calendar/MonthView';
 import { MonthScrollView } from '../components/calendar/MonthScrollView';
 import { WeekView } from '../components/calendar/WeekView';
@@ -573,8 +569,8 @@ export default function CalendarScreen() {
   // The views, listed at the top of the drawer.
   const viewOptions = React.useMemo<DrawerViewOption[]>(
     () => [
-      { key: 'agenda', label: t('calendar.views.schedule', 'Schedule'), Icon: Rows2 },
-      { key: 'day', label: t('calendar.views.day', 'Day'), Icon: Square },
+      { key: 'agenda', label: t('calendar.views.schedule', 'Schedule'), Icon: LayoutList },
+      { key: 'day', label: t('calendar.views.day', 'Day'), Icon: Columns1 },
       {
         key: '3day',
         label: multiDays === 3
@@ -582,8 +578,8 @@ export default function CalendarScreen() {
           : t('calendar.views.n_days', '{count, plural, one {# day} other {# days}}', { count: multiDays }),
         Icon: Columns3,
       },
-      { key: 'week', label: t('calendar.views.week', 'Week'), Icon: Columns4 },
-      { key: 'month', label: t('calendar.views.month', 'Month'), Icon: Grid3x3 },
+      { key: 'week', label: t('calendar.views.week', 'Week'), Icon: Columns3 },
+      { key: 'month', label: t('calendar.views.month', 'Month'), Icon: LayoutGrid },
     ],
     [t, multiDays],
   );
@@ -668,7 +664,7 @@ export default function CalendarScreen() {
         return;
       }
       const occurrence = target.recurrenceId;
-      Alert.alert(event.title.replace(/^[☐☑]\s*/, '') || t('calendar.tasks.no_title', '(No title)'), undefined, [
+      Alert.alert(event.title || t('calendar.tasks.no_title', '(No title)'), undefined, [
         { text: t('common.cancel', 'Cancel'), style: 'cancel' },
         { text: t('calendar.tasks.open_task', 'Open task'), onPress: openTask },
         {
@@ -1154,7 +1150,7 @@ export default function CalendarScreen() {
             accessibilityRole="button"
             accessibilityLabel={t('calendar.events.go_to_today', 'Go to today')}
           >
-            <CalendarFrame size={26} color={c.text} strokeWidth={1.75} />
+            <CalendarIcon size={24} color={c.text} />
             <Text style={styles.todayIconText} allowFontScaling={false}>
               {dayNumberLabel(displayNow(), system)}
             </Text>

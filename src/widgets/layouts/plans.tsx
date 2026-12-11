@@ -88,7 +88,7 @@ export const InvitationsLayout: Layout = ({ s, p, f, height }) => {
       <Surface p={p}>
         <Placeholder
           p={p}
-          iconName="calendar"
+          iconName="calendarEvent"
           title={f.t('widgets.invites.empty', 'No invitations waiting')}
           click={open(links.calendar())}
         />
@@ -126,7 +126,7 @@ export const InvitationsLayout: Layout = ({ s, p, f, height }) => {
             alignItems: 'center',
           }}
         >
-          <Icon name="calendar" color={p.info} size={20} />
+          <Icon name="calendarEvent" color={p.info} size={20} />
         </FlexWidget>
         <Spacer size={12} horizontal />
         <FlexWidget style={{ flex: 1 }}>
@@ -459,7 +459,7 @@ function tasksOff(p: WidgetPalette, f: Fmt) {
     <Surface p={p}>
       <Placeholder
         p={p}
-        iconName="checklist"
+        iconName="listCheck"
         title={f.t('widgets.tasks.off', 'Tasks are off')}
         body={f.t('widgets.tasks.off_body', "Turn on tasks in the app's calendar settings")}
         click={open(links.settings('calendar'))}
@@ -484,7 +484,7 @@ export const TasksLayout: Layout = ({ s, p, f, now, height }) => {
       <Header
         p={p}
         height={headerHeight}
-        iconName="checklist"
+        iconName="listCheck"
         title={f.t('widgets.tasks.title', 'Tasks')}
         count={f.t('widgets.tasks.open_count', '{count} open', { count: openCount })}
         click={open(links.calendar())}

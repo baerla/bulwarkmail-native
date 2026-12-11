@@ -1,7 +1,7 @@
 import React from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
-import { CalendarPlus, CircleCheck, Plus } from '../icons';
+import { CalendarPlus, Plus, ListChecks } from '../icons';
 import { componentSizes, radius, spacing, typography, type ThemePalette } from '../../theme/tokens';
 import { useColors } from '../../theme/colors';
 import { useAnimDuration } from '../../theme/dynamic';
@@ -77,7 +77,7 @@ export function CalendarFab({ onNewEvent, onNewTask }: CalendarFabProps) {
               accessibilityRole="button"
               accessibilityLabel={t('calendar.events.new_task', 'New task')}
             >
-              <CircleCheck size={20} color={c.text} />
+              <ListChecks size={20} color={c.text} />
             </Pressable>
           </Animated.View>
         )}
@@ -97,7 +97,7 @@ export function CalendarFab({ onNewEvent, onNewTask }: CalendarFabProps) {
               <CalendarPlus size={24} color={c.background} />
             ) : (
               <Animated.View style={{ transform: [{ rotate }] }}>
-                <Plus size={26} color={c.background} />
+                <Plus size={24} color={c.background} />
               </Animated.View>
             )}
           </Pressable>

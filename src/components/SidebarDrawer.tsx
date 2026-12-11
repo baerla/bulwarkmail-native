@@ -5,11 +5,14 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  Inbox, Send, File as FileIcon, Trash2, Ban, Archive, Star,
-  Folder, FolderOpen, ChevronDown, ChevronRight, X, Settings, LogOut, Check, Plus,
-  Clock, Layers, Users, Tag, Mails, MoreHorizontal, Share2, MailOpen, StickyNote, AlarmClock, Flag,
-  CheckCheck, Eraser, FolderPlus, Pencil, AlertTriangle, UserMinus, Bell, BellOff, RotateCcw,
-  ArrowUp, ArrowDown,
+  Inbox, Trash2, Star,
+  Folder, ChevronDown, ChevronRight, X, Settings, LogOut, Check, Plus,
+  Users, Tag,
+  CheckCheck, FolderPlus, AlertTriangle, UserMinus, Bell, BellOff, RotateCcw,
+  ArrowUp, ArrowDown, ChevronUp,
+  TrashX, Mail, CalendarClock,
+  Stack2,
+  CursorText, Share,
   type AppIcon,
 } from './icons';
 import { moveSharedMailAccountBy, sharedMailOrderIds, sortSharedMailAccounts } from '../lib/shared-mail-order';
@@ -59,7 +62,7 @@ import {
   type NotificationMutes,
 } from '../lib/notification-mutes';
 import { serverSupportsEmailPush } from '../lib/push-notifications';
-import { mailboxIconKind, type MailboxIconKind } from '../lib/mailbox-icon';
+import { mailboxIcon } from './mailbox-icons';
 import { useSheetBottomInset } from '../lib/sheet-bottom-inset';
 import { gateFolderActions, unreadInTree } from '../lib/folder-sheet-actions';
 import { compactSharedTree, type CompactMailboxNode } from '../lib/compact-shared-mailbox';
@@ -86,30 +89,6 @@ const UNIFIED_ROLES: UnifiedRole[] = ['sent', 'drafts', 'archive', 'junk', 'tras
 // Role folders that are kept out of the own tree while a virtual row stands
 // in for them (#495).
 const HIDDEN_WITH_VIRTUAL_ROW = new Set(['scheduled']);
-
-// Distinct icons for the special-use roles (#288), else a plain folder: by
-// role only, never by name (lib/mailbox-icon.ts, #80).
-const ICONS: Record<MailboxIconKind, AppIcon> = {
-  inbox: Inbox,
-  sent: Send,
-  drafts: FileIcon,
-  trash: Trash2,
-  junk: Ban,
-  archive: Archive,
-  important: Flag,
-  flagged: Star,
-  all: Mails,
-  memos: StickyNote,
-  scheduled: Clock,
-  snoozed: AlarmClock,
-  shared: Users,
-  folder: Folder,
-  'folder-open': FolderOpen,
-};
-
-function iconFor(role: string | null | undefined, hasChildren: boolean, isExpanded: boolean): AppIcon {
-  return ICONS[mailboxIconKind(role, hasChildren, isExpanded)];
-}
 
 const ROLE_COLOR_FIXED: Record<string, string> = {
   inbox: '#60a5fa',
@@ -690,7 +669,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
       actions.push({
         key: 'empty',
         label: t('mailbox_context_menu.empty_folder', 'Empty folder'),
-        icon: Eraser,
+        icon: TrashX,
         destructive: true,
         onPress: () => Alert.alert(
           t('email_list.empty_folder.confirm_title', 'Empty folder'),
@@ -736,7 +715,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
       actions.push({
         key: 'share',
         label: t('mailbox_context_menu.share', 'Share…'),
-        icon: Share2,
+        icon: Share,
         onPress: () => setSharing({ mailbox: mb, name }),
       });
     }
@@ -744,7 +723,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
       actions.push({
         key: 'rename',
         label: t('mailbox_context_menu.rename', 'Rename...'),
-        icon: Pencil,
+        icon: CursorText,
         onPress: () => setPrompt({
           title: t('mailbox_context_menu.rename', 'Rename...'),
           message: t('mailbox_context_menu.prompt_rename', 'Enter a new name for this folder.'),
@@ -914,7 +893,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
     };
   }, [mailboxes, accountSnapshots, activeAccountId, unifiedCrossAccount, includeGroupInUnified]);
 
-  const unifiedIcon = (role: UnifiedRole): AppIcon => iconFor(role, false, false);
+  const unifiedIcon = (role: UnifiedRole): AppIcon => mailboxIcon(role, false, false);
 
   const slideX = React.useRef(new Animated.Value(-Dimensions.get('window').width)).current;
   const overlayOpacity = React.useRef(new Animated.Value(0)).current;
@@ -1071,7 +1050,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                       </View>
                       {isActive && (
                         <View style={styles.accountMenuCheckBadge}>
-                          <Check size={10} color={c.primaryForeground} strokeWidth={3} />
+                          <Check size={12} color={c.primaryForeground} strokeWidth={3} />
                         </View>
                       )}
                     </View>
@@ -1081,7 +1060,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                           {toUnicodeEmail(rowText.title)}
                         </Text>
                         {acc.isDefault && (
-                          <Star size={12} color="#f59e0b" fill="#f59e0b" />
+                          <Star size={12} color={c.textMuted} fill={c.textMuted} />
                         )}
                       </View>
                       {rowText.subtitle ? (
@@ -1090,7 +1069,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                       <View style={styles.accountMenuStatusRow}>
                         {acc.hasError ? (
                           <>
-                            <AlertTriangle size={10} color={c.error} />
+                            <AlertTriangle size={12} color={c.error} />
                             <Text style={[styles.accountMenuStatusText, { color: c.error }]} numberOfLines={1}>
                               {acc.needsSignIn
                                 ? t('sidebar.account_sign_in_again', 'Sign in again')
@@ -1227,7 +1206,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
               accessibilityState={{ selected: allInboxesShown }}
               accessibilityLabel={unreadRowLabel(unifiedInboxLabel, unifiedCounts.inbox.unread, t)}
             >
-              <Layers size={16} color={c.textSecondary} />
+              <Inbox size={16} color={c.textSecondary} />
               <Text style={styles.quickRowLabel}>{unifiedInboxLabel}</Text>
               <View style={{ flex: 1 }} />
               <RowCounts unread={unifiedCounts.inbox.unread} total={unifiedCounts.inbox.total} showTotal={showFolderTotalCount} />
@@ -1237,7 +1216,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
             style={({ pressed }) => [styles.quickRow, pressed && styles.rowPressed]}
             onPress={() => { onClose(); navigation.navigate('Scheduled'); }}
           >
-            <Clock size={16} color={c.textSecondary} />
+            <CalendarClock size={16} color={c.textSecondary} />
             <Text style={styles.quickRowLabel}>{t('sidebar.scheduled', 'Scheduled')}</Text>
           </Pressable>
 
@@ -1255,9 +1234,9 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
               {unifiedExpanded && (
                 <>
                   {([
-                    { view: 'unread' as const, Icon: MailOpen, label: t('sidebar.unified_all_unread', 'All unread'), unread: unifiedCounts.crossUnread },
+                    { view: 'unread' as const, Icon: Mail, label: t('sidebar.unified_all_unread', 'All unread'), unread: unifiedCounts.crossUnread },
                     { view: 'starred' as const, Icon: Star, label: t('sidebar.unified_all_starred', 'All starred'), unread: 0 },
-                    { view: 'all' as const, Icon: Mails, label: t('sidebar.unified_all_mail', 'All mail'), unread: unifiedCounts.crossUnread },
+                    { view: 'all' as const, Icon: Stack2, label: t('sidebar.unified_all_mail', 'All mail'), unread: unifiedCounts.crossUnread },
                   ]).filter((row) => crossViews.includes(row.view)).map((row) => (
                     <SidebarRow
                       key={row.view}
@@ -1342,7 +1321,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
                 // tapping it only opens or closes that account's folders.
                 const Icon = node.isAccountNode
                   ? Users
-                  : iconFor(node.role, hasChildren, isExpanded);
+                  : mailboxIcon(node.role, hasChildren, isExpanded);
                 const isSelected = !node.isAccountNode && !tagViewActive && !unifiedShown && node.id === currentMailboxId;
                 return (
                   <SidebarRow
@@ -1417,7 +1396,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false }: Side
               })}
               {tagsExpanded && (tagRows.hiddenCount > 0 || showAllTags) && (
                 <SidebarRow
-                  icon={<MoreHorizontal size={16} color={c.textMuted} />}
+                  icon={showAllTags ? <ChevronUp size={16} color={c.textMuted} /> : <ChevronDown size={16} color={c.textMuted} />}
                   label={showAllTags
                     ? t('sidebar.show_fewer_tags', 'Show less')
                     : t('sidebar.show_all_tags', 'Show all ({count})', { count: tagRows.hiddenCount })}

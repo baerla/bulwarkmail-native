@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Alert, Linking } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { ArrowDown, ArrowUp, Check, ChevronRight, ExternalLink, Plus, Star, Trash2, Users } from '../icons';
+import { ArrowDown, ArrowUp, Check, ChevronRight, ExternalLink, Plus, Star, Trash2, User } from '../icons';
 import { SettingsSection, SettingItem } from './settings-section';
 import Button from '../Button';
 import { spacing, radius, typography, componentSizes, type ThemePalette } from '../../theme/tokens';
@@ -250,7 +250,7 @@ export function AccountSettings() {
                     accessibilityRole="button"
                     accessibilityLabel={t('settings.account.accounts.set_default', 'Set as default')}
                   >
-                    <Star size={14} color={isDefault ? c.warning : c.mutedForeground} fill={isDefault ? c.warning : 'transparent'} />
+                    <Star size={14} color={isDefault ? c.textMuted : c.textSecondary} fill={isDefault ? c.textMuted : 'transparent'} />
                   </Pressable>
                   <Pressable
                     style={styles.iconBtn}
@@ -305,7 +305,7 @@ export function AccountSettings() {
                   ]}
                 >
                   <View style={[styles.avatar, { backgroundColor: c.muted }]}>
-                    <Users size={14} color={c.mutedForeground} />
+                    <User size={14} color={c.mutedForeground} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.rowName} numberOfLines={1}>{s.name}</Text>

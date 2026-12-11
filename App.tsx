@@ -8,7 +8,7 @@ import {
 } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Mail, Calendar, BookUser, HardDrive, Settings } from './src/components/icons';
+import { Mail, Calendar, Users, Settings, Folder } from './src/components/icons';
 
 import { createStateBaseline, startLiveUpdates, type LiveUpdatesHandle } from './src/api/push-stream';
 import { jmapClient } from './src/api/jmap-client';
@@ -372,7 +372,7 @@ function MainTabsNavigator({ navigation }: NativeStackScreenProps<RootStackParam
         options={{
           title: tabLabels.contacts,
           tabBarButtonTestID: 'tab-contacts',
-          tabBarIcon: ({ color, size }) => <BookUser size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Users size={size} color={color} />,
           tabBarItemStyle: hasContacts ? tabItemStyle : [tabItemStyle, disabledTabStyle],
           tabBarAccessibilityLabel: hasContacts ? tabLabels.contacts : unavailable(tabLabels.contacts),
           ...(contactsAllowed ? null : hiddenTab),
@@ -389,7 +389,7 @@ function MainTabsNavigator({ navigation }: NativeStackScreenProps<RootStackParam
         options={{
           title: tabLabels.files,
           tabBarButtonTestID: 'tab-files',
-          tabBarIcon: ({ color, size }) => <HardDrive size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Folder size={size} color={color} />,
           tabBarItemStyle: hasFiles ? tabItemStyle : [tabItemStyle, disabledTabStyle],
           tabBarAccessibilityLabel: hasFiles ? tabLabels.files : unavailable(tabLabels.files),
           ...(filesAllowed ? null : hiddenTab),
@@ -514,6 +514,9 @@ export default function App() {
   const offlineCacheDays = useSettingsStore((s) => s.offlineCacheDays);
   const offlineCacheMaxMB = useSettingsStore((s) => s.offlineCacheMaxMB);
   const haveLiveSession = useAuthStore((s) => s.session != null);
+  // The account with a live session: a switch keeps a session up throughout,
+  // and the account switched to needs a sync of its own.
+  const liveAccountId = useAuthStore((s) => (s.session != null ? s.activeAccountId : null));
   React.useEffect(() => {
     void useOfflineCacheStore.getState().hydrate();
     // Attachments shared out of the app linger in the cache dir; drop the
@@ -521,13 +524,13 @@ export default function App() {
     void sweepStaleExportFiles();
   }, []);
   React.useEffect(() => {
-    if (!offlineCacheEnabled || !haveLiveSession) return;
+    if (!offlineCacheEnabled || !liveAccountId) return;
     // Slight delay so cold start doesn't compete with the inbox load.
     const t = setTimeout(() => {
       void runOfflineSync({ days: offlineCacheDays, maxMB: offlineCacheMaxMB });
     }, 2000);
     return () => clearTimeout(t);
-  }, [offlineCacheEnabled, offlineCacheDays, offlineCacheMaxMB, haveLiveSession]);
+  }, [offlineCacheEnabled, offlineCacheDays, offlineCacheMaxMB, liveAccountId]);
 
   // Drain the offline action queue (outbox) as soon as we have a live session,
   // and again whenever the network comes back. The flush itself no-ops when

@@ -10,8 +10,9 @@ import DateTimePicker, { type DateTimePickerEvent } from '@react-native-communit
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import {
-  ArrowLeft, Mail, Phone, Building, MapPin, Cake, Tag, FileText, User, Check, Calendar,
-  Camera, X as XIcon, Globe, Heart, UserCircle, Plus, ChevronDown, ChevronRight, Book, Users,
+  ArrowLeft, Mail, Phone, Building, MapPin, Cake, Tag, User, Check, Calendar,
+  Camera, X as XIcon, Globe, Heart, UserCircle, Plus, ChevronDown, ChevronRight, Book, UsersGroup,
+  StickyNote,
 } from '../components/icons';
 import type { RootStackParamList } from '../navigation/types';
 import type { ContactCard } from '../api/types';
@@ -516,7 +517,7 @@ export default function ContactFormScreen() {
         : null;
   const photoPlaceholder = (
     <View style={[styles.photoThumb, styles.photoPlaceholder]}>
-      <Camera size={28} color={c.textMuted} />
+      <Camera size={32} color={c.textMuted} />
     </View>
   );
 
@@ -548,7 +549,7 @@ export default function ContactFormScreen() {
 
   const notesSection = (
     <Section
-      icon={<FileText size={16} color={c.textMuted} />}
+      icon={<StickyNote size={16} color={c.textMuted} />}
       label={t('contacts.form.note', 'Notes')}
       collapsible
       defaultOpen={form.notes.length > 0}
@@ -596,7 +597,7 @@ export default function ContactFormScreen() {
               style={styles.keywordChip}
             >
               <Text style={styles.keywordChipText}>{kw}</Text>
-              <XIcon size={11} color={c.primary} />
+              <XIcon size={12} color={c.primary} />
             </Pressable>
           ))}
         </View>
@@ -723,7 +724,7 @@ export default function ContactFormScreen() {
           <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
             {addressBookSection}
 
-            <Section icon={<Users size={16} color={c.textMuted} />} label={t('contacts.group', 'Group')}>
+            <Section icon={<UsersGroup size={16} color={c.textMuted} />} label={t('contacts.group', 'Group')}>
               <Field label={t('contacts.groups.name_label', 'Group Name')}>
                 <TextInput
                   accessibilityLabel={t('contacts.groups.name_label', 'Group Name')}
@@ -737,7 +738,7 @@ export default function ContactFormScreen() {
               </Field>
             </Section>
 
-            <Section icon={<User size={16} color={c.textMuted} />} label={t('contacts.groups.members_with_count', 'Members ({count})', { count: memberContacts.length })}>
+            <Section icon={<UsersGroup size={16} color={c.textMuted} />} label={t('contacts.groups.members_with_count', 'Members ({count})', { count: memberContacts.length })}>
               {memberContacts.map((m) => {
                 const email = getContactPrimaryEmail(m);
                 return (

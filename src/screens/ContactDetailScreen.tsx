@@ -11,9 +11,13 @@ import { useNavigation, useRoute, type RouteProp } from '@react-navigation/nativ
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   ArrowLeft, Pencil, Trash2, Mail, Phone, MessageSquare, Share2, MapPin,
-  Building, Cake, Heart, Globe, Tag, Users, FileText, BookUser,
-  Copy, MoreHorizontal, Calendar as CalendarIcon, UserCircle, Languages,
-  Clock, KeyRound, FolderInput, Plus,
+  Building, Cake, Heart, Globe, Tag, Users, UsersGroup,
+  Copy, Calendar as CalendarIcon, UserCircle, Languages,
+  Clock, KeyRound, FolderInput,
+  Download, StickyNote,
+  CopyPlus,
+  Book, UsersPlus,
+  MoreVertical,
 } from '../components/icons';
 import type { RootStackParamList } from '../navigation/types';
 import { openExternalUrl } from '../lib/open-url';
@@ -352,12 +356,12 @@ export default function ContactDetailScreen() {
   const readOnly = isContactReadOnly(contact, addressBooks);
   const moreItems = [
     !isGroup(contact) && {
-      icon: <Copy size={16} color={c.text} />,
+      icon: <CopyPlus size={16} color={c.text} />,
       label: t('contacts.context_menu.duplicate', 'Duplicate'),
       onPress: () => { void doDuplicate(); },
     },
     !isGroup(contact) && {
-      icon: <Users size={16} color={c.text} />,
+      icon: <UsersPlus size={16} color={c.text} />,
       label: t('contacts.context_menu.add_to_group', 'Add to group'),
       onPress: () => setGroupPickerOpen(true),
     },
@@ -367,7 +371,7 @@ export default function ContactDetailScreen() {
       onPress: () => setMoveOpen(true),
     },
     {
-      icon: <Share2 size={16} color={c.text} />,
+      icon: <Download size={16} color={c.text} />,
       label: t('contacts.context_menu.export_vcard', 'Export as vCard'),
       onPress: () => { void doShare(); },
     },
@@ -417,7 +421,7 @@ export default function ContactDetailScreen() {
             accessibilityRole="button"
             accessibilityLabel={t('contacts.detail.more_actions', 'More actions')}
           >
-            <MoreHorizontal size={20} color={c.text} />
+            <MoreVertical size={20} color={c.text} />
           </Pressable>
         </View>
       </View>
@@ -716,7 +720,7 @@ export default function ContactDetailScreen() {
           )}
 
           {memberContacts.length > 0 && (
-            <Section icon={<Users size={16} color={c.textMuted} />} label={t('contacts.groups.members_with_count', 'Members ({count})', { count: memberContacts.length })}>
+            <Section icon={<UsersGroup size={16} color={c.textMuted} />} label={t('contacts.groups.members_with_count', 'Members ({count})', { count: memberContacts.length })}>
               {memberContacts.map((m) => (
                 <Pressable
                   key={m.id}
@@ -740,7 +744,7 @@ export default function ContactDetailScreen() {
           )}
 
           {notes.length > 0 && (
-            <Section icon={<FileText size={16} color={c.textMuted} />} label={t('contacts.detail.notes', 'Notes')}>
+            <Section icon={<StickyNote size={16} color={c.textMuted} />} label={t('contacts.detail.notes', 'Notes')}>
               {notes.map((n, i) => (
                 <Text key={i} style={styles.noteText}>{n.note}</Text>
               ))}
@@ -748,7 +752,7 @@ export default function ContactDetailScreen() {
           )}
 
           {bookNames.length > 0 && (
-            <Section icon={<BookUser size={16} color={c.textMuted} />} label={t('contacts.address_books.address_book', 'Address Book')}>
+            <Section icon={<Book size={16} color={c.textMuted} />} label={t('contacts.address_books.address_book', 'Address Book')}>
               {bookNames.map((n, i) => (
                 <Text key={i} style={styles.value}>{n}</Text>
               ))}
@@ -793,7 +797,7 @@ export default function ContactDetailScreen() {
         onClose={() => setGroupPickerOpen(false)}
         items={[
           ...groups.map((g): MoreItem => ({
-            icon: <Users size={16} color={c.text} />,
+            icon: <UsersGroup size={16} color={c.text} />,
             label: getContactDisplayName(g) || t('contacts.group', 'Group'),
             onPress: () => {
               addContactsToGroup(g.id, [contact.id]).catch((err) => {
@@ -803,7 +807,7 @@ export default function ContactDetailScreen() {
           })),
           ...(groups.length > 0 ? [{ separator: true } as MoreItem] : []),
           {
-            icon: <Plus size={16} color={c.text} />,
+            icon: <UsersPlus size={16} color={c.text} />,
             label: t('contacts.groups.create_ellipsis', 'New group…'),
             onPress: () => navigation.navigate('ContactForm', { asGroup: true, memberIds: [contact.id] }),
           },

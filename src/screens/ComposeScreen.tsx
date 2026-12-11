@@ -11,8 +11,10 @@ import {
   X, Send, Paperclip, ChevronDown, Bold, Italic, Underline, Strikethrough,
   List, ListOrdered, Link2, Link2Off, Image as ImageIcon, Quote,
   Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, RemoveFormatting,
-  Undo2, Redo2, FileText, Clock, Check, Palette, Table, LayoutTemplate, MailCheck,
-  Tag, Type, Highlighter, Trash2, Settings, BookUser, Camera, Smartphone, FolderOpen,
+  Undo2, Redo2, FileText, Check, Table, LayoutTemplate, MailCheck,
+  Tag, Type, Highlighter, Trash2, Settings, Users, Camera, Smartphone,
+  CalendarClock,
+  Folder, AdjustmentsHorizontal, Baseline,
 } from '../components/icons';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
@@ -2284,7 +2286,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     { label: t('email_composer.attach_this_device', 'This device'), icon: <Smartphone size={18} color={c.textSecondary} />, onPress: () => { void pickFileAttachments(); } },
     ...(hasServerFiles ? [{
       label: t('email_composer.attach_bulwark_files', 'Bulwark Files'),
-      icon: <FolderOpen size={18} color={c.textSecondary} />,
+      icon: <Folder size={18} color={c.textSecondary} />,
       onPress: () => { if (!refuseAttachAfterSwitch()) setFilesPickerOpen(true); },
     }] : []),
   ];
@@ -3279,7 +3281,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
             accessibilityLabel={t('compose_send.picker_button', 'Add from contacts')}
             testID="composer-recipient-picker"
           >
-            <BookUser size={18} color={c.textSecondary} />
+            <Users size={18} color={c.textSecondary} />
           </Pressable>
         )}
         {field === 'to' && !ccVisible && (
@@ -3355,7 +3357,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
               accessibilityRole="button"
               accessibilityLabel={t('email_composer.schedule_send', 'Schedule send')}
             >
-              <Clock size={20} color={canSend ? c.text : c.textMuted} />
+              <CalendarClock size={20} color={canSend ? c.text : c.textMuted} />
             </Pressable>
           )}
           <Button
@@ -3477,7 +3479,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
               ref={editorRef}
               initialHtml={editorSeedHtml}
               blockRemoteImages={blockRemoteImages}
-              // A reply's quoted history starts folded behind "•••" and still
+              // A reply's quoted history starts folded behind the dots toggle and still
               // goes out with the reply (webmail #1405). Only the editor built
               // on open: one rebuilt by a switch from plain text shows it all.
               collapseQuote={collapseReplyQuote && editorSeedHtml === initialBodyHtml}
@@ -3532,7 +3534,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
               icon={<MailCheck size={18} color={requestReadReceipt ? c.primary : c.textSecondary} />} />
             <ToolbarButton active={activeComposerOptionCount(composerOptions) > 0} onPress={() => setOptionsSheetOpen(true)}
               label={t('email_composer.options', 'Options')}
-              icon={<Settings size={18} color={activeComposerOptionCount(composerOptions) > 0 ? c.primary : c.textSecondary} />} />
+              icon={<AdjustmentsHorizontal size={18} color={activeComposerOptionCount(composerOptions) > 0 ? c.primary : c.textSecondary} />} />
             <ToolbarButton active={tagTokens.length > 0} onPress={() => setTagSheetOpen(true)}
               label={t('email_composer.tags', 'Tags')}
               icon={<Tag size={18} color={tagTokens.length > 0 ? c.primary : c.textSecondary} />} />
@@ -3560,7 +3562,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
                   icon={<Strikethrough size={18} color={selState.strikeThrough ? c.primary : c.textSecondary} />} />
                 <ToolbarButton onPress={() => setColorTarget('text')}
                   label={t('email_composer.toolbar.text_color', 'Text color')}
-                  icon={<Palette size={18} color={c.textSecondary} />} />
+                  icon={<Baseline size={18} color={c.textSecondary} />} />
                 <ToolbarButton onPress={() => setColorTarget('background')}
                   label={t('email_composer.toolbar.background_color', 'Background color')}
                   icon={<Highlighter size={18} color={c.textSecondary} />} />
@@ -3828,7 +3830,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
                 style={styles.scheduleRow}
                 onPress={() => onScheduleConfirm(preset.date)}
               >
-                <Clock size={16} color={c.textSecondary} />
+                <CalendarClock size={16} color={c.textSecondary} />
                 <Text style={styles.scheduleRowLabel}>{preset.label}</Text>
                 <Text style={styles.scheduleRowTime}>{formatWhen(preset.date)}</Text>
               </Pressable>
