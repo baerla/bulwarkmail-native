@@ -90,7 +90,7 @@
     },
     {
       "name": "expo-font",
-      "version": "56.0.7",
+      "version": "58.0.12",
       "license": "MIT",
       "url": "https://docs.expo.dev/versions/latest/sdk/font/"
     },
@@ -267,12 +267,6 @@
       "version": "0.13.0",
       "license": "MIT",
       "url": "https://docs.swmansion.com/react-native-worklets"
-    },
-    {
-      "name": "webcrypto-liner",
-      "version": "1.4.3",
-      "license": "MIT",
-      "url": "https://github.com/PeculiarVentures/webcrypto-liner"
     },
     {
       "name": "zustand",

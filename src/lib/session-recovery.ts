@@ -6,7 +6,7 @@
  * and nothing that needs one (push, the foreground refresh, a pull to
  * refresh) reaches the server. retrySession loads it again; this decides when.
  */
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState } from 'react-native';
 import { useAuthStore } from '../stores/auth-store';
 import { useNetworkStore } from '../stores/network-store';
 
@@ -46,7 +46,7 @@ export const SESSION_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 
  * function.
  */
 export function watchSessionRecovery(): () => void {
-  let last: AppStateStatus = AppState.currentState;
+  let last: string | null | undefined = AppState.currentState;
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;

@@ -28,6 +28,7 @@ const KEPT_MARKUP: Record<string, string> = {
 /** Drawables that are artwork, not pack icons. */
 const KEPT_DRAWABLES: Record<string, string> = {
   'ic_notification.xml': 'the Bulwark logo for the status bar',
+  'ic_launcher_foreground.xml': 'the app icon (adaptive icon foreground)',
 };
 
 function sources(dir: string, out: string[] = []): string[] {
