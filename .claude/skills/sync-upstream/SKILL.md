@@ -15,7 +15,25 @@ Run autonomously. Only ask the user if a conflict matches none of the rules belo
 3. List conflicts: `git diff --name-only --diff-filter=U`. Resolve by the rules below.
 4. `git add -A`, then commit the merge (Conflict-free message: `Merge upstream/main into main`, plus the Co-Authored-By line from the session).
 5. Verify: `npm install` (needs `--allow-git=all` here, since the lockfile pins `elliptic` from git; ask the user to approve if auto mode blocks it), then `npm run typecheck` and `npm test`. Fix fallout (e.g. type errors from merged code) in a separate `fix:` commit.
-6. Do not push unless asked.
+6. Push `main` to `origin` once checks pass (the user has asked for this on every sync so far).
+7. Watch CI: `gh run list --limit 1`, then `gh run watch <id> --exit-status`. CI only runs typecheck and unit tests.
+8. Install on the phone (see below).
+
+## Known pitfalls
+
+- `android/gradle/wrapper/gradle-wrapper.properties`: keep **Gradle 9.4.1**. 9.9.3 (the fork's "upgrade gradle" commit) fails with "Module was compiled with an incompatible version of Kotlin" in Expo's Gradle plugin. Upstream uses 8.14.3; do not take that either.
+- `webcrypto-liner` is removed on purpose (it pulled in a git-hosted `elliptic` fork that `npm install` refuses). Nothing imports it; if upstream re-adds it, drop it again and use `react-native-quick-crypto`.
+- After merge: `src/lib/session-recovery.ts` needs `let last: string | null | undefined` (no `AppStateStatus`) or typecheck fails.
+- `src/lib/licences.json` versions must match `node_modules` (licences test); update them after any dependency bump. The fork's `ic_launcher_foreground.xml` must stay in `KEPT_DRAWABLES` in `src/components/icons/__tests__/no-own-glyphs.test.ts`.
+- `src/lib/__tests__/single-byte-text-decoder.test.ts` fails locally on Node 26 but passes in CI; ignore it.
+- `npm audit fix` (no `--force`) is fine. Leftover minimatch/css-what findings only offer breaking downgrades; do not use `--force`.
+- `npm run android` fails: the app has `github` and `play` flavors. Local debug builds are signed with the debug key and cannot update the release-signed app on the phone (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`); uninstalling would wipe app data, so never do that without asking.
+
+## Installing on the phone (user's choice: release-signed build via CI)
+
+1. The release tag is the **latest upstream tag** (`git ls-remote --tags upstream`). If that tag already exists on `origin` with a release, do not attach to it (it would overwrite the published APK).
+2. Run `gh workflow run release-android.yml --ref main` (leave `attach_to_release_tag` empty), watch it with `gh run watch <id> --exit-status` (about 22 min, run it in the background).
+3. Download the APK artifact into the scratchpad: `gh run download <id> -n <apk artifact> -D <dir>`, then `adb install -r <apk>`. Same versionCode is allowed with `-r`; a lower one is a downgrade and is refused.
 
 ## Conflict rules (decided by the user, apply without asking)
 
