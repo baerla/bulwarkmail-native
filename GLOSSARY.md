@@ -10,3 +10,11 @@
 _Avoid_: widget filter, hidden widget calendars
 
 **Event widget**: Any home-screen widget that shows calendar events: Agenda, This week, Month, Today, Next event, Date and next two, Up next, Today overview, Mail and next event, Countdown, Free time, Invitations. Every event widget has a widget calendar selection.
+
+## Widgets
+
+**Widget refresh**: One run that fetches the data the placed widgets show, stores it as the widget snapshot and redraws every placed widget. Several requests that arrive close together share one run.
+
+**Refresh trigger**: What started a widget refresh. One of: *worker* (the recurring background job), *background* (the app left the screen), *push* (a push message arrived), *foreground* (the app saw a change while open), *launcher* (Android's own periodic widget update, the fallback), *widget added*. The latest refresh and its trigger are shown in Settings.
+
+**Refresh record**: The last widget refresh's time, trigger and outcome, kept so the user can see which trigger is keeping their widgets current.
