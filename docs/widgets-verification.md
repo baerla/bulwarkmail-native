@@ -343,6 +343,28 @@ Existing widgets start on "Same as calendar view", which now includes the
 calendars of every signed-in account, not only the active one. Tapping another
 account's event opens it read-only without switching accounts.
 
+## Periodic refresh (docs/adr/0002): device checks (not yet run)
+
+The 30-minute WorkManager job, the expedited job queued when the app leaves
+the screen, and the refresh record (Settings → Storage & backup →
+Troubleshooting → Home-screen widgets). Each check is one row; record the
+result in the Result column.
+
+| Case | Expected | Result |
+|---|---|---|
+| Worker in Doze (`adb shell dumpsys deviceidle force-idle`, then run the job) | the refresh record shows `background job` with a new time | |
+| After reboot, with a widget placed | the job still runs at the next 30-minute mark | |
+| After `kill -9` of the app process | the job still runs (its trigger is `background job`) | |
+| Airplane mode on, then off | no record is written while offline; the next online run records `background job` | |
+| Last widget removed | the job is cancelled (`dumpsys jobscheduler` / WorkManager inspector shows no periodic work) | |
+| Leave the app (Home) | the record shows `app left the screen` within a few seconds | |
+
+Battery optimisation advice (documentation only; the app does not prompt):
+turn off battery optimisation for Bulwark (Settings → Apps → Bulwark →
+Battery → Unrestricted). Vendors with their own battery managers may need
+the same on their settings page; without it the job can be delayed by
+hours, and the launcher's timer and push are then the only triggers.
+
 ## Open
 
 - A0 cannot be shown on this emulator, where each registration takes

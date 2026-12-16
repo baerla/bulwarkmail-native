@@ -10,43 +10,50 @@ vi.mock('../state', () => ({ replaceAll: vi.fn() }));
 
 const { handleAppState } = await import('../sync');
 
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
 afterEach(() => {
   vi.useRealTimers();
   refreshSnapshot.mockClear();
+  native.BulwarkWidgets = undefined;
 });
 
 describe('widget sync', () => {
-  it('refreshes when the app goes to the background without waiting for a timer', async () => {
-    // React Native pauses JS timers while the activity is in the background,
-    // so not even a zero-delay timer may stand between leaving the app and
-    // the refresh. Fake timers that never advance stand in for that.
-    vi.useFakeTimers();
-    handleAppState('background');
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    expect(refreshSnapshot).toHaveBeenCalledTimes(1);
-  });
-
-  it('hands the refresh to a headless task where the app has one', async () => {
+  it('queues the expedited refresh job when the app goes to the background', async () => {
     vi.useFakeTimers();
     const refreshInBackground = vi.fn(async () => true);
     native.BulwarkWidgets = { refreshInBackground };
     handleAppState('background');
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await settle();
     expect(refreshInBackground).toHaveBeenCalledTimes(1);
+    // The job runs the refresh headlessly; the backgrounded app never fetches in place.
     expect(refreshSnapshot).not.toHaveBeenCalled();
+  });
 
-    // Android refused to start the service: refresh in place after all.
-    refreshInBackground.mockResolvedValueOnce(false);
+  it('does not fetch in place when the job could not be queued', async () => {
+    vi.useFakeTimers();
+    native.BulwarkWidgets = { refreshInBackground: vi.fn(async () => false) };
     handleAppState('background');
-    for (let i = 0; i < 10; i++) await Promise.resolve();
-    expect(refreshSnapshot).toHaveBeenCalledTimes(1);
-    native.BulwarkWidgets = undefined;
+    await settle();
+    expect(refreshSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('does not fetch in place without the native module either', async () => {
+    vi.useFakeTimers();
+    handleAppState('background');
+    await settle();
+    expect(refreshSnapshot).not.toHaveBeenCalled();
   });
 
   it('leaves the app coming back to the scheduled refreshes', async () => {
     vi.useFakeTimers();
+    const refreshInBackground = vi.fn(async () => true);
+    native.BulwarkWidgets = { refreshInBackground };
     handleAppState('active');
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await settle();
+    expect(refreshInBackground).not.toHaveBeenCalled();
     expect(refreshSnapshot).not.toHaveBeenCalled();
   });
 });

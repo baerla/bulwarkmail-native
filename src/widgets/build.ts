@@ -28,6 +28,7 @@ import { fetchInboxPreview, fetchMailSection, openClient, type MailSection } fro
 import { normalizeHex } from './theme';
 import { resolveAvatarImages } from './avatar-images';
 import { storeRefresh } from './state';
+import { saveRefreshRecord, type RefreshRecord, type RefreshTrigger } from './refresh-record';
 import { listLocals } from './local-state';
 import { accountOfKey, calendarKey, customKeysOf } from './calendar-selection';
 import { loadCalendars, loadEventsInRange as loadOtherEvents, loadSelfEmails, supportsCalendars } from './calendar-jmap';
@@ -667,6 +668,8 @@ async function borrowSingleton(registryAccountId: string): Promise<boolean> {
 }
 
 let inflight: Promise<WidgetSnapshot> | null = null;
+/** Outcome of the most recent run, for callers that joined it. */
+let lastRun: Omit<RefreshRecord, 'trigger'> | null = null;
 
 /**
  * Fetch fresh data and store it. Concurrent callers share one run: every
@@ -677,22 +680,39 @@ let inflight: Promise<WidgetSnapshot> | null = null;
  * `after` is for callers that just changed something on the server (a widget
  * button): a run already in flight may have read the server before that
  * change, so they wait for it and start (or join) the next one instead.
+ *
+ * `trigger` says what started the run and is written with its outcome as
+ * the refresh record (./refresh-record.ts). A caller that joins a run in
+ * flight writes the same outcome under its own trigger, so the record names
+ * the mechanism that asked last (a periodic job that joins the app's own
+ * refresh shows as 'worker', not 'foreground'). Button taps carry no trigger
+ * of their own and count as 'foreground'.
  */
-export async function refreshSnapshot(opts?: { after?: 'change' }): Promise<WidgetSnapshot> {
+export async function refreshSnapshot(opts?: { after?: 'change'; trigger?: RefreshTrigger }): Promise<WidgetSnapshot> {
+  const trigger = opts?.trigger ?? 'foreground';
   if (opts?.after === 'change' && inflight) {
     await inflight.catch(() => undefined);
-    return refreshSnapshot();
+    return refreshSnapshot({ trigger });
   }
-  if (inflight) return inflight;
+  if (inflight) {
+    const next = await inflight;
+    if (lastRun) await saveRefreshRecord({ ...lastRun, trigger });
+    return next;
+  }
   inflight = (async () => {
     const startedAt = Date.now();
     const previous = (await loadSnapshot()) ?? emptySnapshot();
     try {
       const next = await buildSnapshot(previous);
       await storeRefresh(next, startedAt);
+      lastRun = { at: startedAt, ok: true };
+      await saveRefreshRecord({ at: startedAt, trigger, ok: true });
       return next;
     } catch (err) {
       console.warn('[widgets] refresh failed', err);
+      const error = err instanceof Error ? err.message : String(err);
+      lastRun = { at: startedAt, ok: false, error };
+      await saveRefreshRecord({ at: startedAt, trigger, ok: false, error });
       return previous;
     } finally {
       inflight = null;

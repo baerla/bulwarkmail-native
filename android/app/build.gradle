@@ -305,6 +305,10 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
 
+    // WorkManager: the widget refresh job (docs/adr/0002). Declared here so its
+    // version is not decided by react-native-android-widget, which also uses it.
+    implementation("androidx.work:work-runtime:2.8.1")
+
     // UnifiedPush - Google-free push via a user-chosen distributor app such
     // as ntfy. Coexists with FCM; the user picks the transport in settings.
     // NOTE: 3.3.2-3.3.4 are built with Kotlin 2.3 and break this project's

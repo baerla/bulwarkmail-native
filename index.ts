@@ -12,6 +12,7 @@ import { registerWidgetConfigurationScreen, registerWidgetTaskHandler } from 're
 import { pushBackgroundTask } from './src/lib/push-background-task';
 import { widgetTaskHandler } from './src/widgets/task-handler';
 import { refreshWidgetsInBackground } from './src/widgets/sync';
+import { triggerFrom } from './src/widgets/refresh-record';
 import { perfMark } from './src/lib/perf-marks';
 
 // Every import above has run: the bundle is loaded (performance harness).
@@ -23,13 +24,13 @@ import { markUiStarted } from './src/widgets/ui-presence';
 // before the native service tries to invoke the task. New mail also refreshes
 // any home-screen widgets (a no-op when none are placed).
 AppRegistry.registerHeadlessTask('BulwarkPushTask', () => async (data: Parameters<typeof pushBackgroundTask>[0]) => {
-  await Promise.allSettled([pushBackgroundTask(data), refreshWidgetsInBackground()]);
+  await Promise.allSettled([pushBackgroundTask(data), refreshWidgetsInBackground('push')]);
 });
 
 // Notification quick actions (Mark as read, Delete): run without launching the app UI.
 AppRegistry.registerHeadlessTask('BulwarkNotificationAction', () => async (data: unknown) => {
   const { handleNotificationAction } = require('./src/lib/push-background-task') as typeof import('./src/lib/push-background-task');
-  await Promise.allSettled([handleNotificationAction(data), refreshWidgetsInBackground()]);
+  await Promise.allSettled([handleNotificationAction(data), refreshWidgetsInBackground('push')]);
 });
 
 // Device sync (Android, #34): the contacts and calendar sync adapters run the
@@ -49,8 +50,9 @@ registerWidgetConfigurationScreen((props) => {
   const Screen = (require('./src/widgets/config/WidgetCalendarConfigScreen') as typeof import('./src/widgets/config/WidgetCalendarConfigScreen')).default;
   return createElement(Screen, props);
 });
-// ...and leaving the app refreshes them in one (BulwarkWidgetRefreshService).
-AppRegistry.registerHeadlessTask('BulwarkWidgetRefresh', () => refreshWidgetsInBackground);
+// The widgets' refresh (docs/adr/0002): the WorkManager job (BulwarkWidgetRefreshWorker)
+// runs this with its trigger ('worker' or 'background') as data.
+AppRegistry.registerHeadlessTask('BulwarkWidgetRefresh', () => (data?: { trigger?: unknown }) => refreshWidgetsInBackground(triggerFrom(data?.trigger)));
 
 // A headless push task evaluates this file too, so App is required when the
 // UI first renders instead of imported above: importing it here would load

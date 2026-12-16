@@ -4,8 +4,10 @@
 // changed: mail or calendar data, the theme or clock settings, and when the
 // app goes to the background (the most likely moment to glance at a widget).
 
-import { AppState, NativeModules, Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { readRegistry, refreshSnapshot } from './build';
+import { requestBackgroundRefresh, schedulePeriodicRefresh } from './refresh-job';
+import type { RefreshTrigger } from './refresh-record';
 import { hasPlacedWidgets, redrawAll } from './render';
 import { emptySnapshot } from './snapshot';
 import { replaceAll } from './state';
@@ -22,7 +24,7 @@ async function run(): Promise<void> {
   try {
     if (!(await hasPlacedWidgets())) return;
     // Something changed since a refresh already running started; join the next one.
-    await refreshSnapshot({ after: 'change' });
+    await refreshSnapshot({ after: 'change', trigger: 'foreground' });
     await redrawAll();
   } catch (err) {
     console.warn('[widgets] sync failed', err);
@@ -38,11 +40,12 @@ function schedule(delayMs: number, urgent = false): void {
 
 /**
  * Leaving the app is the most likely moment to glance at a widget, so the
- * widgets refresh right then, in a headless task of their own
- * (BulwarkWidgetRefreshService). React Native pauses JS timers while the app
- * is in the background, and fetch hands every response over through a timer,
- * so a refresh run by the backgrounded app itself stops at its first request;
- * a running headless task keeps timers going.
+ * widgets refresh right then. The refresh is an expedited WorkManager job
+ * (docs/adr/0002) that runs the headless task of its own: React Native pauses
+ * JS timers while the app is in the background, and fetch hands every
+ * response over through a timer, so a refresh run by the backgrounded app
+ * itself stalls at its first request. If Android does not queue the job, the
+ * launcher's timer and the 30-minute job still refresh the widgets.
  */
 export function handleAppState(next: string): void {
   if (next !== 'background') return;
@@ -54,12 +57,7 @@ export function handleAppState(next: string): void {
     void redrawAll().catch(() => undefined);
     return;
   }
-  const native = NativeModules.BulwarkWidgets as { refreshInBackground?: () => Promise<boolean> } | undefined;
-  void (native?.refreshInBackground?.() ?? Promise.resolve(false))
-    .catch(() => false)
-    .then((started) => {
-      if (!started) void run();
-    });
+  void requestBackgroundRefresh();
 }
 
 /** Start following app state; returns the cleanup. No-op off Android and iOS. */
@@ -69,6 +67,10 @@ export function startWidgetSync(): () => void {
   const { useCalendarStore } = require('../stores/calendar-store') as typeof import('../stores/calendar-store');
   const { useSettingsStore } = require('../stores/settings-store') as typeof import('../stores/settings-store');
 
+  // Widgets placed before this version (or after a reboot without a job) get the 30-minute job here.
+  if (Platform.OS === 'android') {
+    void hasPlacedWidgets(0).then((placed) => { if (placed) void schedulePeriodicRefresh(); });
+  }
   schedule(3000, true);
   const unsubscribers = [
     useEmailStore.subscribe((state, prev) => {
@@ -109,15 +111,19 @@ export async function signOutWidgets(): Promise<void> {
 }
 
 /**
- * Called from the push headless task: new mail arrived while the app was in
- * the background. Skipped entirely when no widget is placed.
+ * The headless refresh: the 30-minute job, the expedited job the app queues
+ * when it leaves the screen, a push or a notification action. Skipped
+ * entirely when no widget is placed.
  */
-export async function refreshWidgetsInBackground(): Promise<void> {
+export async function refreshWidgetsInBackground(trigger: RefreshTrigger): Promise<void> {
   if (Platform.OS !== 'android') return;
   try {
     if (!(await hasPlacedWidgets(0))) return;
-    // Something changed since a refresh already running started; join the next one.
-    await refreshSnapshot({ after: 'change' });
+    // Push and notification actions follow a change on the server, which a run
+    // already in flight may have read before; they wait for the next run. The
+    // periodic job and the app leaving the screen only need data: they join the
+    // run in flight and record it under their own trigger.
+    await refreshSnapshot(trigger === 'push' ? { after: 'change', trigger } : { trigger });
     await redrawAll();
   } catch (err) {
     console.warn('[widgets] background refresh failed', err);

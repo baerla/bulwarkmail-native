@@ -8,22 +8,41 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 
-/** JS side: src/widgets/sync.ts. */
+/** JS side: src/widgets/refresh-job.ts and src/widgets/sync.ts. */
 class BulwarkWidgetsModule(reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
 
     override fun getName(): String = "BulwarkWidgets"
 
-    /** Starts BulwarkWidgetRefreshService; resolves false when Android refuses the start. */
+    /** Queues the expedited refresh the app asks for when it leaves the screen; resolves false if it could not be queued. */
     @ReactMethod
     fun refreshInBackground(promise: Promise) {
         try {
-            reactApplicationContext.startService(Intent(reactApplicationContext, BulwarkWidgetRefreshService::class.java))
+            BulwarkWidgetRefreshScheduler.refreshInBackground(reactApplicationContext)
             promise.resolve(true)
-        } catch (e: IllegalStateException) {
-            // Background start limits (the app left the foreground too long ago).
+        } catch (e: RuntimeException) {
             promise.resolve(false)
-        } catch (e: SecurityException) {
+        }
+    }
+
+    /** Keeps the 30-minute refresh job while a widget is placed. */
+    @ReactMethod
+    fun schedulePeriodic(promise: Promise) {
+        try {
+            BulwarkWidgetRefreshScheduler.schedulePeriodic(reactApplicationContext)
+            promise.resolve(true)
+        } catch (e: RuntimeException) {
+            promise.resolve(false)
+        }
+    }
+
+    /** Cancels the 30-minute refresh job once no widget is placed. */
+    @ReactMethod
+    fun cancelPeriodic(promise: Promise) {
+        try {
+            BulwarkWidgetRefreshScheduler.cancelPeriodic(reactApplicationContext)
+            promise.resolve(true)
+        } catch (e: RuntimeException) {
             promise.resolve(false)
         }
     }
