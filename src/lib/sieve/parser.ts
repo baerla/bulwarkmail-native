@@ -12,6 +12,18 @@ import type {
 import { isPeriodBoundary } from './period';
 import { VACATION_FORWARD_MARKER_RE, isValidVacationForward } from './vacation-forward';
 import { isValidVacationAudience } from './vacation-audience';
+import { extractServerRules } from './server-rules';
+import { extractPluginSections, type PluginSection } from './plugin-sections';
+import {
+  lineAt,
+  pastLine,
+  skipBlockComment,
+  skipHashComment,
+  skipMultiLineString,
+  skipStringLit,
+  startsMultiLineString,
+  topLevelCommentLines,
+} from './scan';
 // Ported from the webmail's lib/sieve/parser.ts. Parses a Sieve script back
 // into structured rules. Bulwark-authored scripts carry an `@metadata` JSON
 // block we trust directly; foreign scripts (Roundcube, Nextcloud, hand-edited)
@@ -23,8 +35,16 @@ export interface ParseResult {
   isOpaque: boolean;
   vacation?: VacationSieveConfig;
   externalRequires: string[];
-  /** The script runs the server's "vacation" script via `include`. */
+  /** The script runs the server's "vacation" (or Stalwart 1.2 "managed") script via `include`. */
   includeVacation?: boolean;
+  /** The script name that vacation include targets, when parsed from the block. */
+  vacationScriptName?: string;
+  /** True when the include stands outside an audience test (server rules keep running while auto-reply is off). */
+  vacationAudienceIdle?: boolean;
+  /** The host's server rules region, preserved verbatim. */
+  serverRules?: string;
+  /** Plugin-managed sections preserved verbatim and removable when orphaned. */
+  pluginSections?: PluginSection[];
   /** Forwarding from the vacation card, on or off. */
   vacationForward?: VacationForward;
   /** Who gets the auto-reply, when not everyone. */
@@ -37,9 +57,6 @@ const METADATA_BEGIN = '/* @metadata:begin';
 const METADATA_END = '@metadata:end */';
 
 const NEXTCLOUD_BLOCK_MARKER = "### Nextcloud Mail: Filters ### DON'T EDIT ###";
-
-const BULWARK_EXTERNAL_HEADER_RE =
-  /^[ \t]*#[ \t]*---[ \t]*External rules \(managed outside Bulwark\)[ \t]*---[ \t]*\r?\n/m;
 
 const FIELD_FROM_HEADER: Record<string, FilterConditionField> = {
   from: 'from',
@@ -125,40 +142,7 @@ function detectVacationOnlyScript(content: string): ParseResult | null {
 }
 
 function unescapeSieveString(s: string): string {
-  return s.replace(/\\(.)/g, '$1');
-}
-
-function skipStringLit(s: string, i: number): number {
-  i++;
-  while (i < s.length) {
-    if (s[i] === '\\') { i += 2; continue; }
-    if (s[i] === '"') return i + 1;
-    i++;
-  }
-  return i;
-}
-
-function skipHashComment(s: string, i: number): number {
-  while (i < s.length && s[i] !== '\n') i++;
-  return i;
-}
-
-function skipBlockComment(s: string, i: number): number {
-  const end = s.indexOf('*/', i + 2);
-  return end === -1 ? s.length : end + 2;
-}
-
-// Past a `text:` string: every line up to and including the lone ".".
-function skipMultiLineString(s: string, i: number): number {
-  let line = s.indexOf('\n', i) + 1;
-  if (line === 0) return s.length;
-  while (line < s.length) {
-    const nl = s.indexOf('\n', line);
-    const next = nl === -1 ? s.length : nl + 1;
-    if (s.slice(line, next).replace(/\r?\n$/, '') === '.') return next;
-    line = next;
-  }
-  return s.length;
+  return s.replace(/\\([\s\S])/g, '$1');
 }
 
 function skipStatement(s: string, i: number): number {
@@ -167,6 +151,7 @@ function skipStatement(s: string, i: number): number {
     if (c === '"') { i = skipStringLit(s, i); continue; }
     if (c === '#') { i = skipHashComment(s, i); continue; }
     if (c === '/' && s[i + 1] === '*') { i = skipBlockComment(s, i); continue; }
+    if (startsMultiLineString(s, i)) { i = skipMultiLineString(s, i); continue; }
     if (c === ';') return i + 1;
     i++;
   }
@@ -180,6 +165,7 @@ function skipBalanced(s: string, i: number, open: string, close: string): number
     if (c === '"') { i = skipStringLit(s, i); continue; }
     if (c === '#') { i = skipHashComment(s, i); continue; }
     if (c === '/' && s[i + 1] === '*') { i = skipBlockComment(s, i); continue; }
+    if (startsMultiLineString(s, i)) { i = skipMultiLineString(s, i); continue; }
     if (c === open) { depth++; i++; continue; }
     if (c === close) {
       depth--;
@@ -776,23 +762,9 @@ function extractNextcloudRegions(content: string): {
   // Only a comment line counts. The same text inside a string (a rule's value,
   // an auto-reply) is data, and taken for a region it would be written back
   // as live Sieve.
-  const positions: number[] = [];
-  let i = 0;
-  while (i < content.length) {
-    const c = content[i];
-    if (c === '"') { i = skipStringLit(content, i); continue; }
-    if (c === '/' && content[i + 1] === '*') { i = skipBlockComment(content, i); continue; }
-    if (c === '#') {
-      if ((i === 0 || content[i - 1] === '\n') && content.startsWith(marker, i)) positions.push(i);
-      i = skipHashComment(content, i);
-      continue;
-    }
-    if (content.slice(i, i + 5).toLowerCase() === 'text:' && !/\w/.test(content[i - 1] ?? '')) {
-      i = skipMultiLineString(content, i);
-      continue;
-    }
-    i++;
-  }
+  const positions = topLevelCommentLines(content).filter((start) =>
+    lineAt(content, start).trimStart().startsWith(marker),
+  );
 
   if (positions.length < 2) {
     return { cleaned: content, rules: [], requires: [] };
@@ -854,7 +826,22 @@ function extractNextcloudRegions(content: string): {
 }
 
 function stripBulwarkExternalHeader(content: string): string {
-  return content.replace(BULWARK_EXTERNAL_HEADER_RE, '');
+  const lines = topLevelCommentLines(content);
+  const ranges: Array<[number, number]> = [];
+  for (const start of lines) {
+    const line = lineAt(content, start);
+    if (/^[ \t]*#[ \t]*---[ \t]*External rules \(managed outside Bulwark\)[ \t]*---[ \t]*$/.test(line)) {
+      ranges.push([start, pastLine(content, start)]);
+    }
+  }
+  if (ranges.length === 0) return content;
+  let out = '';
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    out += content.slice(cursor, start);
+    cursor = end;
+  }
+  return out + content.slice(cursor);
 }
 
 function parseExternalRules(
@@ -934,7 +921,9 @@ export function parseScript(content: string): ParseResult {
     const afterMetadata = stripBulwarkExternalHeader(
       content.slice(endIdx + METADATA_END.length),
     );
-    const nextcloud = extractNextcloudRegions(afterMetadata);
+    const server = extractServerRules(afterMetadata);
+    const plugins = extractPluginSections(server.cleaned);
+    const nextcloud = extractNextcloudRegions(plugins.cleaned);
     const external = parseExternalRules(nextcloud.cleaned, 'ext');
 
     // Parsed bulwark rules intentionally omit an explicit `origin` field so
@@ -955,28 +944,48 @@ export function parseScript(content: string): ParseResult {
     // identifies it as ours.
     const filteredExternal = external.rules.filter(r => {
       const raw = r.rawBlock || '';
-      // The name ends with its line, and may be empty.
-      const match = raw.match(/#\s*Rule:[ \t]*(.*?)[ \t]*$/m);
-      if (match) {
-        // The generator writes the name on one line, its whitespace runs
-        // collapsed; compared as written, "Foo  Bar" would come back as
-        // someone else's rule, and as one more copy on every save.
-        const oneLine = (name: string) => name.replace(/\s+/g, ' ').trim();
-        const name = oneLine(match[1]);
-        if (bulwarkRules.some(b => oneLine(b.name) === name)) return false;
+      const commentLines = topLevelCommentLines(raw).map((start) => lineAt(raw, start));
+      for (const line of commentLines) {
+        // The name ends with its line, and may be empty.
+        const match = line.match(/#\s*Rule:[ \t]*(.*?)[ \t]*$/);
+        if (match) {
+          // The generator writes the name on one line, its whitespace runs
+          // collapsed; compared as written, "Foo  Bar" would come back as
+          // someone else's rule, and as one more copy on every save.
+          const oneLine = (name: string) => name.replace(/\s+/g, ' ').trim();
+          const name = oneLine(match[1]);
+          if (bulwarkRules.some(b => oneLine(b.name) === name)) return false;
+        }
+        if (/#\s*Vacation auto-reply/i.test(line)) return false;
+        // The generator writes the forwarding block from the metadata again.
+        // Only written while switched on, so only then is such a block Bulwark's.
+        if (metadata.vacationForward?.enabled && VACATION_FORWARD_MARKER_RE.test(line)) return false;
       }
-      if (/#\s*Vacation auto-reply/i.test(raw)) return false;
-      // The generator writes the forwarding block from the metadata again.
-      // Only written while switched on, so only then is such a block Bulwark's.
-      if (metadata.vacationForward?.enabled && VACATION_FORWARD_MARKER_RE.test(raw)) return false;
       return true;
     });
 
-    // "include" belongs to the vacation include, which the generator adds
-    // back on its own; keep it only if an external rule uses it too, so that
-    // turning the auto-reply off drops it from the script.
+    let vacationScriptName: string | undefined;
+    let vacationAudienceIdle = false;
+    if (metadata.includeVacation === true) {
+      for (const r of external.rules) {
+        const raw = r.rawBlock || '';
+        const commentLines = topLevelCommentLines(raw).map((start) => lineAt(raw, start));
+        if (!commentLines.some((line) => /#\s*Vacation auto-reply/i.test(line))) continue;
+        const statement = raw.match(/^[ \t]*include\b[^;"]*"((?:[^"\\]|\\.)*)"[ \t]*;/m);
+        if (statement?.[1]) {
+          vacationScriptName = unescapeSieveString(statement[1]);
+          vacationAudienceIdle = !!metadata.vacationAudience && !/^[ \t]*if\b/m.test(raw);
+          break;
+        }
+      }
+    }
+
+    // "include" belongs to the vacation include and the server rules, which
+    // the generator adds back on its own; keep it only if an external rule
+    // uses it too, so that turning the auto-reply off drops it from the
+    // script.
     const otherRules = [...nextcloud.rules, ...filteredExternal];
-    if (!otherRules.some(r => /\binclude\b/.test(r.rawBlock || ''))) {
+    if (!otherRules.some(r => /\binclude\b/.test(r.rawBlock || '')) && !/\binclude\b/.test(server.serverRules)) {
       externalRequires = externalRequires.filter(r => r !== 'include');
     }
 
@@ -985,7 +994,13 @@ export function parseScript(content: string): ParseResult {
       isOpaque: false,
       vacation: metadata.vacation,
       externalRequires,
-      ...(metadata.includeVacation === true ? { includeVacation: true } : {}),
+      ...(metadata.includeVacation === true ? {
+        includeVacation: true,
+        ...(vacationScriptName ? { vacationScriptName } : {}),
+      } : {}),
+      ...(vacationAudienceIdle ? { vacationAudienceIdle: true } : {}),
+      ...(server.serverRules ? { serverRules: server.serverRules } : {}),
+      ...(plugins.sections.length > 0 ? { pluginSections: plugins.sections } : {}),
       ...(metadata.vacationForward ? { vacationForward: metadata.vacationForward } : {}),
       ...(metadata.vacationAudience ? { vacationAudience: metadata.vacationAudience } : {}),
     };
@@ -998,7 +1013,9 @@ export function parseScript(content: string): ParseResult {
   // Extract Nextcloud-managed marker regions first so their interior is not
   // parsed as a series of loose if-blocks (which would lose the outer markers
   // and mis-label later blocks as generic "External").
-  const nextcloud = extractNextcloudRegions(content);
+  const server = extractServerRules(content);
+  const plugins = extractPluginSections(server.cleaned);
+  const nextcloud = extractNextcloudRegions(plugins.cleaned);
   const external = parseExternalRules(nextcloud.cleaned, 'ext');
 
   const allRules = [...nextcloud.rules, ...external.rules];
@@ -1006,18 +1023,22 @@ export function parseScript(content: string): ParseResult {
     ...external.externalRequires,
     ...nextcloud.requires.filter(r => !external.externalRequires.includes(r)),
   ];
+  const serverPart = {
+    ...(server.serverRules ? { serverRules: server.serverRules } : {}),
+    ...(plugins.sections.length > 0 ? { pluginSections: plugins.sections } : {}),
+  };
 
   if (!external.hasContent && allRules.length === 0) {
     // Entirely empty or whitespace/comments only - treat as empty, editable.
     // Preserve any require tokens lifted out of Nextcloud marker regions so
     // they can be re-emitted in the top-level require line.
-    return { rules: [], isOpaque: false, externalRequires: allRequires };
+    return { rules: [], isOpaque: false, externalRequires: allRequires, ...serverPart };
   }
 
   // If at least one block parsed into a structured rule, expose them as external.
   const anyParsed = external.rules.some(r => r.origin === 'external');
   if (anyParsed || allRules.length > 0) {
-    return { rules: allRules, isOpaque: false, externalRequires: allRequires };
+    return { rules: allRules, isOpaque: false, externalRequires: allRequires, ...serverPart };
   }
 
   return OPAQUE;

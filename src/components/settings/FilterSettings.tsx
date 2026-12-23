@@ -168,8 +168,8 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
 
   const {
     rules, isLoading, isSaving, error, isSupported, isOpaque, rawScript, vacationSettings, includeVacation,
-    vacationForward, sieveCapabilities,
-    selectAccount, saveFilters, addRule, updateRule, reorderRules, toggleRule,
+    serverRules, pluginSections, vacationForward, sieveCapabilities,
+    selectAccount, saveFilters, addRule, updateRule, removePluginSection, reorderRules, toggleRule,
     setOpaqueScript, resetToVisualBuilder, validateScript,
   } = useFilterStore();
   const periodsSupported = useFilterStore((s) => supportsPeriods(s.sieveCapabilities?.sieveExtensions));
@@ -389,7 +389,21 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
           </Pressable>
         )}
 
-        {!isOpaque && rules.length === 0 && !showVacationBanner && (
+        {!isOpaque && !!serverRules.trim() && (
+          <View style={styles.ruleRow}>
+            <Lock size={16} color={c.mutedForeground} style={{ marginTop: 2 }} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={styles.ruleNameRow}>
+                <Text style={styles.ruleName} numberOfLines={1}>
+                  {t('settings.filters.server_rules', 'Server rules')}
+                </Text>
+                <Badge>{t('settings.filters.origin_external', 'External')}</Badge>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {!isOpaque && rules.length === 0 && !showVacationBanner && !serverRules.trim() && (
           <View style={styles.emptyState}>
             <FilterCog size={40} color={c.mutedForeground} style={{ opacity: 0.4 }} />
             <Text style={styles.emptyText}>{t('settings.filters.no_rules', 'No filter rules')}</Text>
@@ -508,6 +522,36 @@ export function FilterSettings({ onOpenVacation }: FilterSettingsProps = {}) {
           </View>
         )}
       </SettingsSection>
+
+      {!isOpaque && pluginSections.length > 0 && (
+        <SettingsSection title={t('settings.filters.plugin_sections_title', 'Orphaned plugin rules')}>
+          <View style={{ gap: spacing.sm }}>
+            {pluginSections.map((section) => (
+              <View key={section.id} style={styles.ruleRow}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.ruleName} numberOfLines={1}>
+                    {t('settings.filters.plugin_section_label', 'Rules from {id}', { id: section.id })}
+                  </Text>
+                  <Text style={styles.rawBlock} numberOfLines={6}>{section.text}</Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    const prev = useFilterStore.getState().pluginSections;
+                    removePluginSection(section.id);
+                    void persist(() => useFilterStore.setState({ pluginSections: prev }));
+                  }}
+                  hitSlop={6}
+                  style={styles.deleteBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('common.remove', 'Remove')}
+                >
+                  <Trash2 size={16} color={c.mutedForeground} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </SettingsSection>
+      )}
 
       <View style={styles.footer}>
         <View style={styles.footerBtns}>

@@ -575,7 +575,12 @@
       "title": "Balík aplikácie z e-mailu",
       "message": "„{name}“ je balík aplikácie pre Android. Aplikácia nainštalovaná z e-mailu môže prevziať kontrolu nad týmto zariadením. Pokračujte, len ak ste tento súbor očakávali.",
       "continue": "Pokračovať"
-    }
+    },
+    "link_actions": {
+      "share": "Zdieľať odkaz",
+      "copy_text": "Kopírovať text"
+    },
+    "print_failed": "Správu sa nepodarilo vytlačiť."
   },
   "files": {
     "delete_cascade_hint": "Priečinky sa odstránia spolu so všetkým obsahom. Túto akciu nie je možné vrátiť späť.",
@@ -784,7 +789,10 @@
       "server_cert_active": "Prihlasovanie pomocou klientskeho certifikátu „{alias}“. Ťuknutím vyberiete iný.",
       "server_cert_clear": "Prihlásiť sa bez certifikátu",
       "server_cert_failed": "Certifikát sa nepodarilo vybrať",
-      "server_cert_hint": "Vyžaduje váš server klientsky certifikát? Vyberte niektorý z nainštalovaných v tomto zariadení."
+      "server_cert_hint": "Vyžaduje váš server klientsky certifikát? Vyberte niektorý z nainštalovaných v tomto zariadení.",
+      "client_id_label": "ID klienta OAuth",
+      "client_id_show": "Použiť konkrétne ID klienta OAuth",
+      "client_id_hint": "Len ak vám ho dal správca. Nechajte pole prázdne a Bulwark ho vyberie za vás."
     }
   },
   "offline": {
@@ -1242,7 +1250,10 @@
       },
       "calendar": {
         "invitation_parsing": "Rozpoznávať e-mailové pozvánky",
-        "invitation_parsing_desc": "Rozpoznávať pozvánky kalendára v prílohách e-mailov a zobrazovať akcie kalendára"
+        "invitation_parsing_desc": "Rozpoznávať pozvánky kalendára v prílohách e-mailov a zobrazovať akcie kalendára",
+        "exact_alarms": "Pripomienky načas",
+        "exact_alarms_allow": "Povoliť",
+        "exact_alarms_desc": "Android môže doručiť pripomienky o niekoľko minút neskôr. Povoľte tejto aplikácii „Budíky a pripomienky“, aby prichádzali načas."
       }
     },
     "offline": {
@@ -1374,12 +1385,7 @@
         "disable_hint_code": "Ak chcete vypnúť dvojfaktorové overenie, zadajte heslo a kód z overovacej aplikácie."
       },
       "restricted": "Váš server umožňuje meniť heslo, dvojfaktorové prihlásenie, heslá aplikácií a kľúče API iba aplikáciám schváleným správcom. Bulwark sa prihlásil bez tohto schválenia, takže pošta, kontakty, kalendáre a súbory fungujú, ale tieto nastavenia nie. Zmeňte ich vo webovom rozhraní servera alebo vo webmaile Bulwark.",
-      "restricted_sign_in_again": "Bulwark sa prihlásil skôr, ako váš server dovolil aplikáciám spravovať tieto nastavenia. Prihláste sa znova, aby ste tu mohli spravovať heslo, dvojfaktorové prihlásenie, heslá aplikácií a kľúče API.",
-      "screen_privacy": {
-        "block_screenshots": "Blokovať snímky obrazovky",
-        "block_screenshots_description": "Zabráni snímkam a záznamom obrazovky aplikácie a skryje jej obsah v zozname nedávnych aplikácií.",
-        "title": "Ochrana obrazovky"
-      }
+      "restricted_sign_in_again": "Bulwark sa prihlásil skôr, ako váš server dovolil aplikáciám spravovať tieto nastavenia. Prihláste sa znova, aby ste tu mohli spravovať heslo, dvojfaktorové prihlásenie, heslá aplikácií a kľúče API."
     },
     "sidebar_apps": {
       "add": "Pridať aplikáciu",

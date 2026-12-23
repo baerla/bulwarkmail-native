@@ -580,7 +580,12 @@
       "title": "Paquet d'application provenant d'un e-mail",
       "message": "« {name} » est un paquet d'application Android. Une application installée depuis un e-mail peut prendre le contrôle de cet appareil. Ne continuez que si vous attendiez ce fichier.",
       "continue": "Continuer"
-    }
+    },
+    "link_actions": {
+      "share": "Partager le lien",
+      "copy_text": "Copier le texte"
+    },
+    "print_failed": "Impossible d’imprimer ce message."
   },
   "files": {
     "delete_cascade_hint": "Les dossiers sont supprimés avec tout leur contenu. Cette action est irréversible.",
@@ -789,7 +794,10 @@
       "server_cert_active": "Connexion avec le certificat client « {alias} ». Touchez pour en choisir un autre.",
       "server_cert_clear": "Se connecter sans le certificat",
       "server_cert_failed": "Impossible de choisir un certificat",
-      "server_cert_hint": "Votre serveur demande-t-il un certificat client ? Choisissez-en un installé sur cet appareil."
+      "server_cert_hint": "Votre serveur demande-t-il un certificat client ? Choisissez-en un installé sur cet appareil.",
+      "client_id_label": "ID client OAuth",
+      "client_id_show": "Utiliser un ID client OAuth précis",
+      "client_id_hint": "Seulement si votre administrateur vous en a donné un. Laissez vide et Bulwark le choisit pour vous."
     }
   },
   "offline": {
@@ -1247,7 +1255,10 @@
       },
       "calendar": {
         "invitation_parsing": "Analyser les invitations par e-mail",
-        "invitation_parsing_desc": "Détecter les invitations de calendrier dans les pièces jointes et afficher les actions de calendrier"
+        "invitation_parsing_desc": "Détecter les invitations de calendrier dans les pièces jointes et afficher les actions de calendrier",
+        "exact_alarms": "Rappels à l’heure",
+        "exact_alarms_allow": "Autoriser",
+        "exact_alarms_desc": "Android peut afficher les rappels avec quelques minutes de retard. Autorisez « Alarmes et rappels » pour cette application afin qu’ils arrivent à l’heure."
       }
     },
     "offline": {
@@ -1379,12 +1390,7 @@
         "disable_hint_code": "Saisissez votre mot de passe et un code de votre application d'authentification pour désactiver l'authentification à deux facteurs."
       },
       "restricted": "Votre serveur ne permet qu'aux applications approuvées par son administrateur de modifier le mot de passe, la connexion à deux facteurs, les mots de passe d'application et les clés API. Bulwark s'est connecté sans cette approbation : les e-mails, contacts, calendriers et fichiers fonctionnent, mais pas ces paramètres. Modifiez-les dans l'interface web de votre serveur ou dans le webmail Bulwark.",
-      "restricted_sign_in_again": "Bulwark s'est connecté avant que votre serveur ne permette aux applications de gérer ces paramètres. Reconnectez-vous pour gérer ici le mot de passe, la connexion à deux facteurs, les mots de passe d'application et les clés API.",
-      "screen_privacy": {
-        "block_screenshots": "Bloquer les captures d'écran",
-        "block_screenshots_description": "Empêche les captures et enregistrements d'écran de l'application et masque son contenu dans la vue des applications récentes.",
-        "title": "Confidentialité de l'écran"
-      }
+      "restricted_sign_in_again": "Bulwark s'est connecté avant que votre serveur ne permette aux applications de gérer ces paramètres. Reconnectez-vous pour gérer ici le mot de passe, la connexion à deux facteurs, les mots de passe d'application et les clés API."
     },
     "sidebar_apps": {
       "add": "Ajouter une application",

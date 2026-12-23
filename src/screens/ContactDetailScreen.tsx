@@ -22,7 +22,7 @@ import {
 import type { RootStackParamList } from '../navigation/types';
 import { openExternalUrl } from '../lib/open-url';
 import type { ContactCard } from '../api/types';
-import { useContactsStore } from '../stores/contacts-store';
+import { selectGroupsForContact, useContactsStore } from '../stores/contacts-store';
 import {
   getContactDisplayName, getContactPrimaryEmail, getContactPhotoRef,
   getPrimaryOrg, formatPartialDate, formatAddress,
@@ -175,6 +175,11 @@ export default function ContactDetailScreen() {
       .map((mid) => allContacts.find((c) => c.id === mid || c.uid === mid))
       .filter(Boolean) as ContactCard[];
   }, [members, allContacts]);
+  const memberOfGroups = React.useMemo(
+    () => (contact && !isGroup(contact) ? selectGroupsForContact({ contacts: allContacts }, contact) : []),
+    [contact, allContacts],
+  );
+  const updateContact = useContactsStore((s) => s.updateContact);
 
   if (!contact) {
     return (
@@ -355,6 +360,11 @@ export default function ContactDetailScreen() {
   // In an address book shared read-only: no Edit, Move or Delete.
   const readOnly = isContactReadOnly(contact, addressBooks);
   const moreItems = [
+    !!phone && {
+      icon: <MessageSquare size={16} color={c.text} />,
+      label: t('contacts.detail.sms', 'SMS'),
+      onPress: () => openSms(phone),
+    },
     !isGroup(contact) && {
       icon: <CopyPlus size={16} color={c.text} />,
       label: t('contacts.context_menu.duplicate', 'Duplicate'),
@@ -402,68 +412,80 @@ export default function ContactDetailScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {isGroup(contact) ? t('contacts.group', 'Group') : t('contacts.contact', 'Contact')}
         </Text>
-        <View style={styles.headerActions}>
-          {!readOnly && (
-            <Pressable
-              onPress={() => navigation.navigate('ContactForm', { contactId: contact.id })}
-              style={styles.headerBtn}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={t('contacts.context_menu.edit', 'Edit')}
-            >
-              <Pencil size={18} color={c.text} />
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => setMoreOpen(true)}
-            style={styles.headerBtn}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('contacts.detail.more_actions', 'More actions')}
-          >
-            <MoreVertical size={20} color={c.text} />
-          </Pressable>
-        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.hero}>
-          {photo ? (
-            <ContactPhoto
-              photo={photo}
-              style={styles.heroPhoto}
-              fallback={<SenderAvatar name={name} email={email} size={96} photo={null} />}
-            />
-          ) : (
-            <SenderAvatar name={name} email={email} size={96} photo={null} />
-          )}
-          <Text style={styles.heroName}>{name}</Text>
-          {!!nickname && <Text style={styles.heroNickname}>“{nickname}”</Text>}
-          {subtitleParts.length > 0 && (
-            <Text style={styles.heroSubtitle}>{subtitleParts.join(' · ')}</Text>
-          )}
-          {isGroup(contact) && groupMembersCount > 0 && (
-            <Text style={styles.heroSubtitle}>
-              {t('contacts.groups.member_count', '{count, plural, =0 {No members} one {1 member} other {# members}}', { count: groupMembersCount })}
-            </Text>
-          )}
-        </View>
+        <View style={styles.identityBlock}>
+          <View style={styles.identityRow}>
+            {photo ? (
+              <ContactPhoto
+                photo={photo}
+                style={styles.heroPhoto}
+                fallback={<SenderAvatar name={name} email={email} size={56} photo={null} />}
+              />
+            ) : (
+              <SenderAvatar name={name} email={email} size={56} photo={null} />
+            )}
+            <View style={styles.identityText}>
+              <Text style={styles.heroName} numberOfLines={2}>{name}</Text>
+              {!!nickname && <Text style={styles.heroNickname} numberOfLines={1}>“{nickname}”</Text>}
+              {subtitleParts.length > 0 && (
+                <Text style={styles.heroSubtitle} numberOfLines={1}>{subtitleParts.join(' · ')}</Text>
+              )}
+              {isGroup(contact) && groupMembersCount > 0 && (
+                <Text style={styles.heroSubtitle} numberOfLines={1}>
+                  {t('contacts.groups.member_count', '{count, plural, =0 {No members} one {1 member} other {# members}}', { count: groupMembersCount })}
+                </Text>
+              )}
+            </View>
+          </View>
 
-        <View style={styles.quickActions}>
-          {!!email && (
-            <QuickAction icon={<Mail size={18} color={c.primary} />} label={t('contacts.detail.email_default_label', 'Email')} onPress={() => openMail(email)} />
-          )}
-          {!!phone && (
-            <QuickAction icon={<Phone size={18} color={c.primary} />} label={t('contacts.context_menu.call', 'Call')} onPress={() => openTel(phone)} />
-          )}
-          {!!phone && (
-            <QuickAction icon={<MessageSquare size={18} color={c.primary} />} label={t('contacts.detail.sms', 'SMS')} onPress={() => openSms(phone)} />
-          )}
-          <QuickAction
-            icon={<Share2 size={18} color={c.primary} />}
-            label={t('contacts.detail.share', 'Share')}
-            onPress={() => { void doShare(); }}
-          />
+          <View style={styles.quickActions}>
+            {!!email && (
+              <Pressable
+                style={({ pressed }) => [styles.outlineActionBtn, pressed && styles.quickBtnPressed]}
+                onPress={() => openMail(email)}
+                accessibilityRole="button"
+              >
+                <Mail size={16} color={c.text} />
+                <Text style={styles.outlineActionLabel}>
+                  {t('contacts.context_menu.send_email', 'Send email')}
+                </Text>
+              </Pressable>
+            )}
+            {!!phone && (
+              <Pressable
+                style={({ pressed }) => [styles.outlineActionBtn, pressed && styles.quickBtnPressed]}
+                onPress={() => openTel(phone)}
+                accessibilityRole="button"
+              >
+                <Phone size={16} color={c.text} />
+                <Text style={styles.outlineActionLabel}>
+                  {t('contacts.context_menu.call', 'Call')}
+                </Text>
+              </Pressable>
+            )}
+            {!readOnly && (
+              <Pressable
+                style={({ pressed }) => [styles.outlineIconBtn, pressed && styles.quickBtnPressed]}
+                onPress={() => navigation.navigate('ContactForm', { contactId: contact.id })}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel={t('contacts.context_menu.edit', 'Edit')}
+              >
+                <Pencil size={16} color={c.text} />
+              </Pressable>
+            )}
+            <Pressable
+              style={({ pressed }) => [styles.outlineIconBtn, pressed && styles.quickBtnPressed]}
+              onPress={() => setMoreOpen(true)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={t('contacts.detail.more_actions', 'More actions')}
+            >
+              <MoreVertical size={18} color={c.text} />
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.sections}>
@@ -711,11 +733,45 @@ export default function ContactDetailScreen() {
                         <Text style={[styles.value, styles.linkText]} numberOfLines={2}>{relatedName}</Text>
                       </Pressable>
                     ) : (
-                      <Text style={styles.value} numberOfLines={2}>{uri}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+                        <Text style={[styles.value, { flex: 1 }]} numberOfLines={2}>{uri}</Text>
+                        {!readOnly && (
+                          <Pressable
+                            onPress={() => {
+                              const next = { ...(contact.relatedTo ?? {}) };
+                              delete next[uri];
+                              void updateContact(contact.id, { relatedTo: next }).catch((err) =>
+                                Alert.alert(t('common.error', 'Error'), err instanceof Error ? err.message : String(err)),
+                              );
+                            }}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('common.remove', 'Remove')}
+                          >
+                            <Text style={[styles.linkText, { fontSize: typography.caption.fontSize }]}>{t('common.remove', 'Remove')}</Text>
+                          </Pressable>
+                        )}
+                      </View>
                     )}
                   </DetailRow>
                 );
               })}
+            </Section>
+          )}
+
+          {memberOfGroups.length > 0 && (
+            <Section icon={<UsersGroup size={16} color={c.textMuted} />} label={t('contacts.groups.title', 'Groups')}>
+              {memberOfGroups.map((g) => (
+                <Pressable
+                  key={g.id}
+                  style={styles.memberRow}
+                  onPress={() => navigation.push('GroupDetail', { groupId: g.id })}
+                  accessibilityRole="button"
+                >
+                  <UsersGroup size={18} color={c.textSecondary} />
+                  <Text style={styles.memberName} numberOfLines={1}>{getContactDisplayName(g) || t('contacts.group', 'Group')}</Text>
+                </Pressable>
+              ))}
             </Section>
           )}
 
@@ -933,27 +989,6 @@ function DetailRow({
   );
 }
 
-function QuickAction({
-  icon, label, onPress,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onPress: () => void;
-}) {
-  const c = useColors();
-  const styles = React.useMemo(() => makeStyles(c), [c]);
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.quickBtn, pressed && styles.quickBtnPressed]}
-      onPress={onPress}
-      accessibilityRole="button"
-    >
-      <View style={styles.quickIcon}>{icon}</View>
-      <Text style={styles.quickLabel}>{label}</Text>
-    </Pressable>
-  );
-}
-
 function makeStyles(c: ThemePalette) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: c.background },
@@ -977,45 +1012,65 @@ function makeStyles(c: ThemePalette) {
     headerTitle: { ...typography.h3, color: c.text, flex: 1, marginLeft: spacing.xs },
     headerActions: { flexDirection: 'row', gap: spacing.xs },
 
-    hero: {
-      alignItems: 'center',
-      paddingVertical: spacing.xl,
+    identityBlock: {
       paddingHorizontal: spacing.lg,
-      gap: 4,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.md,
+      gap: spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: c.borderLight,
+      marginBottom: spacing.md,
+    },
+    identityRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    identityText: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
     },
     heroPhoto: {
-      width: 96,
-      height: 96,
-      borderRadius: 48,
+      width: 56,
+      height: 56,
+      borderRadius: 28,
       backgroundColor: c.surface,
     },
-    heroName: { ...typography.h2, color: c.text, textAlign: 'center', marginTop: spacing.sm },
-    heroNickname: { ...typography.body, color: c.textSecondary, fontStyle: 'italic', textAlign: 'center' },
-    heroSubtitle: { ...typography.body, color: c.textSecondary, textAlign: 'center' },
+    heroName: { ...typography.h2, color: c.text },
+    heroNickname: { ...typography.body, color: c.textSecondary, fontStyle: 'italic' },
+    heroSubtitle: { ...typography.body, color: c.textSecondary },
 
     quickActions: {
       flexDirection: 'row',
-      justifyContent: 'center',
-      gap: spacing.sm,
-      paddingHorizontal: spacing.lg,
-      paddingBottom: spacing.lg,
-    },
-    quickBtn: {
-      flex: 1,
       alignItems: 'center',
-      paddingVertical: spacing.md,
-      borderRadius: radius.md,
-      backgroundColor: c.surface,
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    outlineActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
       gap: spacing.xs,
+      height: 36,
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: c.border,
+      backgroundColor: c.background,
+    },
+    outlineActionLabel: {
+      ...typography.bodyMedium,
+      color: c.text,
+    },
+    outlineIconBtn: {
+      width: 36,
+      height: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.md,
     },
     quickBtnPressed: { backgroundColor: c.surfaceHover },
-    quickIcon: {
-      width: 32, height: 32,
-      alignItems: 'center', justifyContent: 'center',
-      borderRadius: radius.full,
-      backgroundColor: c.primaryBg,
-    },
-    quickLabel: { ...typography.caption, color: c.textSecondary },
 
     sections: {
       paddingHorizontal: spacing.lg,
@@ -1030,14 +1085,11 @@ function makeStyles(c: ThemePalette) {
     },
     sectionIcon: { width: 16 },
     sectionLabel: {
-      // Fill the row: shrink-wrapped, Android measured the letter-spaced
-      // label a few px short and wrapped its last word out of sight ("WOR").
       flex: 1,
-      ...typography.bodyMedium,
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '600',
       color: c.textSecondary,
-      textTransform: 'uppercase',
-      fontSize: 11,
-      letterSpacing: 0.6,
     },
     sectionBody: {
       paddingLeft: spacing.lg + spacing.xs,

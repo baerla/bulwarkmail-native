@@ -37,6 +37,7 @@ vi.mock('../../lib/oauth-native', () => ({
 import {
   AccountSecurityForbiddenError,
   changePassword,
+  createAppPassword,
   createPublicKey,
   disableTotp,
   encryptionDialect,
@@ -45,6 +46,7 @@ import {
   getManagementCapability,
   isLimitedStalwartSignIn,
   isStalwartSupported,
+  refusedGrantPermissions,
   serverOffersSecurityScope,
   signedInWithPassword,
   updateEncryptionAtRest,
@@ -338,5 +340,61 @@ describe('createPublicKey', () => {
       ['description', 'emailAddresses', 'expiresAt', 'key'],
       ['description', 'key'],
     ]);
+  });
+});
+
+describe('createAppPassword on a restricted grant', () => {
+  const originalRequest = fake.request;
+  beforeEach(() => { fake.sent = []; });
+  afterEach(() => { fake.request = originalRequest; });
+
+  it('parses Stalwart forbidden permission lists and ignores other messages', () => {
+    expect(refusedGrantPermissions('You are not authorized to grant permissions: a, b and 2 more')).toEqual(['a', 'b']);
+    expect(refusedGrantPermissions('You are not authorized to grant permissions: jmap-core, sieve')).toEqual(['jmap-core', 'sieve']);
+    expect(refusedGrantPermissions('Permission denied')).toBeNull();
+  });
+
+  it('retries omitting only explicitly refused permissions via Disable', async () => {
+    let calls = 0;
+    fake.request = async (reqs) => {
+      fake.sent.push(...reqs);
+      calls += 1;
+      if (calls === 1) {
+        return {
+          methodResponses: [['x:AppPassword/set', {
+            notCreated: {
+              new: {
+                type: 'forbidden',
+                description: 'You are not authorized to grant permissions: admin, tenant-manage and 1 more',
+              },
+            },
+          }, '0']],
+        };
+      }
+      return {
+        methodResponses: [['x:AppPassword/set', { created: { new: { id: 'pw-1', secret: 'sec-1' } } }, '0']],
+      };
+    };
+
+    expect(await createAppPassword({ description: 'Mail app' })).toEqual({ id: 'pw-1', secret: 'sec-1' });
+    expect(fake.sent).toHaveLength(2);
+    const secondPayload = (fake.sent[1][1] as { create: { new: Record<string, unknown> } }).create.new;
+    expect(secondPayload.permissions).toEqual({
+      '@type': 'Disable',
+      permissions: { admin: true, 'tenant-manage': true },
+    });
+  });
+
+  it('throws immediately on non-permission errors', async () => {
+    fake.request = async (reqs) => {
+      fake.sent.push(...reqs);
+      return {
+        methodResponses: [['x:AppPassword/set', {
+          notCreated: { new: { type: 'forbidden', description: 'Access denied' } },
+        }, '0']],
+      };
+    };
+    await expect(createAppPassword({ description: 'Mail app' })).rejects.toThrow('Access denied');
+    expect(fake.sent).toHaveLength(1);
   });
 });

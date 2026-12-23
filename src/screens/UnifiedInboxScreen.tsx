@@ -1,12 +1,12 @@
 import React from 'react';
 import {
-  View, Text, StyleSheet, FlatList, ActivityIndicator, Pressable, TextInput, Alert, AppState,
+  View, Text, StyleSheet, FlatList, ActivityIndicator, Pressable, Alert, AppState,
 } from 'react-native';
 import { SafeAreaView, useHeaderBesideWindowControls } from '../lib/window-controls';
 import { useDensity, useTypography } from '../theme/dynamic';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import {
-  Menu, Star, Paperclip, AlertTriangle, Search, X, Square, SquareCheck,
+  Star, Paperclip, AlertTriangle, X, Square, SquareCheck, Check,
   Mail as MailIcon, MailOpen, Archive, Trash2, ShieldAlert, ShieldCheck, Folder,
   TrashX,
 } from '../components/icons';
@@ -15,6 +15,8 @@ import type { RootStackParamList } from '../navigation/types';
 import SenderAvatar from '../components/SenderAvatar';
 import MessagePane from '../components/MessagePane';
 import SidebarDrawer from '../components/SidebarDrawer';
+import { MailListSubheader, MailPhoneHeader, MailSearchPill } from '../components/MailListHeader';
+import { HeaderMenuButton, screenHeaderRow } from '../components/ScreenHeader';
 import { ComposeFab, LIST_BOTTOM_CLEARANCE } from '../components/ComposeFab';
 import { SwipeableRow } from '../components/SwipeableRow';
 import { SwipeLockedFlatList } from '../components/SwipeLockedFlatList';
@@ -24,7 +26,7 @@ import { ROW_PRESS_DELAY_MS } from '../components/swipe-gesture';
 import { RowHoverActions, useRowHoverList } from '../components/RowHoverActions';
 import { rowHoverActions, type RowHoverAction } from '../lib/row-hover-actions';
 import {
-  fetchUnifiedInbox, patchUnifiedKeywords, moveUnifiedEmails, deleteUnifiedEmails, isInUnifiedTrash, emptyUnifiedRole,
+  fetchUnifiedInbox, patchUnifiedKeywords, moveUnifiedEmails, deleteUnifiedEmails, unifiedPermanentDeleteCount, emptyUnifiedRole,
   unifiedCanArchive,
   unifiedSnippetStamp, type UnifiedEmail, type UnifiedRole, type CrossView, type UnifiedInboxResult,
 } from '../api/unified-inbox';
@@ -43,7 +45,7 @@ import { listAddressLabel } from '../lib/list-sender';
 import { useOwnDomainAddress } from '../lib/use-own-domain-address';
 import { cleanPreview } from '../lib/preview-text';
 import { prefetchMessage, rememberRows } from '../lib/email-detail-cache';
-import { isPermanentDelete, confirmPermanentDelete } from '../lib/delete-confirm';
+import { confirmPermanentDelete } from '../lib/delete-confirm';
 import { confirmMailRemoval } from '../lib/mail-removal-confirm';
 import { onStateChangeType } from '../lib/state-change-bus';
 import { describeSenderVerification, senderWarningOf } from '../lib/email-headers';
@@ -54,7 +56,9 @@ import { mailLayoutFor, useLayout } from '../lib/use-layout';
 import { listBackStep } from '../lib/list-back';
 import { useBackWhileFocused } from '../lib/use-back-while-focused';
 import { showMailFolders } from '../navigation/unified-view';
-import { rowAfterRemoval, useMessagePane } from '../lib/use-message-pane';
+import { useMessagePane } from '../lib/use-message-pane';
+import { linkedRowIndex, removeUnifiedPaneRow, unifiedRowAccount, useLinkedMessage } from '../lib/use-linked-message';
+import type { LinkedMessage } from '../navigation/pending-mail-message';
 import { spacing, typography, componentSizes, radius, type ThemePalette } from '../theme/tokens';
 import { useColors } from '../theme/colors';
 
@@ -108,6 +112,7 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const switchAccount = useAuthStore((s) => s.switchAccount);
   const dateFormat = useSettingsStore((s) => s.dateFormat);
+  const dateLocale = useSettingsStore((s) => s.dateLocale);
   const timeFormat = useSettingsStore((s) => s.timeFormat);
   const includeGroup = useSettingsStore((s) => s.includeGroupInUnified);
   const crossAccount = useSettingsStore((s) => s.unifiedCrossAccount);
@@ -126,8 +131,10 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
   // has already docked the folder list or not (and waited for the reading
   // pane setting): `width` is the room right of it.
   const layout = mailLayoutFor({ ...useLayout(), hasSidebar: false }, readingPane, width);
-  const pane = useMessagePane(navigation, layout.isSplit, readingPane === 'off');
-  const { show: showInPane, close: closePane, openRef: paneRef, setActiveKey: setPaneActiveKey } = pane;
+  const focused = useIsFocused();
+  const pane = useMessagePane(navigation, layout.isSplit, readingPane === 'off', focused);
+  const { show: showInPane, close: closePane, openRef: paneRef, setActiveKey: setPaneActiveKey, place: placeInPane } = pane;
+  const activePageRef = React.useRef<{ emailId: string; rowKey: string; index: number } | null>(null);
 
   const [emails, setEmails] = React.useState<UnifiedEmail[]>([]);
   const emailsRef = React.useRef(emails);
@@ -140,6 +147,7 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
   const [query, setQuery] = React.useState('');
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [drawerOpenAccountMenu, setDrawerOpenAccountMenu] = React.useState(false);
   const positionsRef = React.useRef<Record<string, number>>({});
   const hasMoreRef = React.useRef(false);
   const loadSeq = React.useRef(0);
@@ -265,8 +273,46 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
   // Another view (unified folder, cross view, account scope): its rows have
   // nothing to do with the message on show.
   React.useEffect(() => {
+    activePageRef.current = null;
     closePane();
   }, [role, view, crossAccount, closePane]);
+
+  const openLinked = React.useCallback((message: LinkedMessage) => {
+    if (!layout.isSplit) {
+      navigation.navigate('EmailThread', message);
+      return;
+    }
+    const active = useAuthStore.getState().activeAccountId;
+    const rows = emailsRef.current;
+    const index = linkedRowIndex(rows, message, unifiedRowAccount(active));
+    const row = index >= 0 ? rows[index] : null;
+    activePageRef.current = row ? { emailId: row.id, rowKey: rowKey(row), index } : null;
+    showInPane({
+      params: message.emailIds ? message : { ...message, emailIds: [message.emailId] },
+      rowKey: row ? rowKey(row) : '',
+      index: row ? index : -1,
+    });
+  }, [layout.isSplit, navigation, showInPane]);
+  useLinkedMessage(focused, openLinked);
+
+  React.useEffect(() => {
+    const current = paneRef.current;
+    if (!current) return;
+    const accountOf = unifiedRowAccount(useAuthStore.getState().activeAccountId);
+    if (current.index < 0) {
+      const index = linkedRowIndex(emails, current.params, accountOf);
+      if (index < 0) return;
+      const key = rowKey(emails[index]);
+      activePageRef.current = { emailId: emails[index].id, rowKey: key, index };
+      placeInPane(index, key);
+      return;
+    }
+    const activeId = activePageRef.current?.emailId ?? current.params.emailId;
+    const index = linkedRowIndex(emails, { emailId: activeId, jmapAccountId: current.params.jmapAccountId }, accountOf);
+    if (index >= 0) {
+      activePageRef.current = { emailId: activeId, rowKey: rowKey(emails[index]), index };
+    }
+  }, [emails, paneRef, placeInPane]);
 
   // Search on submit / after a pause (2+ chars), like the folder list.
   React.useEffect(() => {
@@ -312,7 +358,9 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
             emailIds: pages.map((e) => e.id),
           };
           if (layout.isSplit) {
-            showInPane({ params, rowKey: rowKey(email), index: Math.max(0, rows.indexOf(email)) });
+            const index = Math.max(0, rows.indexOf(email));
+            activePageRef.current = { emailId: email.id, rowKey: rowKey(email), index };
+            showInPane({ params, rowKey: rowKey(email), index });
           } else {
             navigation.navigate('EmailThread', params);
           }
@@ -329,29 +377,31 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
   // spam): drop its row and show the nearest one of the same account, as the
   // viewer's Prev/Next do. Moving on to another account's message would switch
   // the active account while the viewer's action may still be under way.
-  const showNextAfterRemoval = React.useCallback(() => {
+  const showNextAfterRemoval = React.useCallback((removedEmailId?: string) => {
     const current = paneRef.current;
     if (!current) return;
-    // A message the viewer opened itself is known only by its id, in the
-    // active account.
     const active = useAuthStore.getState().activeAccountId;
-    const gone = (e: UnifiedEmail) => rowKey(e) === current.rowKey
-      || (e.id === current.params.emailId && e.sourceAccountId === active);
-    const removed = emailsRef.current.find(gone);
-    const rows = emailsRef.current.filter((e) => !gone(e));
+    const { rows, next } = removeUnifiedPaneRow(emailsRef.current, current, active, rowKey, removedEmailId, activePageRef.current);
+    activePageRef.current = null;
     setEmails(rows);
-    const sameAccount = (e: UnifiedEmail) => e.sourceAccountId === active
-      && (!removed || e.jmapAccountId === removed.jmapAccountId);
-    const next = rowAfterRemoval(rows, current, rowKey, sameAccount);
     if (next) openRow(next, rows);
     else closePane();
   }, [paneRef, openRow, closePane]);
 
   const onPaneActiveChange = React.useCallback((id: string) => {
     const active = useAuthStore.getState().activeAccountId;
-    const row = emailsRef.current.find((e) => e.id === id && e.sourceAccountId === active);
-    setPaneActiveKey(row ? rowKey(row) : null);
-  }, [setPaneActiveKey]);
+    const jmapAccountId = paneRef.current?.params.jmapAccountId;
+    const accountOf = unifiedRowAccount(active);
+    const index = linkedRowIndex(emailsRef.current, { emailId: id, jmapAccountId }, accountOf);
+    if (index >= 0) {
+      const key = rowKey(emailsRef.current[index]);
+      activePageRef.current = { emailId: id, rowKey: key, index };
+      setPaneActiveKey(key);
+    } else {
+      if (activePageRef.current?.emailId !== id) activePageRef.current = null;
+      setPaneActiveKey(null);
+    }
+  }, [paneRef, setPaneActiveKey]);
 
   // ── Actions (routed to each message's own account) ────────────────────
   const removeRows = (targets: UnifiedEmail[]) => {
@@ -401,20 +451,21 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
     }).catch(fail);
   };
   const remove = async (targets: UnifiedEmail[]): Promise<boolean> => {
-    const permanent = targets.some((e) => isPermanentDelete({
-      inTrash: role === 'trash' || isInUnifiedTrash(e),
-      inJunk: role === 'junk',
-      deleteAction,
+    const foreverCount = unifiedPermanentDeleteCount(targets, {
+      permanent: deleteAction === 'permanent',
       permanentlyDeleteJunk,
-    }));
-    if (permanent) {
-      if (!(await confirmPermanentDelete(targets.length, t))) return false;
+      viewedRole: role,
+    });
+    if (foreverCount > 0) {
+      if (!(await confirmPermanentDelete(foreverCount, t))) return false;
     } else if (!(await confirmMailRemoval('delete', targets.length, t))) {
       return false;
     }
     removeRows(targets);
     deleteUnifiedEmails(targets, {
-      permanent: deleteAction === 'permanent' || (permanentlyDeleteJunk && role === 'junk'),
+      permanent: deleteAction === 'permanent',
+      permanentlyDeleteJunk,
+      viewedRole: role,
       markRead: deleteAction === 'trash-and-read',
     }).catch(fail);
     return true;
@@ -544,15 +595,22 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
               unstable_pressDelay={ROW_PRESS_DELAY_MS}
               style={({ pressed }) => [
                 styles.row,
-                { paddingVertical: density.rowPaddingVertical },
+                { paddingVertical: density.rowPaddingVertical, gap: density.rowGap },
                 hovered && styles.rowHovered,
                 pressed && styles.rowPressed,
                 isActive && styles.rowActive,
                 isSelected && styles.rowSelected,
               ]}
             >
-              {unread && <View style={styles.unreadDot} />}
-              {selectionMode && (
+              {unread && (
+                <View
+                  style={[
+                    styles.unreadDot,
+                    { top: density.rowPaddingVertical + (density.showAvatar ? componentSizes.avatarMd : 18) / 2 - 4 },
+                  ]}
+                />
+              )}
+              {selectionMode && !density.showAvatar && (
                 <View style={styles.checkbox}>
                   {isSelected ? <SquareCheck size={16} color={c.primary} /> : <Square size={16} color={c.textMuted} />}
                 </View>
@@ -579,14 +637,20 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
                 accessibilityLabel={selectLabel}
                 testID="unified-row-avatar"
               >
-                <SenderAvatar
-                  name={rowName}
-                  email={showRecipient ? item.to?.[0]?.email : item.from?.[0]?.email}
-                  size={componentSizes.avatarMd}
-                  disableImages={role === 'junk' && !showAvatarsInJunk}
-                  senderWarning={verification ? describeSenderVerification(verification, t).label : undefined}
-                  brandDomain={showRecipient ? undefined : brandIndicatorDomain(item, internalDomains)}
-                />
+                {isSelected ? (
+                  <View style={styles.selectedAvatarCircle}>
+                    <Check size={20} color={c.primaryForeground} strokeWidth={2.5} />
+                  </View>
+                ) : (
+                  <SenderAvatar
+                    name={rowName}
+                    email={showRecipient ? item.to?.[0]?.email : item.from?.[0]?.email}
+                    size={componentSizes.avatarMd}
+                    disableImages={role === 'junk' && !showAvatarsInJunk}
+                    senderWarning={verification ? describeSenderVerification(verification, t).label : undefined}
+                    brandDomain={showRecipient ? undefined : brandIndicatorDomain(item, internalDomains, item.sourceAccountId ?? activeAccountId)}
+                  />
+                )}
                 {acc && accountIds.length > 1 && (
                   <View style={[styles.accountDot, { backgroundColor: acc.avatarColor }]} />
                 )}
@@ -598,7 +662,7 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
                   </Text>
                   {starred && <Star size={12} color={c.starred} fill={c.starred} />}
                   {item.hasAttachment && <Paperclip size={12} color={c.textMuted} />}
-                  <Text style={[styles.time, dyn.caption]}>{formatListDate(item.receivedAt, { dateFormat, timeFormat, locale, t })}</Text>
+                  <Text style={[styles.time, dyn.caption]}>{formatListDate(item.receivedAt, { dateFormat, dateLocale, timeFormat, locale, t })}</Text>
                 </View>
                 <Text style={[styles.subject, dyn.body, unread && styles.bold]} numberOfLines={1}>
                   {item.searchSnippet?.subject
@@ -640,6 +704,21 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
       </SwipeableRow>
     );
   };
+
+  const openDrawer = (accountMenu: boolean) => {
+    setDrawerOpenAccountMenu(accountMenu);
+    setDrawerOpen(true);
+  };
+
+  const searchPill = (compact: boolean) => (
+    <MailSearchPill
+      value={searchInput}
+      onChangeText={setSearchInput}
+      onSubmit={() => setQuery(searchInput.trim())}
+      onClear={() => { setSearchInput(''); setQuery(''); }}
+      compact={compact}
+    />
+  );
 
   const listColumn = (
     <>
@@ -709,23 +788,36 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
             <Trash2 size={20} color={c.text} />
           </Pressable>
         </View>
+      ) : !layout.isSplit ? (
+        <MailPhoneHeader
+          sidebarDocked={sidebarDocked}
+          onOpenDrawer={openDrawer}
+          action={opening ? {
+            icon: <ActivityIndicator size="small" color={c.primary} />,
+            label: t('email_list.loading', 'Loading…'),
+            onPress: () => undefined,
+            disabled: true,
+          } : canEmpty ? {
+            // All Trash / All Junk: empty that folder in every account the view
+            // covers, after one confirm (webmail #1540).
+            icon: <TrashX size={20} color={c.text} />,
+            label: t('mailbox_context_menu.empty_folder', 'Empty folder'),
+            onPress: onEmpty,
+            testID: 'unified-empty',
+          } : undefined}
+        >
+          {searchPill(true)}
+        </MailPhoneHeader>
       ) : (
-        <View style={besideControls(styles.header)}>
+        <View style={besideControls([styles.header, sidebarDocked && styles.headerWithoutMenu])}>
           {!sidebarDocked && (
-            <Pressable
-              onPress={() => setDrawerOpen(true)}
-              style={styles.headerBtn}
-              hitSlop={8}
-              accessibilityRole="button"
+            <HeaderMenuButton
+              onPress={() => openDrawer(false)}
               accessibilityLabel={t('sidebar.mobile.toggle_menu', 'Toggle menu')}
-            >
-              <Menu size={20} color={c.textMuted} />
-            </Pressable>
+            />
           )}
           <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
           {canEmpty && (
-            // All Trash / All Junk: empty that folder in every account the view
-            // covers, after one confirm (webmail #1540).
             <Pressable
               onPress={onEmpty}
               style={styles.headerBtn}
@@ -737,40 +829,17 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
               <TrashX size={20} color={c.text} />
             </Pressable>
           )}
-          <View style={styles.headerBtn}>
-            {opening ? <ActivityIndicator size="small" color={c.primary} /> : null}
-          </View>
+          {opening && (
+            <View style={styles.headerBtn}>
+              <ActivityIndicator size="small" color={c.primary} />
+            </View>
+          )}
         </View>
       )}
 
-      <View style={styles.searchBar}>
-        <Search size={16} color={c.textMuted} />
-        <TextInput
-          // No full-screen keyboard in landscape: it would hide the suggestions
-          // and the text around the field.
-          disableFullscreenUI
-          style={styles.searchInput}
-          accessibilityLabel={t('advanced_search.search', 'Search')}
-          placeholder={t('email_list.search_placeholder', 'Search mail...')}
-          placeholderTextColor={c.textMuted}
-          value={searchInput}
-          onChangeText={setSearchInput}
-          onSubmitEditing={() => setQuery(searchInput.trim())}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-        />
-        {searchInput.length > 0 && (
-          <Pressable
-            onPress={() => { setSearchInput(''); setQuery(''); }}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('contacts.clear_search', 'Clear search')}
-          >
-            <X size={14} color={c.textMuted} />
-          </Pressable>
-        )}
-      </View>
+      {!selectionMode && (layout.isSplit
+        ? <View style={styles.searchBar}>{searchPill(false)}</View>
+        : <MailListSubheader title={title} />)}
 
       {errorCount > 0 && (
         <View style={styles.errorBanner}>
@@ -811,7 +880,16 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
         />
       )}
       <ComposeFab onPress={onComposePress} split={layout.isSplit} />
-      {!sidebarDocked && <SidebarDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} />}
+      {!sidebarDocked && (
+        <SidebarDrawer
+          visible={drawerOpen}
+          openAccountMenu={drawerOpenAccountMenu}
+          onClose={() => {
+            setDrawerOpen(false);
+            setDrawerOpenAccountMenu(false);
+          }}
+        />
+      )}
     </>
   );
 
@@ -835,6 +913,8 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
           onRemoved={showNextAfterRemoval}
           onReplace={pane.replace}
           onActiveChange={onPaneActiveChange}
+          onFollow={pane.follow}
+          onCompose={pane.settleAction}
         />
       </View>
     </View>
@@ -847,33 +927,14 @@ function makeStyles(c: ThemePalette) {
     split: { flexDirection: 'row' },
     listPane: { borderRightWidth: 1, borderRightColor: c.border },
     detailPane: { flex: 1 },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      height: componentSizes.headerHeight,
-      paddingHorizontal: spacing.lg,
-      borderBottomWidth: 1,
-      borderBottomColor: c.border,
-      gap: spacing.sm,
-    },
+    header: { ...screenHeaderRow, borderBottomWidth: 1, borderBottomColor: c.border, gap: spacing.sm },
+    // With the sidebar docked the title starts the row, off the edge.
+    headerWithoutMenu: { paddingLeft: spacing.lg },
     headerBtn: {
       width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md,
     },
     headerTitle: { ...typography.h3, color: c.text, flex: 1 },
-    searchBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginHorizontal: spacing.lg,
-      marginVertical: spacing.sm,
-      paddingHorizontal: spacing.md,
-      height: componentSizes.inputHeight,
-      backgroundColor: c.surface,
-      borderRadius: radius.sm,
-      borderWidth: 1,
-      borderColor: c.border,
-      gap: spacing.sm,
-    },
-    searchInput: { flex: 1, ...typography.body, color: c.text },
+    searchBar: { flexDirection: 'row', marginHorizontal: spacing.lg, marginVertical: spacing.sm },
     errorBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -920,6 +981,14 @@ function makeStyles(c: ThemePalette) {
       backgroundColor: c.unread,
     },
     avatarWrap: { position: 'relative' },
+    selectedAvatarCircle: {
+      width: componentSizes.avatarMd,
+      height: componentSizes.avatarMd,
+      borderRadius: radius.full,
+      backgroundColor: c.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     // A strip over the row's left padding (extra compact, no avatar).
     selectGutter: { position: 'absolute', left: 0, top: 0, bottom: 0, width: spacing.lg + spacing.sm, zIndex: 1 },
     accountDot: {

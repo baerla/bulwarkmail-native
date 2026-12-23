@@ -575,7 +575,12 @@
       "title": "Lietotnes pakotne no e-pasta",
       "message": "“{name}” ir Android lietotnes pakotne. No e-pasta instalēta lietotne var pārņemt šo ierīci. Turpiniet tikai tad, ja gaidījāt šo failu.",
       "continue": "Turpināt"
-    }
+    },
+    "link_actions": {
+      "share": "Kopīgot saiti",
+      "copy_text": "Kopēt tekstu"
+    },
+    "print_failed": "Šo ziņojumu neizdevās izdrukāt."
   },
   "files": {
     "delete_cascade_hint": "Mapes tiek dzēstas kopā ar visu to saturu. To nevar atsaukt.",
@@ -784,7 +789,10 @@
       "server_cert_active": "Pierakstīšanās ar klienta sertifikātu “{alias}”. Pieskarieties, lai izvēlētos citu.",
       "server_cert_clear": "Pierakstīties bez sertifikāta",
       "server_cert_failed": "Neizdevās izvēlēties sertifikātu",
-      "server_cert_hint": "Vai jūsu serveris pieprasa klienta sertifikātu? Izvēlieties kādu, kas instalēts šajā ierīcē."
+      "server_cert_hint": "Vai jūsu serveris pieprasa klienta sertifikātu? Izvēlieties kādu, kas instalēts šajā ierīcē.",
+      "client_id_label": "OAuth klienta ID",
+      "client_id_show": "Izmantot noteiktu OAuth klienta ID",
+      "client_id_hint": "Tikai tad, ja to iedeva administrators. Atstājiet tukšu, un Bulwark to izvēlēsies."
     }
   },
   "offline": {
@@ -1242,7 +1250,10 @@
       },
       "calendar": {
         "invitation_parsing": "Atpazīt uzaicinājumus e-pastā",
-        "invitation_parsing_desc": "Noteikt kalendāra uzaicinājumus pielikumos un rādīt kalendāra darbības"
+        "invitation_parsing_desc": "Noteikt kalendāra uzaicinājumus pielikumos un rādīt kalendāra darbības",
+        "exact_alarms": "Savlaicīgi atgādinājumi",
+        "exact_alarms_allow": "Atļaut",
+        "exact_alarms_desc": "Android var piegādāt atgādinājumus dažas minūtes vēlāk. Atļaujiet šai lietotnei “Signāli un atgādinājumi”, lai tie pienāktu laikā."
       }
     },
     "offline": {
@@ -1374,12 +1385,7 @@
         "disable_hint_code": "Lai izslēgtu divfaktoru autentifikāciju, ievadiet paroli un kodu no autentifikācijas lietotnes."
       },
       "restricted": "Jūsu serveris ļauj mainīt paroli, divfaktoru pierakstīšanos, lietotņu paroles un API atslēgas tikai administratora apstiprinātām lietotnēm. Bulwark pierakstījās bez šāda apstiprinājuma, tāpēc pasts, kontakti, kalendāri un faili darbojas, bet šie iestatījumi ne. Mainiet tos sava servera tīmekļa saskarnē vai Bulwark tīmekļa pastā.",
-      "restricted_sign_in_again": "Bulwark pierakstījās, pirms jūsu serveris ļāva lietotnēm pārvaldīt šos iestatījumus. Pierakstieties vēlreiz, lai šeit pārvaldītu paroli, divfaktoru pierakstīšanos, lietotņu paroles un API atslēgas.",
-      "screen_privacy": {
-        "block_screenshots": "Bloķēt ekrānuzņēmumus",
-        "block_screenshots_description": "Neļauj veidot lietotnes ekrānuzņēmumus un ekrāna ierakstus un paslēpj tās saturu neseno lietotņu skatā.",
-        "title": "Ekrāna privātums"
-      }
+      "restricted_sign_in_again": "Bulwark pierakstījās, pirms jūsu serveris ļāva lietotnēm pārvaldīt šos iestatījumus. Pierakstieties vēlreiz, lai šeit pārvaldītu paroli, divfaktoru pierakstīšanos, lietotņu paroles un API atslēgas."
     },
     "sidebar_apps": {
       "add": "Pievienot lietotni",

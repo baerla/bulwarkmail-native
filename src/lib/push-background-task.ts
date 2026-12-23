@@ -6,7 +6,13 @@ import { CAPABILITIES } from '../api/types';
 import type { Email, JMAPMethodCall, JMAPSession, Mailbox } from '../api/types';
 import { detectDeviceLocale, isSupportedLocale, translate, type LocaleCode } from '../i18n';
 import { readArchiveEnabledFor } from './archive-gate';
-import { archiveFromNotification, notificationActionSettings, notificationCode } from './notification-mail-actions';
+import {
+  archiveFromNotification,
+  isNotificationQuietNow,
+  notificationActionSettings,
+  notificationCode,
+} from './notification-mail-actions';
+import { findVerificationCode, isFreshForVerificationCode, verificationCodeBodyText } from './verification-code';
 import { secureFetch } from './client-cert';
 import { setKnownAccounts, type KnownAccount } from './account-utils';
 import { ambiguousPushLabel, pushAccountLabel } from './account-labels';
@@ -20,6 +26,7 @@ import {
 import { singleLine } from './single-line';
 import { cleanPreview } from './preview-text';
 import { makeKeyedLane } from './lane';
+import { isMailboxMuted, normalizeNotificationMutes } from './notification-mutes';
 import {
   lastNotifiedKey,
   migrateLegacyPushKeys,
@@ -60,6 +67,7 @@ interface PushPersistedSettings {
   emailNotificationsEnabled?: boolean;
   senderFavicons?: boolean;
   deleteAction?: string;
+  notificationMutes?: unknown;
 }
 
 /** What the settings store persisted, or nothing on first launch and when unreadable. */
@@ -473,6 +481,10 @@ async function detachedNewestUnreadInboxIds(
   const mbBody = methodResult(mailboxResponses, 'Mailbox/get');
   const inbox = ((mbBody.list as Mailbox[]) ?? []).find((m) => m.role === 'inbox');
   if (!inbox) return [];
+  // The email push filter leaves out a muted folder (#78); a push without
+  // ids did not go through that filter.
+  const mutes = normalizeNotificationMutes((await readPersistedSettings()).notificationMutes);
+  if (isMailboxMuted(mutes, accountId, inbox.id)) return [];
   const queryResponses = await jmapPost(session, [
     [
       'Email/query',
@@ -558,7 +570,7 @@ export async function pushBackgroundTask(data: unknown): Promise<void> {
         // Something arrived; say so even though the lookup couldn't say what.
         // Under the organisation's rule (without the session, any scope that
         // turns it on counts) the group summary takes no lines either.
-        if (!match.ambiguous) {
+        if (!match.ambiguous && !(payload.kind === 'jmap-state-change' && payload.emailIds.length === 0 && payload.changed && !Object.values(payload.changed).some((entry) => !!entry && typeof entry === 'object' && 'EmailDelivery' in entry))) {
           const withoutContent = await pushWithoutContentFor(accountId, null).catch(() => true);
           await showAccountNotification(accountId, payload, registry, withoutContent).catch(() => undefined);
         }
@@ -572,13 +584,13 @@ export async function pushBackgroundTask(data: unknown): Promise<void> {
   }
 }
 
-/** Messages worth a notification: unread, not junk, not shown before. */
+/** Messages worth a notification: unread, not junk, not draft, not shown before. */
 export function selectNotifiableEmails(emails: Email[], alreadyNotified: readonly string[]): Email[] {
   const seen = new Set(alreadyNotified);
   return emails.filter((email) => {
     if (!email?.id || seen.has(email.id)) return false;
     const keywords = email.keywords ?? {};
-    if (keywords.$seen || keywords.$junk) return false;
+    if (keywords.$seen || keywords.$junk || keywords.$draft) return false;
     return true;
   });
 }
@@ -631,6 +643,8 @@ async function processAccountForPush(accountId: string, payload: RelayPushData, 
 }
 
 async function notifyForPush(accountId: string, session: DetachedSession, payload: RelayPushData): Promise<void> {
+  const actionSettings = await notificationActionSettings();
+  if (isNotificationQuietNow(actionSettings)) return;
   const alreadyNotified = await readNotifiedIds(accountId);
   // The login's organisation wants notifications that say only that there
   // is new mail: sender, subject and preview are not even fetched.
@@ -691,9 +705,51 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
   const archiveLabel = (await readArchiveEnabledFor(accountId))
     ? translate(locale, 'email_viewer.archive', 'Archive')
     : undefined;
-  const { showVerificationCodes } = await notificationActionSettings();
+  const { showVerificationCodes } = actionSettings;
+  const mutes = normalizeNotificationMutes((await readPersistedSettings()).notificationMutes);
+  const unmuted = ordered.filter((email) => {
+    const mbIds = Object.keys(email.mailboxIds ?? {});
+    if (mbIds.length === 0) return !mutes.accounts.includes(emailAccountId);
+    return !mbIds.every((id) => isMailboxMuted(mutes, emailAccountId, id));
+  });
+  if (unmuted.length === 0) return;
 
-  for (const email of ordered) {
+  // Bounded body fetch for fresh messages whose subject/preview had no code (non-fatal).
+  const bodyCodes = new Map<string, string>();
+  if (showVerificationCodes) {
+    const needBodyIds = unmuted
+      .filter((email) => !notificationCode(email, true) && isFreshForVerificationCode(email.receivedAt))
+      .slice(0, 5)
+      .map((email) => email.id);
+    if (needBodyIds.length > 0) {
+      try {
+        const bodyRes = await jmapPost(session, [[
+          'Email/get',
+          {
+            accountId: emailAccountId,
+            ids: needBodyIds,
+            properties: ['id', 'textBody', 'htmlBody', 'bodyValues'],
+            fetchTextBodyValues: true,
+            fetchHTMLBodyValues: true,
+            maxBodyValueBytes: 65_536,
+          },
+          'b0',
+        ]]);
+        const list = (bodyRes.find(([name, , id]) => name === 'Email/get' && id === 'b0')?.[1]?.list as Email[] | undefined) ?? [];
+        for (const item of list) {
+          const text = verificationCodeBodyText(item);
+          if (!text) continue;
+          const orig = unmuted.find((e) => e.id === item.id);
+          const found = findVerificationCode(orig?.subject, text);
+          if (found) bodyCodes.set(item.id, found);
+        }
+      } catch {
+        // Non-fatal: still post the notification without a body-derived code.
+      }
+    }
+  }
+
+  for (const email of unmuted) {
     const from = email.from?.[0];
     const name = from?.name ?? '';
     const address = from?.email ?? '';
@@ -709,7 +765,7 @@ async function notifyForPush(accountId: string, session: DetachedSession, payloa
     const markReadLabel = translate(locale, 'email_viewer.mark_read', 'Mark as read');
     const deleteLabel = translate(locale, 'email_viewer.delete', 'Delete');
     const replyLabel = translate(locale, 'email_viewer.reply', 'Reply');
-    const code = notificationCode(email, showVerificationCodes);
+    const code = notificationCode(email, showVerificationCodes) ?? (showVerificationCodes ? (bodyCodes.get(email.id) ?? null) : null);
 
     await native.showNotification({
       notificationId: `mail:${email.id}`,

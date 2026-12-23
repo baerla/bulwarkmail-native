@@ -18,6 +18,8 @@ import { jmapClient } from '../api/jmap-client';
 import { uploadBytes } from '../api/blob';
 import { generateAccountId } from '../lib/account-utils';
 import { feedChanged, feedFields } from '../lib/calendar-feed-diff';
+import { reconcileIcsUtcTimes } from '../lib/ics-utc-times';
+import { publishRemoteFeedMirrorIds } from '../lib/calendar-feed-mirrors';
 import { readServerPrimaryAccountId } from '../lib/server-fingerprint';
 import { useAccountStore } from './account-store';
 import { CalendarAccountChangedError, calendarStoreGeneration, useCalendarStore } from './calendar-store';
@@ -247,7 +249,7 @@ async function fetchAndParseFeed(url: string, scope: SyncScope): Promise<Partial
   assertScope(scope);
   const events = await parseCalendarBlob(blobId, scope.accountId);
   assertScope(scope);
-  return events.filter((e) => !!e.start);
+  return reconcileIcsUtcTimes(events, text).filter((e) => !!e.start);
 }
 
 /**
@@ -381,6 +383,10 @@ export const useCalendarSubscriptionsStore = create<SubscriptionsState>()(
           set({ syncing: { ...get().syncing, [sub.id]: true } });
           await syncFeedIntoCalendar(calendar.id, sub.url, false, scope);
           set({ subscriptions: [...get().subscriptions, { ...sub, lastSyncAt: Date.now() }] });
+          const ownedIds = get().subscriptions
+            .filter((s) => (!s.accountId || s.accountId === scope.accountId) && !!s.calendarId)
+            .map((s) => s.calendarId!);
+          void publishRemoteFeedMirrorIds(scope.accountId, ownedIds);
           await useCalendarStore.getState().refresh();
           return { ...sub, lastSyncAt: Date.now() };
         } catch (err) {
@@ -455,6 +461,12 @@ export const useCalendarSubscriptionsStore = create<SubscriptionsState>()(
           }
           await useCalendarStore.getState().fetchCalendars();
           await useCalendarStore.getState().refresh();
+        }
+        if (scope && sub?.calendarId) {
+          const ownedIds = get().subscriptions
+            .filter((s) => (!s.accountId || s.accountId === scope.accountId) && !!s.calendarId)
+            .map((s) => s.calendarId!);
+          void publishRemoteFeedMirrorIds(scope.accountId, ownedIds, [sub.calendarId]);
         }
       },
 

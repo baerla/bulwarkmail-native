@@ -80,6 +80,34 @@ describe('eventToICS', () => {
     expect(ics).toContain('ATTENDEE;CN="Smith, Bob \'BB\'";PARTSTAT=NEEDS-ACTION:mailto:bob@example.com');
     expect(ics).toContain('ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:carol@example.com');
   });
+
+  it('exports privacy CLASS, participant ROLE, single validated URL, and EXDATE (#1986)', () => {
+    const ics = eventToICS({
+      ...event,
+      privacy: 'private',
+      participants: {
+        a: { calendarAddress: 'mailto:alice@example.com', name: 'Alice', roles: { owner: true } },
+        b: { calendarAddress: 'mailto:bob@example.com', name: 'Bob', roles: { optional: true } },
+        c: { calendarAddress: 'mailto:carol@example.com', name: 'Carol', roles: { chair: true } },
+        d: { calendarAddress: 'mailto:dave@example.com', name: 'Dave', roles: { informational: true } },
+      },
+      virtualLocations: {
+        v1: { uri: 'Join here: https://meet.example.com/room.' },
+        v2: { uri: 'https://second.example.com/ignored' },
+      },
+      recurrenceOverrides: {
+        '2026-03-16T09:00:00': { excluded: true } as Partial<CalendarEvent>,
+      },
+    });
+    const unfolded = ics.replace(/\r\n /g, '');
+    expect(unfolded).toContain('CLASS:PRIVATE');
+    expect(unfolded).toContain('ATTENDEE;CN=Bob;ROLE=OPT-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:bob@example.com');
+    expect(unfolded).toContain('ATTENDEE;CN=Carol;ROLE=CHAIR;PARTSTAT=NEEDS-ACTION:mailto:carol@example.com');
+    expect(unfolded).toContain('ATTENDEE;CN=Dave;ROLE=NON-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:dave@example.com');
+    expect(unfolded).toContain('URL:https://meet.example.com/room\r\n');
+    expect(unfolded).not.toContain('second.example.com');
+    expect(unfolded).toContain('EXDATE;TZID=Europe/Berlin:20260316T090000');
+  });
 });
 
 describe('helpers', () => {

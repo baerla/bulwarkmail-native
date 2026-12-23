@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  plainTextToSafeHtml,
   stripDangerousTags,
   isExternalResourceUrl,
   decodeCssEscapes,
@@ -30,6 +31,13 @@ describe('stripDangerousTags', () => {
     expect(out).toContain('href="https://x"');
   });
 
+  it('drops contenteditable so links in the body stay tappable', () => {
+    const out = stripDangerousTags('<td align="left" contenteditable="true" valign="top"><a href="https://x">l</a></td>');
+    expect(out).not.toMatch(/contenteditable/i);
+    expect(out).toContain('href="https://x"');
+    expect(stripDangerousTags('<div ContentEditable>x</div>')).not.toMatch(/contenteditable/i);
+  });
+
   it('allows only raster data: image URIs', () => {
     expect(stripDangerousTags('<img src="data:image/png;base64,AAAA">')).toContain('data:image/png');
     expect(stripDangerousTags('<img src="data:image/svg+xml;base64,AAAA">')).toContain('#blocked');
@@ -46,6 +54,32 @@ describe('stripDangerousTags', () => {
   it('blocks entity-obfuscated javascript: URLs', () => {
     expect(stripDangerousTags('<a href="&#x6A;avascript:alert(1)">x</a>')).toContain('#blocked');
     expect(stripDangerousTags('<a href="java\nscript:alert(1)">x</a>')).toContain('#blocked');
+  });
+
+  it('blocks a scheme spelled with a named character reference the decoder does not know', () => {
+    const hrefOf = (value: string) => /href="([^"]*)"/.exec(stripDangerousTags(`<a href="${value}">x</a>`))?.[1];
+    expect(hrefOf('org&period;bulwarkmail&period;mobile://compose?subject=X')).toBe('#blocked');
+    expect(hrefOf('x&plus;y://z')).toBe('#blocked');
+    expect(hrefOf('x&fjlig;y://z')).toBe('#blocked');
+    expect(hrefOf('intent&colon;//x#Intent;end')).toBe('#blocked');
+  });
+
+  it('keeps allowed schemes, fragments and relative URLs', () => {
+    const hrefOf = (value: string) => /href="([^"]*)"/.exec(stripDangerousTags(`<a href="${value}">x</a>`))?.[1];
+    for (const url of [
+      'http://example.org/a?b=c:d',
+      'https://example.org/a#x:y',
+      'mailto:a@example.org?subject=Hi',
+      'tel:+4912345',
+      'cid:part1@example.org',
+      '#foo',
+      '/path',
+      'foo/bar',
+      'foo/bar:baz',
+      '?q=a:b',
+    ]) {
+      expect(hrefOf(url)).toBe(url);
+    }
   });
 
   // GHSA-g35q-3gpc-x2rr: the browser starts a new attribute after a slash or
@@ -454,5 +488,23 @@ describe('isUserLinkNavigation', () => {
   it('keeps taps working on Android, which always reports other', () => {
     expect(isUserLinkNavigation({ navigationType: 'other', isTopFrame: true }, 'android')).toBe(true);
     expect(isUserLinkNavigation({ navigationType: 'other', isTopFrame: false }, 'android')).toBe(false);
+  });
+});
+
+describe('plainTextToSafeHtml', () => {
+  it('links the URL without the bracket or punctuation around it', () => {
+    expect(plainTextToSafeHtml('(see https://example.org/a)'))
+      .toBe('(see <a href="https://example.org/a" rel="noopener noreferrer">https://example.org/a</a>)');
+  });
+
+  it('finds URLs before escaping, so <https://...> keeps no &gt;', () => {
+    expect(plainTextToSafeHtml('Help: <https://example.org/x?a=1&b=2>'))
+      .toBe('Help: &lt;<a href="https://example.org/x?a=1&amp;b=2" rel="noopener noreferrer">https://example.org/x?a=1&amp;b=2</a>&gt;');
+  });
+
+  it('escapes the text and the URL', () => {
+    expect(plainTextToSafeHtml('a < b & https://x.example/"y')).toBe(
+      'a &lt; b &amp; <a href="https://x.example/" rel="noopener noreferrer">https://x.example/</a>&quot;y',
+    );
   });
 });

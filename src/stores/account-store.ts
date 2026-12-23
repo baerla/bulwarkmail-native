@@ -5,6 +5,7 @@ import { AccountLimitError, generateAccountId, MAX_ACCOUNTS, setKnownAccounts } 
 import { generateAvatarColor } from '../lib/avatar-utils';
 import { forgetHidden } from '../lib/calendar-visibility';
 import { pruneAccountSelections } from '../widgets/local-state';
+import { setActiveIdentityLogin } from '../lib/identity-cache';
 
 export interface AccountEntry {
   id: string;
@@ -205,4 +206,8 @@ export const useAccountStore = create<AccountState>()(
 // generateAccountId keeps the ids accounts were signed in under, which it
 // reads from the registry (see lib/account-utils).
 setKnownAccounts(useAccountStore.getState().accounts);
-useAccountStore.subscribe((state) => setKnownAccounts(state.accounts));
+setActiveIdentityLogin(useAccountStore.getState().activeAccountId);
+useAccountStore.subscribe((state) => {
+  setKnownAccounts(state.accounts);
+  setActiveIdentityLogin(state.activeAccountId);
+});

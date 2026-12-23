@@ -5,7 +5,13 @@ import type { Identity } from '../api/types';
 import { getIdentities as fetchIdentities } from '../api/identity';
 import { jmapClient } from '../api/jmap-client';
 import { sortIdentities } from '../lib/identity-order';
+import { getActiveIdentityLogin, writeCachedIdentities } from '../lib/identity-cache';
 import type { SortLevel, MessageListOrderScope } from '../lib/message-list-order';
+import { MESSAGE_ZOOM_LEVELS, type MessageZoom } from '../lib/mail-reading';
+import { START_TABS, type StartTab } from '../lib/start-tab';
+import { WIDGET_OPACITIES, type WidgetOpacity } from '../widgets/theme';
+import { APP_LOCK_GRACE_OPTIONS, type AppLockGraceSeconds } from '../lib/app-lock';
+import { MAPS_PROVIDERS, type MapsProvider } from '../lib/event-links';
 import { EMPTY_NOTIFICATION_MUTES, normalizeNotificationMutes, type NotificationMutes } from '../lib/notification-mutes';
 import {
   EMPTY_SETTINGS_RULES,
@@ -22,7 +28,13 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 // Text size, 87.5% to 200% (webmail lib/accessibility-settings.ts FONT_SIZES).
 export type FontSize = 'small' | 'medium' | 'large' | 'x-large' | 'xx-large' | 'xxx-large' | 'huge';
 export const FONT_SIZES: readonly FontSize[] = ['small', 'medium', 'large', 'x-large', 'xx-large', 'xxx-large', 'huge'];
-export type Density = 'extra-compact' | 'compact' | 'regular' | 'comfortable';
+export type LocalFontSize = 'default' | FontSize;
+export const LOCAL_FONT_SIZES: readonly LocalFontSize[] = ['default', ...FONT_SIZES];
+
+export function effectiveFontSize(fontSize: FontSize, mobileFontSize: LocalFontSize): FontSize {
+  return mobileFontSize === 'default' ? fontSize : mobileFontSize;
+}
+export type Density = 'extra-compact' | 'compact' | 'regular' | 'regular-no-avatars' | 'comfortable';
 export type DeleteAction = 'trash' | 'trash-and-read' | 'permanent';
 export type MailAttachmentAction = 'preview' | 'download';
 export type AttachmentPosition = 'beside-sender' | 'below-header';
@@ -113,6 +125,12 @@ export type TimeFormat = '12h' | '24h';
 //   relative — "1h ago", "2d ago"
 //   full     — always the full locale date + time
 export type DateFormat = 'smart' | 'relative' | 'full';
+// Order of numeric dates (the webmail `dateLocale` setting, #456): `auto`
+// follows the language and the device region; the others fix it whatever
+// the language - ISO (YYYY-MM-DD), day first (DD/MM/YYYY), month first
+// (MM/DD/YYYY). Weekday and month names stay in the app language.
+export type DateLocale = 'auto' | 'iso' | 'en-GB' | 'en-US';
+export const DATE_LOCALES: readonly DateLocale[] = ['auto', 'iso', 'en-GB', 'en-US'];
 export type CalendarHoverPreview = 'instant' | 'delay-500ms' | 'delay-1s' | 'delay-2s' | 'off';
 export type FilesFolderLayout = 'inline' | 'sidebar';
 export type FilesViewMode = 'list' | 'grid';
@@ -156,9 +174,12 @@ export interface PersistedSettings {
   trustedSendersAddressBook: boolean | null;
   senderFavicons: boolean;
   hideInlineImageAttachments: boolean;
+  appLockEnabled: boolean;
+  appLockGraceSeconds: AppLockGraceSeconds;
 
   // Language, region & time
   dateFormat: DateFormat;
+  dateLocale: DateLocale;
   timeFormat: TimeFormat;
 
   // Unified inbox: also pull in group/shared inboxes reachable through each
@@ -177,8 +198,15 @@ export interface PersistedSettings {
   // Appearance
   theme: ThemeMode;
   fontSize: FontSize;
+  mobileFontSize: LocalFontSize;
   density: Density;
   showToolbarLabels: boolean;
+  showCalendarTab: boolean;
+  showContactsTab: boolean;
+  showFilesTab: boolean;
+  openAtStart: StartTab;
+  widgetOpacity: WidgetOpacity;
+  widgetOpacities: Record<string, WidgetOpacity>;
   animationsEnabled: boolean;
   emailAlwaysLightMode: boolean;
   activeThemeId: string | null;
@@ -218,6 +246,7 @@ export interface PersistedSettings {
   signatureReplyForwardEnabled: boolean;
   // Pre-check "request read receipt" in the composer.
   requestReadReceiptDefault: boolean;
+  requestDsnDefault: boolean;
   // Confirm before sending a message without a subject (#684).
   emptySubjectWarningEnabled: boolean;
   // Confirm before sending a message with unfilled placeholders like [TIME] or TODO.
@@ -231,6 +260,7 @@ export interface PersistedSettings {
 
   // Reading
   markAsReadDelay: number;
+  markReadOnReply: boolean;
   deleteAction: DeleteAction;
   permanentlyDeleteJunk: boolean;
   showPreview: boolean;
@@ -280,6 +310,7 @@ export interface PersistedSettings {
   // message after it was exported as .eml.
   plainTextFont: PlainTextFont;
   messageSpacing: MessageSpacing;
+  messageZoom: MessageZoom;
   readReceiptResponse: ReadReceiptResponse;
   postExportAction: PostExportAction;
 
@@ -312,6 +343,7 @@ export interface PersistedSettings {
   // IANA zone the calendar works in, or 'auto' to follow the device (#755).
   // Same key semantics as the webmail's `timeZone` setting.
   calendarTimeZone: string;
+  mapsProvider: MapsProvider;
   showBirthdayCalendar: boolean;
   enableCalendarTasks: boolean;
   showTasksOnCalendar: boolean;
@@ -319,6 +351,8 @@ export interface PersistedSettings {
   // sharedCalendarColorKey(). Lets the user recolor calendars shared with
   // them without changing the owner's color (parity with webmail #345).
   sharedCalendarColors: Record<string, string>;
+  // Local default shared calendar/address book per login (`calendar:<login>`, `book:<login>`).
+  sharedCollectionDefaults: Record<string, string>;
 
   // Files
   filesFolderLayout: FilesFolderLayout;
@@ -333,6 +367,10 @@ export interface PersistedSettings {
   // Notifications. Sound/vibration live in the Android notification channel
   // (the OS owns them after channel creation), so there are no sound keys.
   emailNotificationsEnabled: boolean;
+  doNotDisturb: boolean;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
   // Accounts and folders whose new mail does not notify (#78), keyed by the
   // server's JMAP ids; see lib/notification-mutes.
   notificationMutes: NotificationMutes;
@@ -409,6 +447,7 @@ export interface PersistedSettings {
 
 export const DEFAULT_PERSISTED: PersistedSettings = {
   dateFormat: 'smart',
+  dateLocale: 'auto',
   timeFormat: '24h',
   includeGroupInUnified: true,
 
@@ -417,6 +456,8 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   trustedSendersAddressBook: null,
   senderFavicons: false,
   hideInlineImageAttachments: true,
+  appLockEnabled: false,
+  appLockGraceSeconds: 0,
 
   groupContactsByLetter: true,
   sortContactsByLastName: false,
@@ -424,8 +465,15 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
 
   theme: 'system',
   fontSize: 'medium',
+  mobileFontSize: 'default',
   density: 'regular',
   showToolbarLabels: true,
+  showCalendarTab: true,
+  showContactsTab: true,
+  showFilesTab: true,
+  openAtStart: 'mail',
+  widgetOpacity: 100,
+  widgetOpacities: {},
   animationsEnabled: true,
   emailAlwaysLightMode: false,
   activeThemeId: null,
@@ -479,6 +527,7 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   signatureNewMailEnabled: true,
   signatureReplyForwardEnabled: true,
   requestReadReceiptDefault: false,
+  requestDsnDefault: false,
   emptySubjectWarningEnabled: true,
   placeholderWarningEnabled: true,
   autoSaveDraftInterval: 60000,
@@ -486,6 +535,7 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   preferredIdentityIds: {},
 
   markAsReadDelay: 0,
+  markReadOnReply: true,
   deleteAction: 'trash',
   permanentlyDeleteJunk: false,
   showPreview: true,
@@ -497,11 +547,11 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   messageListOrder: [],
   messageListOrderScope: 'inbox',
   showAvatarsInJunk: false,
-  showFolderTotalCount: true,
+  showFolderTotalCount: false,
   compactSharedMailboxes: false,
   clearSearchOnFolderChange: false,
   searchDefaultScope: 'all',
-  unifiedCrossAccount: false,
+  unifiedCrossAccount: true,
   enableCrossUnreadView: false,
   enableCrossStarredView: false,
   enableCrossAllView: false,
@@ -509,6 +559,7 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   attachmentPosition: 'beside-sender',
   plainTextFont: 'sans',
   messageSpacing: 'auto',
+  messageZoom: 100,
   readReceiptResponse: 'ask',
   postExportAction: 'keep',
 
@@ -530,12 +581,14 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   calendarFreeScroll: true,
   calendarHoverPreview: 'delay-500ms',
   calendarTimeZone: 'auto',
+  mapsProvider: 'system',
   showBirthdayCalendar: false,
   // On for new installs, as in the webmail 1.21: tasks show where the server
   // has calendars (Stalwart keeps them as CalendarEvent objects of @type Task).
   enableCalendarTasks: true,
   showTasksOnCalendar: true,
   sharedCalendarColors: {},
+  sharedCollectionDefaults: {},
 
   filesFolderLayout: 'inline',
   filesDefaultViewMode: 'list',
@@ -547,6 +600,10 @@ export const DEFAULT_PERSISTED: PersistedSettings = {
   filesShowHiddenFiles: false,
 
   emailNotificationsEnabled: true,
+  doNotDisturb: false,
+  quietHoursEnabled: false,
+  quietHoursStart: '22:00',
+  quietHoursEnd: '07:00',
   notificationMutes: EMPTY_NOTIFICATION_MUTES,
   calendarNotificationsEnabled: true,
   calendarInvitationParsingEnabled: true,
@@ -607,6 +664,8 @@ export interface SettingsState extends PersistedSettings {
 
   /** Read the identities; concurrent calls share one request. */
   fetchIdentities: () => Promise<void>;
+  /** Replace the active account's identities after a fresh server read elsewhere (e.g. composer). */
+  setFreshIdentities: (identities: Identity[], localAccountId?: string | null) => void;
   /**
    * Read the identities only when they are not held for the signed-in account
    * yet. An account without identities is not asked again on every call.
@@ -632,7 +691,9 @@ export interface SettingsState extends PersistedSettings {
   setGroupContactsByLetter: (enabled: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
   setFontSize: (size: FontSize) => void;
+  setMobileFontSize: (mobileFontSize: LocalFontSize) => void;
   setDensity: (density: Density) => void;
+  setWidgetOpacityOverride: (widgetName: string, opacity: WidgetOpacity | null) => void;
   setShowToolbarLabels: (enabled: boolean) => void;
   setAnimationsEnabled: (enabled: boolean) => void;
   setEmailAlwaysLightMode: (enabled: boolean) => void;
@@ -718,16 +779,18 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   externalContentPolicy: oneOf(['allow', 'block', 'ask']),
   trustedSenders: stringArray,
   dateFormat: oneOf(['smart', 'relative', 'full']),
+  dateLocale: oneOf(DATE_LOCALES),
   timeFormat: oneOf(['12h', '24h']),
   theme: oneOf(['light', 'dark', 'system']),
   messageListOrderScope: oneOf(['inbox', 'all']),
   // Levels are sanitized by the consumer (lib/message-list-order sanitizeSortLevels).
   messageListOrder: (v) => Array.isArray(v),
   fontSize: oneOf(FONT_SIZES),
+  mobileFontSize: oneOf(LOCAL_FONT_SIZES),
   // a11y-reading:
   appFont: oneOf(APP_FONTS),
   readingWidth: oneOf(READING_WIDTHS),
-  density: oneOf(['extra-compact', 'compact', 'regular', 'comfortable']),
+  density: oneOf(['extra-compact', 'compact', 'regular', 'regular-no-avatars', 'comfortable']),
   attachmentReminderKeywords: stringArray,
   // Same set the webmail accepts (stores/settings-store.ts importSettings).
   sendDelaySeconds: oneOf([0, 5, 10, 30, 60]),
@@ -739,18 +802,32 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   preferredIdentityIds: (v) => !!v && typeof v === 'object' && !Array.isArray(v)
     && Object.values(v as Record<string, unknown>).every((x) => typeof x === 'string'),
   markAsReadDelay: (v) => typeof v === 'number' && Number.isFinite(v) && v >= -1,
+  markReadOnReply: (v) => typeof v === 'boolean',
+  mapsProvider: oneOf(MAPS_PROVIDERS),
+  sharedCollectionDefaults: (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+    && Object.values(v as Record<string, unknown>).every((x) => typeof x === 'string'),
   deleteAction: oneOf(['trash', 'trash-and-read', 'permanent']),
   emailsPerPage: intBetween(1, 500),
   mailAttachmentAction: oneOf(['preview', 'download']),
   attachmentPosition: oneOf(['beside-sender', 'below-header']),
   plainTextFont: oneOf(['sans', 'mono']),
   messageSpacing: oneOf(['auto', 'always', 'edge']),
+  messageZoom: oneOf(MESSAGE_ZOOM_LEVELS),
   readReceiptResponse: oneOf(['ask', 'always', 'never']),
   postExportAction: oneOf(['keep', 'archive', 'trash']),
   swipeLeftAction: oneOf(SWIPE_ACTIONS),
   swipeRightAction: oneOf(SWIPE_ACTIONS),
   swipeMode: oneOf(['instant', 'reveal']),
   readingPane: oneOf(['auto', 'off']),
+  appLockEnabled: (v) => typeof v === 'boolean',
+  appLockGraceSeconds: oneOf(APP_LOCK_GRACE_OPTIONS),
+  showCalendarTab: (v) => typeof v === 'boolean',
+  showContactsTab: (v) => typeof v === 'boolean',
+  showFilesTab: (v) => typeof v === 'boolean',
+  openAtStart: oneOf(START_TABS),
+  widgetOpacity: oneOf(WIDGET_OPACITIES),
+  widgetOpacities: (v) => !!v && typeof v === 'object' && !Array.isArray(v)
+    && Object.values(v as Record<string, unknown>).every((x) => (WIDGET_OPACITIES as readonly unknown[]).includes(x)),
   archiveMode: oneOf(['single', 'year', 'month']),
   calendarDefaultView: oneOf(['month', 'week', 'day', 'agenda']),
   calendarFirstDayOfWeek: oneOf([0, 1, 6]),
@@ -766,6 +843,10 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   offlineCacheMaxMB: intBetween(1, 100000),
   // platform:
   toastDuration: oneOf([-1, 0, 5, 10, 20, 60]),
+  doNotDisturb: (v) => typeof v === 'boolean',
+  quietHoursEnabled: (v) => typeof v === 'boolean',
+  quietHoursStart: (v) => typeof v === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(v),
+  quietHoursEnd: (v) => typeof v === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(v),
   // mentions:
   mentionAddsRecipientTo: oneOf(['to', 'cc', 'off']),
   explicitSettings: stringArray,
@@ -831,6 +912,14 @@ export const SETTINGS_KEY_MAP: Partial<Record<keyof PersistedSettings, string>> 
 
 // Keys that describe this device rather than the user's preferences.
 export const DEVICE_LOCAL_KEYS: ReadonlySet<keyof PersistedSettings> = new Set<keyof PersistedSettings>([
+  'mobileFontSize',
+  'messageZoom',
+  'openAtStart',
+  'widgetOpacity',
+  'widgetOpacities',
+  'showCalendarTab',
+  'showContactsTab',
+  'showFilesTab',
   'swipeMode',
   'readingPane',
   'bottomQuickActions',
@@ -847,6 +936,11 @@ export const DEVICE_LOCAL_KEYS: ReadonlySet<keyof PersistedSettings> = new Set<k
   'filesShowThumbnails',
   'filesShowHiddenFiles',
   'calendarDefaultView',
+  'appLockEnabled',
+  'appLockGraceSeconds',
+  'quietHoursEnabled',
+  'quietHoursStart',
+  'quietHoursEnd',
   'settingsSyncEnabled',
   'settingsSyncAccountId',
 ]);
@@ -872,6 +966,9 @@ export const UNSYNCED_SETTING_KEYS: ReadonlySet<keyof PersistedSettings> = new S
   'notificationMutes',
   'preferredIdentityIds',
   'sharedCalendarColors',
+  'sharedCollectionDefaults',
+  'mapsProvider',
+  'markReadOnReply',
   'trustedSenders',
   'messageListOrder',
   'messageListOrderScope',
@@ -956,10 +1053,10 @@ let identitiesInFlight: { scope: string | null; promise: Promise<void> } | null 
 let policyRules: SettingsRules = EMPTY_SETTINGS_RULES;
 let lockedWriteListener: ((key: keyof PersistedSettings) => void) | null = null;
 
-/** Settings a policy may set: plain values, and the theme. Lists and maps stay the user's. */
+/** Settings a policy may set: plain values, the theme, and string-list defaults such as attachmentReminderKeywords. */
 export function isPolicySettingKey(key: string): boolean {
   if (key === 'explicitSettings' || !Object.prototype.hasOwnProperty.call(DEFAULT_PERSISTED, key)) return false;
-  if (key === 'activeThemeId') return true;
+  if (key === 'activeThemeId' || key === 'attachmentReminderKeywords') return true;
   const type = typeof DEFAULT_PERSISTED[key as keyof PersistedSettings];
   return type === 'boolean' || type === 'number' || type === 'string';
 }
@@ -971,6 +1068,9 @@ const POLICY_BUILT_IN: Record<string, unknown> = Object.fromEntries(
 function isValidPolicyValue(key: string, value: unknown): boolean {
   if (key === 'activeThemeId') return value === null || (typeof value === 'string' && value.length > 0);
   const def = DEFAULT_PERSISTED[key as keyof PersistedSettings];
+  if (Array.isArray(def)) {
+    return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  }
   if (typeof value !== typeof def) return false;
   if (typeof value === 'number' && !Number.isFinite(value)) return false;
   const validator = VALIDATORS[key as keyof PersistedSettings];
@@ -994,6 +1094,7 @@ const LEGACY_DEFAULTS: Readonly<Partial<Record<keyof PersistedSettings, unknown>
   includeGroupInUnified: false,
   autoSelectReplyIdentity: true,
   showBirthdayCalendar: true,
+  unifiedCrossAccount: false,
 };
 
 function isLegacyDefault(source: Record<string, unknown>, key: string): boolean {
@@ -1007,13 +1108,14 @@ function isLegacyDefault(source: Record<string, unknown>, key: string): boolean 
  * default doesn't (webmail migrateNotificationSoundDefault).
  */
 export function legacyExplicitSettings(source: Record<string, unknown>): string[] {
-  return Object.keys(source).filter(
-    (key) =>
-      isPolicySettingKey(key) &&
-      source[key] !== undefined &&
-      source[key] !== POLICY_BUILT_IN[key] &&
-      !isLegacyDefault(source, key),
-  );
+  return Object.keys(source).filter((key) => {
+    if (!isPolicySettingKey(key) || source[key] === undefined || isLegacyDefault(source, key)) return false;
+    const builtIn = POLICY_BUILT_IN[key];
+    if (Array.isArray(builtIn) && Array.isArray(source[key])) {
+      return source[key].length !== builtIn.length || source[key].some((v, i) => v !== builtIn[i]);
+    }
+    return source[key] !== builtIn;
+  });
 }
 
 /**
@@ -1114,6 +1216,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           return;
         }
         set({ identities, identitiesFor: scope, loading: false });
+        if (identities.length > 0) {
+          void writeCachedIdentities(getActiveIdentityLogin(), identities);
+        }
       } catch (err) {
         set({ loading: false, error: err instanceof Error ? err.message : 'Failed to load identities' });
       } finally {
@@ -1122,6 +1227,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     })();
     identitiesInFlight = { scope, promise };
     return promise;
+  },
+
+  setFreshIdentities: (rawIdentities, localAccountId) => {
+    const scope = identityScope();
+    const identities = sortIdentities(rawIdentities, jmapClient.username ?? '');
+    set({ identities, identitiesFor: scope });
+    if (identities.length > 0) {
+      void writeCachedIdentities(localAccountId ?? getActiveIdentityLogin(), identities);
+    }
   },
 
   ensureIdentities: () => {
@@ -1224,7 +1338,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setGroupContactsByLetter: (enabled) => get().updateSetting('groupContactsByLetter', enabled),
   setTheme: (theme) => get().updateSetting('theme', theme),
   setFontSize: (fontSize) => get().updateSetting('fontSize', fontSize),
+  setMobileFontSize: (mobileFontSize) => get().updateSetting('mobileFontSize', mobileFontSize),
   setDensity: (density) => get().updateSetting('density', density),
+  setWidgetOpacityOverride: (widgetName, opacity) => {
+    const next = { ...get().widgetOpacities };
+    if (opacity === null) {
+      if (!(widgetName in next)) return;
+      delete next[widgetName];
+    } else {
+      if (next[widgetName] === opacity) return;
+      next[widgetName] = opacity;
+    }
+    get().updateSetting('widgetOpacities', next);
+  },
   setShowToolbarLabels: (enabled) => get().updateSetting('showToolbarLabels', enabled),
   setAnimationsEnabled: (enabled) => get().updateSetting('animationsEnabled', enabled),
   setEmailAlwaysLightMode: (enabled) => get().updateSetting('emailAlwaysLightMode', enabled),

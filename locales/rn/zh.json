@@ -575,7 +575,12 @@
       "title": "来自邮件的应用安装包",
       "message": "“{name}”是 Android 应用安装包。从邮件安装的应用可能会控制此设备。只有在你预期收到此文件时才继续。",
       "continue": "继续"
-    }
+    },
+    "link_actions": {
+      "share": "分享链接",
+      "copy_text": "复制文字"
+    },
+    "print_failed": "无法打印此邮件。"
   },
   "files": {
     "delete_cascade_hint": "文件夹将连同其中的所有内容一起删除。此操作无法撤销。",
@@ -784,7 +789,10 @@
       "server_cert_active": "正在使用客户端证书“{alias}”登录。点按可选择其他证书。",
       "server_cert_clear": "不使用证书登录",
       "server_cert_failed": "无法选择证书",
-      "server_cert_hint": "您的服务器要求客户端证书吗？请选择此设备上已安装的证书。"
+      "server_cert_hint": "您的服务器要求客户端证书吗？请选择此设备上已安装的证书。",
+      "client_id_label": "OAuth 客户端 ID",
+      "client_id_show": "使用指定的 OAuth 客户端 ID",
+      "client_id_hint": "仅在管理员提供时填写。留空则由 Bulwark 自动选择。"
     }
   },
   "offline": {
@@ -1242,7 +1250,10 @@
       },
       "calendar": {
         "invitation_parsing": "解析邮件邀请",
-        "invitation_parsing_desc": "检测邮件附件中的日历邀请并显示日历操作"
+        "invitation_parsing_desc": "检测邮件附件中的日历邀请并显示日历操作",
+        "exact_alarms": "准时提醒",
+        "exact_alarms_allow": "允许",
+        "exact_alarms_desc": "Android 可能会晚几分钟才显示提醒。请允许此应用使用“闹钟和提醒”，以便准时收到提醒。"
       }
     },
     "offline": {
@@ -1374,12 +1385,7 @@
         "disable_hint_code": "输入您的密码和身份验证器应用中的验证码，以关闭双因素身份验证。"
       },
       "restricted": "您的服务器只允许管理员批准的应用更改密码、双因素身份验证、应用密码和 API 密钥。Bulwark 登录时未获此批准，因此邮件、联系人、日历和文件可以正常使用，但这些设置不行。请在服务器的网页界面或 Bulwark 网页邮箱中更改。",
-      "restricted_sign_in_again": "Bulwark 在您的服务器允许应用管理这些设置之前就已登录。请重新登录，以便在此管理密码、双因素身份验证、应用密码和 API 密钥。",
-      "screen_privacy": {
-        "block_screenshots": "禁止截屏",
-        "block_screenshots_description": "禁止对应用截屏和录屏，并在最近使用的应用视图中隐藏其内容。",
-        "title": "屏幕隐私"
-      }
+      "restricted_sign_in_again": "Bulwark 在您的服务器允许应用管理这些设置之前就已登录。请重新登录，以便在此管理密码、双因素身份验证、应用密码和 API 密钥。"
     },
     "sidebar_apps": {
       "add": "添加应用",

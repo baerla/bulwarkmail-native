@@ -2,6 +2,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createPersistStorage, memoizeSlice } from './persist-storage';
+import { t } from './locale-store';
+import { useNetworkStore } from './network-store';
+import { friendlyLoadError } from '../lib/friendly-error';
 import type { ContactCard, AddressBook, AddressBookRights, StateChange, EmailAddress } from '../api/types';
 import {
   getAddressBooks as fetchPrimaryAddressBooks,
@@ -295,18 +298,37 @@ export function cleanGroupMembers(contacts: ContactCard[], removedIds: Set<strin
   }
   if (removedKeys.size === 0) return contacts;
   return contacts.map((c) => {
-    if (c.kind !== 'group' || !c.members) return c;
     let changed = false;
-    const newMembers: Record<string, boolean> = {};
-    for (const [key, val] of Object.entries(c.members)) {
-      const bareKey = key.startsWith('urn:uuid:') ? key.slice(9) : key;
-      if (removedKeys.has(key) || removedKeys.has(bareKey)) {
+    let next = c;
+    if (c.kind === 'group' && c.members) {
+      const newMembers: Record<string, boolean> = {};
+      for (const [key, val] of Object.entries(c.members)) {
+        const bareKey = key.startsWith('urn:uuid:') ? key.slice(9) : key;
+        if (removedKeys.has(key) || removedKeys.has(bareKey)) {
+          changed = true;
+        } else {
+          newMembers[key] = val;
+        }
+      }
+      if (changed) next = { ...next, members: newMembers };
+    }
+    if (c.relatedTo) {
+      let relChanged = false;
+      const newRelated: NonNullable<ContactCard['relatedTo']> = {};
+      for (const [key, val] of Object.entries(c.relatedTo)) {
+        const bareKey = key.startsWith('urn:uuid:') ? key.slice(9) : key;
+        if (removedKeys.has(key) || removedKeys.has(bareKey)) {
+          relChanged = true;
+        } else {
+          newRelated[key] = val;
+        }
+      }
+      if (relChanged) {
         changed = true;
-      } else {
-        newMembers[key] = val;
+        next = { ...next, relatedTo: Object.keys(newRelated).length > 0 ? newRelated : undefined };
       }
     }
-    return changed ? { ...c, members: newMembers } : c;
+    return changed ? next : c;
   });
 }
 
@@ -441,7 +463,13 @@ export const useContactsStore = create<ContactsState>()(
           set({ addressBooks });
         } catch (err) {
           if (stale()) return;
-          set({ error: err instanceof Error ? err.message : 'Failed to load address books' });
+          set({
+            error: friendlyLoadError(
+              err,
+              { online: useNetworkStore.getState().online, fallback: 'Failed to load address books' },
+              t,
+            ),
+          });
         }
       };
 
@@ -525,7 +553,14 @@ export const useContactsStore = create<ContactsState>()(
               set({ contacts, loading: false, contactsFetchedAt: filtered ? 0 : Date.now() });
             } catch (err) {
               if (stale()) return;
-              set({ loading: false, error: err instanceof Error ? err.message : 'Failed to load contacts' });
+              set({
+                loading: false,
+                error: friendlyLoadError(
+                  err,
+                  { online: useNetworkStore.getState().online, fallback: 'Failed to load contacts' },
+                  t,
+                ),
+              });
             }
           })().finally(() => {
             if (contactsPromise === promise) contactsPromise = null;
@@ -620,9 +655,19 @@ export const useContactsStore = create<ContactsState>()(
         deleteContact: async (id) => {
           const { check } = generationGuard();
           const { originalId, accountId } = contactTarget(id);
+          const before = get().contacts;
+          const cleaned = cleanGroupMembers(before, new Set([id]));
           await apiDeleteContacts([originalId], accountId);
           check();
-          set({ contacts: cleanGroupMembers(get().contacts, new Set([id])).filter((c) => c.id !== id) });
+          set({ contacts: cleaned.filter((c) => c.id !== id) });
+          // Best-effort persist scrubbed relatedTo references on writable cards (#1707).
+          for (let i = 0; i < before.length; i++) {
+            const orig = before[i];
+            const next = cleaned[i];
+            if (orig.id !== id && orig.relatedTo !== next.relatedTo) {
+              void get().updateContact(orig.id, { relatedTo: next.relatedTo ?? {} }).catch(() => undefined);
+            }
+          }
           requestDeviceSync(CONTACTS_AUTHORITY);
         },
 
@@ -757,13 +802,26 @@ export const useContactsStore = create<ContactsState>()(
           const newKw = newKeyword.trim();
           if (!oldKw || !newKw || oldKw === newKw) return;
           const affected = get().contacts.filter((c) => c.keywords?.[oldKw]);
+          const failed: string[] = [];
+          let updated = 0;
           for (const contact of affected) {
             const { [oldKw]: _old, ...rest } = contact.keywords || {};
-            await get().updateContact(contact.id, { keywords: { ...rest, [newKw]: true } });
+            try {
+              await get().updateContact(contact.id, { keywords: { ...rest, [newKw]: true } });
+              updated += 1;
+            } catch {
+              const name = getContactDisplayName(contact) || contact.id;
+              failed.push(name);
+            }
           }
-          const category = get().selectedCategory;
-          if (category.type === 'keyword' && category.keyword === oldKw) {
-            get().setSelectedCategory({ type: 'keyword', keyword: newKw });
+          if (updated > 0 || failed.length === 0) {
+            const category = get().selectedCategory;
+            if (category.type === 'keyword' && category.keyword === oldKw) {
+              get().setSelectedCategory({ type: 'keyword', keyword: newKw });
+            }
+          }
+          if (failed.length > 0) {
+            throw new Error(`Kept "${oldKw}" on: ${failed.join(', ')}`);
           }
         },
 
@@ -867,7 +925,8 @@ export const useContactsStore = create<ContactsState>()(
         },
 
         getGroupRecipients: (groupId) => {
-          const members = selectGroupMembers(get(), groupId);
+          const state = get();
+          const members = selectGroupMembers(state, groupId);
           const seen = new Set<string>();
           const out: EmailAddress[] = [];
           for (const m of members) {
@@ -878,6 +937,12 @@ export const useContactsStore = create<ContactsState>()(
             seen.add(key);
             const name = sanitizeDisplayName(getContactDisplayName(m));
             out.push({ name: name && name !== email ? name : '', email });
+          }
+          for (const addr of selectAddressOnlyGroupMembers(state, groupId)) {
+            const key = addr.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({ name: '', email: addr });
           }
           return out;
         },
@@ -1281,21 +1346,106 @@ export function selectCreateTargetBookId(
   return book && book.myRights?.mayWrite !== false ? book.id : undefined;
 }
 
+function bareContactKey(key: string): string {
+  const withoutMail = key.replace(/^urn:uuid:/i, '');
+  const colonIdx = withoutMail.indexOf(':');
+  return colonIdx > 0 && !withoutMail.includes('@') ? withoutMail.slice(colonIdx + 1) : withoutMail;
+}
+
+function memberKeyMatchesContact(key: string, contact: ContactCard): boolean {
+  const bare = bareContactKey(key);
+  if (key === contact.id || bare === contact.id || bare === bareContactKey(contact.id)) return true;
+  if (contact.originalId && (key === contact.originalId || bare === contact.originalId)) return true;
+  if (contact.uid) {
+    const bareUid = contact.uid.replace(/^urn:uuid:/i, '');
+    if (key === contact.uid || bare === contact.uid || bare === bareUid) return true;
+  }
+  return false;
+}
+
+function extractAddressMember(key: string): string | null {
+  const stripped = key.trim().replace(/^mailto:/i, '');
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(stripped) ? stripped : null;
+}
+
 export function selectGroupMembers(state: Pick<ContactsState, 'contacts'>, groupId: string): ContactCard[] {
   const group = state.contacts.find((c) => c.id === groupId);
   if (!group?.members) return [];
   const memberKeys = Object.keys(group.members).filter((k) => group.members![k]);
-  const normalized = memberKeys.map((k) => (k.startsWith('urn:uuid:') ? k.slice(9) : k));
-  const keySet = new Set([...memberKeys, ...normalized]);
-  return state.contacts.filter((c) => {
-    if (keySet.has(c.id)) return true;
-    if (c.originalId && keySet.has(c.originalId)) return true;
-    if (c.uid) {
-      const bareUid = c.uid.startsWith('urn:uuid:') ? c.uid.slice(9) : c.uid;
-      if (keySet.has(c.uid) || keySet.has(bareUid)) return true;
+  if (memberKeys.length === 0) return [];
+  return state.contacts.filter((c) => memberKeys.some((k) => memberKeyMatchesContact(k, c)));
+}
+
+/**
+ * Returns bare email addresses stored in a group's `members` map that do not
+ * correspond to any stored contact card (#1971).
+ */
+export function selectAddressOnlyGroupMembers(
+  state: Pick<ContactsState, 'contacts'>,
+  groupId: string,
+): string[] {
+  const group = state.contacts.find((c) => c.id === groupId);
+  if (!group?.members) return [];
+  const memberKeys = Object.keys(group.members).filter((k) => group.members![k]);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const key of memberKeys) {
+    const addr = extractAddressMember(key);
+    if (!addr) continue;
+    if (state.contacts.some((c) => memberKeyMatchesContact(key, c))) continue;
+    const norm = addr.toLowerCase();
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      out.push(addr);
+    }
+  }
+  return out;
+}
+
+/**
+ * Reverse lookup: every group that includes `contact` by id, originalId, uid,
+ * or one of its email addresses (#1881).
+ */
+export function selectGroupsForContact(
+  state: Pick<ContactsState, 'contacts'>,
+  contact: ContactCard,
+): ContactCard[] {
+  const emails = new Set(
+    Object.values(contact.emails ?? {})
+      .map((e) => e.address?.trim().toLowerCase())
+      .filter((a): a is string => !!a),
+  );
+  return state.contacts.filter((g) => {
+    if (!isGroup(g) || g.id === contact.id || !g.members) return false;
+    for (const [key, active] of Object.entries(g.members)) {
+      if (!active) continue;
+      if (memberKeyMatchesContact(key, contact)) return true;
+      const addr = extractAddressMember(key);
+      if (addr && emails.has(addr.toLowerCase())) return true;
     }
     return false;
   });
+}
+
+export function trustedSenderBookIds(
+  addressBooks: AddressBook[],
+  trustedSendersBookId: string | null,
+): Set<string> {
+  const ids = new Set<string>();
+  if (trustedSendersBookId) ids.add(trustedSendersBookId);
+  for (const book of addressBooks) {
+    if (book.name === TRUSTED_SENDERS_BOOK_NAME) ids.add(book.id);
+  }
+  return ids;
+}
+
+export function isTrustedSenderOnlyContact(
+  contact: ContactCard,
+  trustedBookIds: ReadonlySet<string>,
+): boolean {
+  if (trustedBookIds.size === 0 || !contact.addressBookIds) return false;
+  const bookIds = Object.keys(contact.addressBookIds).filter((id) => contact.addressBookIds[id]);
+  return bookIds.length > 0 && bookIds.every((id) => trustedBookIds.has(id));
 }
 
 export function selectVisibleContacts(
@@ -1303,12 +1453,14 @@ export function selectVisibleContacts(
   query: string,
 ): ContactCard[] {
   const individuals = selectIndividuals(state);
+  const trustedBookIds = trustedSenderBookIds(state.addressBooks, state.trustedSendersBookId);
+  const regularIndividuals = individuals.filter((c) => !isTrustedSenderOnlyContact(c, trustedBookIds));
   const category = state.selectedCategory;
 
   let filtered: ContactCard[];
   switch (category.type) {
     case 'all':
-      filtered = individuals;
+      filtered = regularIndividuals;
       break;
     case 'addressBook':
       filtered = individuals.filter((c) => c.addressBookIds?.[category.addressBookId]);
@@ -1318,13 +1470,13 @@ export function selectVisibleContacts(
       break;
     }
     case 'keyword':
-      filtered = individuals.filter((c) => c.keywords?.[category.keyword]);
+      filtered = regularIndividuals.filter((c) => c.keywords?.[category.keyword]);
       break;
     case 'uncategorized':
-      filtered = selectUncategorized(individuals);
+      filtered = selectUncategorized(regularIndividuals);
       break;
     default:
-      filtered = individuals;
+      filtered = regularIndividuals;
   }
 
   if (!query) return filtered;

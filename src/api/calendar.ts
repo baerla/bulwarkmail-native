@@ -208,7 +208,7 @@ export function buildInCalendarFilter(calendarIds: string[]): Record<string, unk
 export const CALENDAR_EVENT_PROPERTIES = [
   'id', '@type', 'uid', 'calendarIds', 'title', 'description', 'descriptionContentType',
   'start', 'duration', 'timeZone', 'showWithoutTime',
-  'utcStart', 'utcEnd', 'status', 'freeBusyStatus',
+  'utcStart', 'utcEnd', 'status', 'freeBusyStatus', 'privacy',
   'participants', 'alerts', 'useDefaultAlerts', 'recurrenceRule',
   'excludedRecurrenceRule', 'recurrenceId',
   'replyTo', 'organizerCalendarAddress', 'isOrigin', 'sequence',

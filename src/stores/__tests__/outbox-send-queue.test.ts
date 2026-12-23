@@ -48,7 +48,7 @@ vi.mock('../locale-store', () => ({
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useOutboxStore } from '../outbox-store';
 import { useNetworkStore } from '../network-store';
-import type { QueuedSendPayload } from '../../lib/send-queue';
+import { registerOutboxPolicyCheck, type QueuedSendPayload } from '../../lib/send-queue';
 
 const ACCOUNT = 'user1@mail.example.org';
 const SENDS_KEY = `webmail:outbox:v1:${ACCOUNT}:sends`;
@@ -68,6 +68,7 @@ const flushed = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  registerOutboxPolicyCheck(null);
   client.served = ACCOUNT;
   useNetworkStore.setState({ online: false, connected: false });
   await useOutboxStore.getState().setAccount(null);
@@ -94,8 +95,8 @@ describe('offline send queue', () => {
     await useOutboxStore.getState().flush();
     expect(runQueuedSend).toHaveBeenCalledTimes(1);
     await flushed();
-    // The original gets its reply arrow.
-    expect(patchKeywordsForEmails).toHaveBeenCalledWith(['orig-1'], { $answered: true }, undefined);
+    // The original gets its reply arrow and is marked read (markReadOnReply defaults on).
+    expect(patchKeywordsForEmails).toHaveBeenCalledWith(['orig-1'], { $answered: true, $seen: true }, undefined);
   });
 
   it('survives a restart of the app', async () => {
@@ -236,6 +237,22 @@ describe('offline send queue', () => {
     expect(useOutboxStore.getState().paused).toBe(true);
   });
 
+  it('parks a queued message as failed without sending when outbox policy blocks it', async () => {
+    registerOutboxPolicyCheck(() => 'This label requires encryption.');
+    useNetworkStore.setState({ online: true });
+    useOutboxStore.getState().enqueueSend(payload('Secret'));
+    await flushed();
+    await flushed();
+    registerOutboxPolicyCheck(null);
+    expect(runQueuedSend).not.toHaveBeenCalled();
+    expect(useOutboxStore.getState().sends[0]).toMatchObject({
+      status: 'failed',
+      maybeSent: false,
+      lastError: 'This label requires encryption.',
+    });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
   it('lets the user discard a waiting message, but not one on its way', async () => {
     const id = useOutboxStore.getState().enqueueSend(payload())!;
     const sending = { ...useOutboxStore.getState().sends[0], status: 'sending' as const };
@@ -269,7 +286,7 @@ describe('offline send queue', () => {
     expect(useOutboxStore.getState().sends).toEqual([]);
     await flushed();
     expect(toast.info).toHaveBeenCalledWith('This message was already sent', { message: 'went-out' });
-    expect(patchKeywordsForEmails).toHaveBeenCalledWith(['orig-1'], { $answered: true }, undefined);
+    expect(patchKeywordsForEmails).toHaveBeenCalledWith(['orig-1'], { $answered: true, $seen: true }, undefined);
   });
 
   it('moves a marked message to Drafts when no earlier attempt sent it, and looks only for marked ones', async () => {

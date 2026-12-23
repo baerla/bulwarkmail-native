@@ -576,7 +576,12 @@
       "title": "Paquet d'aplicació d'un correu",
       "message": "«{name}» és un paquet d'aplicació d'Android. Una aplicació instal·lada des d'un correu pot prendre el control d'aquest dispositiu. Continueu només si esperàveu aquest fitxer.",
       "continue": "Continua"
-    }
+    },
+    "link_actions": {
+      "share": "Comparteix l’enllaç",
+      "copy_text": "Copia el text"
+    },
+    "print_failed": "No s’ha pogut imprimir aquest missatge."
   },
   "files": {
     "delete_cascade_hint": "Les carpetes se suprimeixen amb tot el que contenen. Això no es pot desfer.",
@@ -785,7 +790,10 @@
       "server_cert_active": "S'inicia la sessió amb el certificat de client «{alias}». Toqueu per triar-ne un altre.",
       "server_cert_clear": "Inicia la sessió sense el certificat",
       "server_cert_failed": "No s'ha pogut triar cap certificat",
-      "server_cert_hint": "El vostre servidor demana un certificat de client? Trieu-ne un d'instal·lat en aquest dispositiu."
+      "server_cert_hint": "El vostre servidor demana un certificat de client? Trieu-ne un d'instal·lat en aquest dispositiu.",
+      "client_id_label": "ID de client OAuth",
+      "client_id_show": "Utilitza un ID de client OAuth concret",
+      "client_id_hint": "Només si l’administrador te n’ha donat un. Deixa-ho buit i Bulwark el triarà."
     }
   },
   "offline": {
@@ -1243,7 +1251,10 @@
       },
       "calendar": {
         "invitation_parsing": "Analitza les invitacions per correu",
-        "invitation_parsing_desc": "Detecta les invitacions de calendari als fitxers adjunts del correu i mostra les accions del calendari"
+        "invitation_parsing_desc": "Detecta les invitacions de calendari als fitxers adjunts del correu i mostra les accions del calendari",
+        "exact_alarms": "Recordatoris a l’hora",
+        "exact_alarms_allow": "Permet",
+        "exact_alarms_desc": "Android pot lliurar els recordatoris amb uns minuts de retard. Permet «Alarmes i recordatoris» per a aquesta aplicació perquè arribin a l’hora."
       }
     },
     "offline": {
@@ -1375,12 +1386,7 @@
         "disable_hint_code": "Introduïu la contrasenya i un codi de l'aplicació d'autenticació per desactivar l'autenticació de dos factors."
       },
       "restricted": "El vostre servidor només permet que les aplicacions aprovades per l'administrador canviïn la contrasenya, l'autenticació de dos factors, les contrasenyes d'aplicació i les claus d'API. El Bulwark ha iniciat la sessió sense aquesta aprovació, de manera que el correu, els contactes, els calendaris i els fitxers funcionen, però aquestes opcions no. Canvieu-les a la interfície web del servidor o al webmail del Bulwark.",
-      "restricted_sign_in_again": "El Bulwark va iniciar la sessió abans que el vostre servidor permetés a les aplicacions gestionar aquesta configuració. Torneu a iniciar la sessió per gestionar aquí la contrasenya, l'autenticació de dos factors, les contrasenyes d'aplicació i les claus d'API.",
-      "screen_privacy": {
-        "block_screenshots": "Bloqueja les captures de pantalla",
-        "block_screenshots_description": "Impedeix les captures i les gravacions de pantalla de l'aplicació i n'amaga el contingut a la vista d'aplicacions recents.",
-        "title": "Privadesa de la pantalla"
-      }
+      "restricted_sign_in_again": "El Bulwark va iniciar la sessió abans que el vostre servidor permetés a les aplicacions gestionar aquesta configuració. Torneu a iniciar la sessió per gestionar aquí la contrasenya, l'autenticació de dos factors, les contrasenyes d'aplicació i les claus d'API."
     },
     "sidebar_apps": {
       "add": "Afegeix una aplicació",

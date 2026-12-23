@@ -574,7 +574,12 @@
       "title": "메일로 받은 앱 패키지",
       "message": "\"{name}\"은(는) Android 앱 패키지예요. 메일로 받은 앱을 설치하면 이 기기가 장악될 수 있어요. 이 파일을 받을 예정이었을 때만 계속하세요.",
       "continue": "계속"
-    }
+    },
+    "link_actions": {
+      "share": "링크 공유",
+      "copy_text": "텍스트 복사"
+    },
+    "print_failed": "이 메시지를 인쇄할 수 없습니다."
   },
   "files": {
     "delete_cascade_hint": "폴더를 삭제하면 안에 있는 모든 항목도 함께 삭제돼요. 이 작업은 되돌릴 수 없어요.",
@@ -783,7 +788,10 @@
       "server_cert_active": "클라이언트 인증서 \"{alias}\"(으)로 로그인해요. 다른 인증서를 선택하려면 탭하세요.",
       "server_cert_clear": "인증서 없이 로그인",
       "server_cert_failed": "인증서를 선택하지 못했어요",
-      "server_cert_hint": "서버에서 클라이언트 인증서를 요구하나요? 이 기기에 설치된 인증서를 선택해 주세요."
+      "server_cert_hint": "서버에서 클라이언트 인증서를 요구하나요? 이 기기에 설치된 인증서를 선택해 주세요.",
+      "client_id_label": "OAuth 클라이언트 ID",
+      "client_id_show": "특정 OAuth 클라이언트 ID 사용",
+      "client_id_hint": "관리자에게 받은 경우에만 입력하세요. 비워 두면 Bulwark가 선택합니다."
     }
   },
   "offline": {
@@ -1241,7 +1249,10 @@
       },
       "calendar": {
         "invitation_parsing": "이메일 초대장 분석",
-        "invitation_parsing_desc": "이메일 첨부파일에서 캘린더 초대장을 감지하고 캘린더에 표시해요"
+        "invitation_parsing_desc": "이메일 첨부파일에서 캘린더 초대장을 감지하고 캘린더에 표시해요",
+        "exact_alarms": "제시간에 알림 받기",
+        "exact_alarms_allow": "허용",
+        "exact_alarms_desc": "Android에서 알림이 몇 분 늦게 올 수 있습니다. 제시간에 받으려면 이 앱에 \"알람 및 리마인더\"를 허용하세요."
       }
     },
     "offline": {
@@ -1373,12 +1384,7 @@
         "disable_hint_code": "2단계 인증을 끄려면 비밀번호와 인증 앱의 코드를 입력해 주세요."
       },
       "restricted": "이 서버에서는 관리자가 승인한 앱만 비밀번호, 2단계 인증, 앱 비밀번호, API 키를 변경할 수 있어요. Bulwark는 승인 없이 로그인했기 때문에 메일, 연락처, 캘린더, 파일은 사용할 수 있지만 이 설정은 사용할 수 없어요. 서버의 웹 인터페이스나 Bulwark 웹메일에서 변경해 주세요.",
-      "restricted_sign_in_again": "서버가 앱에서 이 설정을 관리하도록 허용하기 전에 Bulwark가 로그인했어요. 비밀번호, 2단계 인증, 앱 비밀번호, API 키를 여기서 관리하려면 다시 로그인하세요.",
-      "screen_privacy": {
-        "block_screenshots": "스크린샷 차단",
-        "block_screenshots_description": "앱의 스크린샷과 화면 녹화를 막고, 최근 앱 화면에서 내용을 숨겨요.",
-        "title": "화면 개인정보 보호"
-      }
+      "restricted_sign_in_again": "서버가 앱에서 이 설정을 관리하도록 허용하기 전에 Bulwark가 로그인했어요. 비밀번호, 2단계 인증, 앱 비밀번호, API 키를 여기서 관리하려면 다시 로그인하세요."
     },
     "sidebar_apps": {
       "add": "앱 추가",

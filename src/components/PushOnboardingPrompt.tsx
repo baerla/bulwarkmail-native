@@ -10,7 +10,9 @@ import { useColors } from '../theme/colors';
 import { useAnimDuration } from '../theme/dynamic';
 import { useAuthStore } from '../stores/auth-store';
 import { useLocaleStore } from '../stores/locale-store';
+import { usePolicyStore } from '../stores/policy-store';
 import { useSettingsStore } from '../stores/settings-store';
+import { isNotificationPromptSuppressed } from '../lib/org-policy';
 import {
   DEFAULT_RELAY_BASE_URL,
   dismissPushPrompt,
@@ -37,7 +39,7 @@ const PROMPT_DELAY_MS = 1500;
  * than taking space at the top: arriving 1.5 s into a launch it used to push
  * the whole mail list down, and it drew under the status bar.
  */
-export function PushOnboardingPrompt(): React.ReactElement | null {
+export function PushOnboardingPrompt({ active = true }: { active?: boolean } = {}): React.ReactElement | null {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
@@ -46,6 +48,8 @@ export function PushOnboardingPrompt(): React.ReactElement | null {
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const username = useAuthStore((s) => s.username);
   const emailNotificationsEnabled = useSettingsStore((s) => s.emailNotificationsEnabled);
+  const effectivePolicy = usePolicyStore((s) => s.effective);
+  const promptSuppressed = isNotificationPromptSuppressed(effectivePolicy);
 
   const [visible, setVisible] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -65,7 +69,7 @@ export function PushOnboardingPrompt(): React.ReactElement | null {
   React.useEffect(() => {
     setVisible(false);
     setError(null);
-    if (!isAuthenticated || !client || !activeAccountId || !emailNotificationsEnabled) return;
+    if (!isAuthenticated || !client || !activeAccountId || !emailNotificationsEnabled || promptSuppressed) return;
     if (!isPushSupported()) return;
 
     let cancelled = false;
@@ -80,7 +84,7 @@ export function PushOnboardingPrompt(): React.ReactElement | null {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isAuthenticated, client, activeAccountId, emailNotificationsEnabled]);
+  }, [isAuthenticated, client, activeAccountId, emailNotificationsEnabled, promptSuppressed]);
 
   React.useEffect(() => {
     if (!visible) return;
@@ -93,7 +97,7 @@ export function PushOnboardingPrompt(): React.ReactElement | null {
     }).start();
   }, [visible, appear, duration]);
 
-  if (!visible || !activeAccountId) return null;
+  if (!active || !visible || !activeAccountId) return null;
 
   const handleDismiss = () => {
     setVisible(false);
@@ -185,10 +189,10 @@ function makeStyles(c: ThemePalette) {
       borderColor: c.border,
       backgroundColor: c.card,
       shadowColor: '#000',
-      shadowOpacity: 0.25,
-      shadowRadius: 10,
-      shadowOffset: { width: 0, height: 4 },
-      elevation: 6,
+      shadowOpacity: 0.12,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 2,
     },
     iconWrap: {
       width: 36,

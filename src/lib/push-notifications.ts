@@ -30,6 +30,7 @@ import {
   persistedAccounts,
 } from '../device-sync/app/prefs';
 import { CALENDAR_AUTHORITY, CONTACTS_AUTHORITY, type Authority } from '../device-sync/types';
+import * as Clipboard from 'expo-clipboard';
 import * as Notifications from 'expo-notifications';
 import { credentialsKey } from '../api/jmap-client';
 import { apnsEnvironment, removeIosPushAccount, writeIosPushAccount } from './ios-push-shared';
@@ -115,6 +116,28 @@ function subscriptionExpiresKey(accountId: string): string {
 
 function optedOutKey(accountId: string): string {
   return OPTED_OUT_PREFIX + accountId;
+}
+
+const PENDING_DESTROY_PREFIX = 'push:pendingDestroy:v1:';
+
+function pendingDestroyKey(accountId: string): string {
+  return PENDING_DESTROY_PREFIX + accountId;
+}
+
+async function readPendingDestroyIds(accountId: string): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(pendingDestroyKey(accountId));
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writePendingDestroyIds(accountId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) await AsyncStorage.removeItem(pendingDestroyKey(accountId));
+  else await AsyncStorage.setItem(pendingDestroyKey(accountId), JSON.stringify([...new Set(ids)]));
 }
 
 export async function readPushAccountIds(): Promise<string[]> {
@@ -987,6 +1010,21 @@ async function getFcmTokenOrThrow(native: BulwarkFcmNative): Promise<string> {
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     const distributors = await getUnifiedPushDistributors().catch(() => []);
+    const playServicesUnavailable = /MISSING_INSTANCEID_SERVICE|SERVICE_NOT_AVAILABLE|PLAY_SERVICES|Google Play services/i.test(detail);
+    if (playServicesUnavailable) {
+      throw new PushSetupError(
+        'token',
+        distributors.length > 0
+          ? t(
+            'settings.notifications.push.err_fcm_play_services_up',
+            'Google Play services is unavailable on this device. Switch Delivery method to UnifiedPush instead.',
+          )
+          : t(
+            'settings.notifications.push.err_fcm_play_services',
+            'Google Play services is unavailable on this device, so Firebase push cannot be enabled. Install a UnifiedPush distributor such as ntfy and switch Delivery method to UnifiedPush.',
+          ),
+      );
+    }
     throw new PushSetupError(
       'token',
       distributors.length > 0
@@ -2042,12 +2080,14 @@ export async function recordPushSubscriptionExpires(accountId: string, expires: 
  */
 export async function teardownPushNotificationsForAccount(
   accountId: string,
+  opts?: { throwOnRefusal?: boolean },
 ): Promise<void> {
   await migrateLegacyPushKeys();
 
   const storedSubId = await AsyncStorage.getItem(subscriptionIdKey(accountId));
   const storedDcid = await AsyncStorage.getItem(deviceClientIdKey(accountId));
   const relayBaseUrl = await getStoredRelayBaseUrl();
+  const pendingIds = await readPendingDestroyIds(accountId);
 
   // Destroy every subscription the server holds for this device, not just the
   // id we happen to have recorded - a destroy that lost its round-trip or a
@@ -2055,7 +2095,7 @@ export async function teardownPushNotificationsForAccount(
   // The recorded id alone is trusted only when the server can't be asked: on
   // a server reinstalled at the same address it can name another device's.
   const client = await clientServing(accountId);
-  const idsToDestroy = new Set<string>();
+  const idsToDestroy = new Set<string>(pendingIds);
   const existing = client && storedDcid ? await listPushSubscriptions(client).catch(() => null) : null;
   if (existing) {
     for (const s of existing) {
@@ -2065,8 +2105,23 @@ export async function teardownPushNotificationsForAccount(
   } else if (storedSubId) {
     idsToDestroy.add(storedSubId);
   }
+  const failedIds: string[] = [];
+  let firstDestroyError: unknown = null;
   if (client) {
-    for (const id of idsToDestroy) await destroyPushSubscription(id, client).catch(() => undefined);
+    for (const id of idsToDestroy) {
+      try {
+        await destroyPushSubscription(id, client);
+      } catch (err) {
+        failedIds.push(id);
+        if (firstDestroyError === null) firstDestroyError = err;
+      }
+    }
+    await writePendingDestroyIds(accountId, failedIds);
+    if (opts?.throwOnRefusal && firstDestroyError !== null) {
+      throw firstDestroyError instanceof Error
+        ? firstDestroyError
+        : new Error(String(firstDestroyError));
+    }
   }
   if (relayBaseUrl && storedDcid) {
     await deregisterFromRelay(relayBaseUrl, storedDcid);
@@ -2097,7 +2152,7 @@ async function clientServing(accountId: string): Promise<JMAPClient | null> {
  * again. Enabling push for it again clears the mark.
  */
 export async function disablePushForAccount(accountId: string): Promise<void> {
-  await teardownPushNotificationsForAccount(accountId);
+  await teardownPushNotificationsForAccount(accountId, { throwOnRefusal: true });
   await AsyncStorage.setItem(optedOutKey(accountId), String(Date.now()));
 }
 
@@ -2555,6 +2610,21 @@ export function addNotificationTapListener(
 ): () => void {
   if (Platform.OS === 'ios') {
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (response.actionIdentifier === 'COPY_CODE') {
+        const raw = response.notification.request.content.data as Record<string, unknown> | undefined;
+        const nested = raw?.body && typeof raw.body === 'object' ? raw.body as Record<string, unknown> : undefined;
+        const code = typeof raw?.verificationCode === 'string' && raw.verificationCode
+          ? raw.verificationCode
+          : typeof nested?.verificationCode === 'string' && nested.verificationCode
+            ? nested.verificationCode
+            : null;
+        if (code) {
+          const iosClip = (NativeModules as Record<string, { copySensitive?: (v: string) => Promise<void> }>).BulwarkIosClipboard;
+          const op = iosClip?.copySensitive ? iosClip.copySensitive(code) : Clipboard.setStringAsync(code);
+          void op.catch(() => undefined);
+        }
+        return;
+      }
       if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
       const id = response.notification.request.identifier;
       void iosTapPayload(response.notification.request.content.data).then((payload) => {

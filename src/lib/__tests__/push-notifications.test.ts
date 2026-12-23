@@ -511,7 +511,9 @@ describe('setupPushNotifications subscription shape', () => {
     native.getToken.mockRejectedValueOnce(new Error('SERVICE_NOT_AVAILABLE'));
     const err = await setupPushNotifications({ relayBaseUrl: RELAY }).catch((e) => e);
     expect(err.phase).toBe('token');
-    expect(err.message).toContain('SERVICE_NOT_AVAILABLE');
+    expect(err.message).not.toContain('SERVICE_NOT_AVAILABLE');
+    expect(err.message).toMatch(/Google Play services/i);
+    expect(err.message).toMatch(/UnifiedPush/i);
     expect(await getStoredPushTransport()).toBe('fcm');
   });
 
@@ -538,10 +540,34 @@ describe('setupPushNotifications subscription shape', () => {
     try {
       const err = await setupPushNotifications({ relayBaseUrl: RELAY }).catch((e) => e);
       expect(err.phase).toBe('token');
-      expect(err.message).toContain('SERVICE_NOT_AVAILABLE');
+      expect(err.message).not.toContain('SERVICE_NOT_AVAILABLE');
+      expect(err.message).toMatch(/Google Play services/i);
+      expect(err.message).toMatch(/UnifiedPush/i);
       expect(await getStoredPushTransport()).toBeNull();
     } finally {
       modules.BulwarkUnifiedPush.getDistributors.mockImplementation(async () => ['io.heckel.ntfy']);
+    }
+  });
+
+  it('persists UnifiedPush and returns distributor error when two distributors are installed (#186)', async () => {
+    const modules = NativeModules as {
+      BulwarkFcm: { getToken: ReturnType<typeof vi.fn> };
+      BulwarkUnifiedPush: {
+        getDistributors: ReturnType<typeof vi.fn>;
+        getSavedDistributor: ReturnType<typeof vi.fn>;
+      };
+    };
+    modules.BulwarkFcm.getToken.mockRejectedValueOnce(new Error('SERVICE_NOT_AVAILABLE'));
+    modules.BulwarkUnifiedPush.getDistributors.mockResolvedValue(['io.heckel.ntfy', 'org.unifiedpush.distributor.sunup']);
+    modules.BulwarkUnifiedPush.getSavedDistributor.mockResolvedValue(null);
+    try {
+      const outcome = await enablePushFromSettings({ relayBaseUrl: RELAY });
+      expect(outcome.enabled).toBe(false);
+      expect((outcome.error as { phase?: string })?.phase).toBe('distributor');
+      expect(await getStoredPushTransport()).toBe('unifiedpush');
+    } finally {
+      modules.BulwarkUnifiedPush.getDistributors.mockImplementation(async () => ['io.heckel.ntfy']);
+      modules.BulwarkUnifiedPush.getSavedDistributor.mockResolvedValue(null);
     }
   });
 });
@@ -2147,6 +2173,29 @@ describe('teardownPushNotificationsForAccount', () => {
 
     expect(destroyMock.mock.calls.map((c) => c[0])).toEqual(['recorded']);
     expect(await AsyncStorage.getItem(SUB_KEY)).toBeNull();
+  });
+
+  it('records refused subscription ids for retry and throws only on explicit disable', async () => {
+    await AsyncStorage.setItem(deviceClientIdKey(ACCOUNT_ID), OUR_DCID);
+    await AsyncStorage.setItem(SUB_KEY, 'recorded');
+    listMock.mockResolvedValue([sub('recorded', OUR_DCID)]);
+    destroyMock.mockRejectedValueOnce(new Error('notDestroyed: refused'));
+
+    await expect(disablePushForAccount(ACCOUNT_ID)).rejects.toThrow('notDestroyed: refused');
+    expect(JSON.parse((await AsyncStorage.getItem(`push:pendingDestroy:v1:${ACCOUNT_ID}`)) ?? '[]')).toEqual(['recorded']);
+    expect(await AsyncStorage.getItem(SUB_KEY)).toBe('recorded');
+
+    // Best-effort sign-out teardown keeps going and still records failures.
+    destroyMock.mockRejectedValueOnce(new Error('still refused'));
+    await expect(teardownPushNotificationsForAccount(ACCOUNT_ID)).resolves.toBeUndefined();
+    expect(JSON.parse((await AsyncStorage.getItem(`push:pendingDestroy:v1:${ACCOUNT_ID}`)) ?? '[]')).toEqual(['recorded']);
+
+    // Next teardown retries the pending id and clears the retry record on success.
+    // storedDcid was cleared by the best-effort teardown above, so no list call runs.
+    destroyMock.mockResolvedValueOnce(undefined);
+    await teardownPushNotificationsForAccount(ACCOUNT_ID);
+    expect(destroyMock).toHaveBeenLastCalledWith('recorded', expect.anything());
+    expect(await AsyncStorage.getItem(`push:pendingDestroy:v1:${ACCOUNT_ID}`)).toBeNull();
   });
 
   describe('for a signed-in account the client does not serve', () => {

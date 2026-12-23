@@ -17,7 +17,7 @@ import { Placeholder, Surface } from './primitives';
 import { serial } from './serial';
 import { readView } from './state';
 import type { WidgetSnapshot } from './snapshot';
-import { DARK, LIGHT, type WidgetPalette } from './theme';
+import { DARK, LIGHT, withWidgetOpacity, type WidgetPalette } from './theme';
 import { iosWidgetPlaced, writeIosWidget } from './ios';
 import type { Layout, WidgetLocalState } from './layouts/types';
 import * as mail from './layouts/mail';
@@ -48,6 +48,7 @@ const LAYOUTS: Record<string, Layout> = {
   TodayEventsWidget: calendar.TodayEventsLayout,
   NextEventWidget: calendar.NextEventLayout,
   DateNextWidget: calendar.DateNextLayout,
+  CalendarDateWidget: calendar.CalendarDateLayout,
   UpNextWidget: calendar.UpNextLayout,
   InvitationsWidget: plans.InvitationsLayout,
   FreeTimeWidget: plans.FreeTimeLayout,
@@ -64,6 +65,8 @@ const LAYOUTS: Record<string, Layout> = {
 };
 
 const STATIC = new Set(catalog.widgets.filter((w) => 'static' in w && w.static).map((w) => w.name));
+// Widgets that only need the device clock (keep periodic updates enabled so the date rolls over past midnight).
+const LOCAL_ONLY = new Set(['CalendarDateWidget']);
 
 // Widgets whose data only the running app can load (calendar, tasks, files,
 // scheduled sends): until it has, they ask for the app to be opened instead
@@ -98,7 +101,7 @@ function draw(
   if (!layout) {
     return <Surface p={p}><Placeholder p={p} iconName="mail" title="Bulwark" click={openApp} /></Surface>;
   }
-  if (!STATIC.has(name)) {
+  if (!STATIC.has(name) && !LOCAL_ONLY.has(name)) {
     if (!s.signedIn && s.generatedAt > 0) {
       return (
         <Surface p={p}>
@@ -163,9 +166,12 @@ export function renderFor(
   local: WidgetLocalState,
   now = Date.now(),
 ): WidgetRepresentation {
-  if (s.theme === 'light') return draw(name, s, LIGHT, info, local, now);
-  if (s.theme === 'dark') return draw(name, s, DARK, info, local, now);
-  return { light: draw(name, s, LIGHT, info, local, now), dark: draw(name, s, DARK, info, local, now) };
+  const opacity = s.widgetOpacities?.[name] ?? s.widgetOpacity ?? 100;
+  const light = withWidgetOpacity(LIGHT, opacity);
+  const dark = withWidgetOpacity(DARK, opacity);
+  if (s.theme === 'light') return draw(name, s, light, info, local, now);
+  if (s.theme === 'dark') return draw(name, s, dark, info, local, now);
+  return { light: draw(name, s, light, info, local, now), dark: draw(name, s, dark, info, local, now) };
 }
 
 /** Redraw every placed widget of every kind from `snapshot`. */

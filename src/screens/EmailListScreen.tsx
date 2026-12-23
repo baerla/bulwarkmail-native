@@ -23,6 +23,7 @@ import { spacing, radius, typography, componentSizes, mix, type ThemePalette } f
 import { useColors, useResolvedTheme } from '../theme/colors';
 import { useTypography, useDensity } from '../theme/dynamic';
 import SidebarDrawer from '../components/SidebarDrawer';
+import { MailListSubheader, MailPhoneHeader, MailSearchPill } from '../components/MailListHeader';
 import SenderAvatar from '../components/SenderAvatar';
 import { SwipeableRow } from '../components/SwipeableRow';
 import { SwipeLockedFlatList } from '../components/SwipeLockedFlatList';
@@ -44,14 +45,17 @@ import { VerificationCodeChip, useListVerificationCode } from '../components/ema
 import { useSenderWarning } from '../components/email/use-sender-warning';
 import { brandIndicatorDomain } from '../lib/avatar-bimi';
 import { useInternalMailDomains } from '../lib/avatar-internal-domains';
+import { resolveMailListViewState } from '../lib/mail-list-empty-state';
 import type { LoadListAttachments } from '../lib/list-attachments';
 import { useNetworkStore } from '../stores/network-store';
 import {
-  useEmailStore, effectiveFolderScope, spansAccounts, accountIdOfRow, deleteDestroysAcrossAccounts,
+  useEmailStore, effectiveFolderScope, spansAccounts, accountIdOfRow, permanentDeleteCount,
   searchSkipsTrashAndJunk, isTrashOrJunkRole, SCOPE_EXCEPT_TRASH_JUNK, spannedAccounts,
   type EmailFilters,
 } from '../stores/email-store';
 import { useSettingsStore, type SwipeAction, type SwipeMode } from '../stores/settings-store';
+import { useAccountStore } from '../stores/account-store';
+import { useAuthStore } from '../stores/auth-store';
 import { usePolicyFeature } from '../stores/policy-store';
 import { swipeActionShown } from '../lib/swipe-actions';
 import { useKeywordsStore, currentTagsLogin, type KeywordDef } from '../stores/keywords-store';
@@ -84,8 +88,11 @@ import { localizeMailboxName } from '../lib/mailbox-label';
 import {
   collapseThreads, groupByThread, expandThreadSelection, getThreadTagIds, threadKeyOf, accountScopedId, rowKeyOf,
 } from '../lib/thread-utils';
-import { isPermanentDelete, confirmPermanentDelete } from '../lib/delete-confirm';
+import { confirmPermanentDelete } from '../lib/delete-confirm';
 import { confirmMailRemoval } from '../lib/mail-removal-confirm';
+import { rowMessages, starToggleTarget, type RowAction } from '../lib/conversation-row';
+import { patchUnloadedThreadMembers } from '../lib/complete-thread-selection';
+import { emptyFolderPrompt } from '../lib/empty-folder-text';
 import { moveSheetCurrentId } from '../lib/move-targets';
 import { listViewKey } from '../lib/list-view-key';
 import { searchScopeFolders } from '../lib/search-scope-folders';
@@ -99,7 +106,8 @@ import type { RootStackParamList } from '../navigation/types';
 import { usePendingMailSearch } from '../navigation/pending-mail-search';
 import { listSenderMatches, mergePersonSuggestions } from '../lib/search-suggestions';
 import { loadTrashOrigins, restoreTargetForAll } from '../lib/trash-origin';
-import { usePendingMailFolder } from '../navigation/pending-mail-folder';
+import { folderLinkGivesWay, usePendingMailFolder } from '../navigation/pending-mail-folder';
+import { usePendingMailMessage } from '../navigation/pending-mail-message';
 import { resolveFolderRef } from '../lib/folder-ref';
 import type { Attachment, Email } from '../api/types';
 import { createFrameMonitor, logModuleTimes, perfOnce, perfStart } from '../lib/perf-marks';
@@ -214,6 +222,7 @@ const EmailRow = React.memo(function EmailRow({
   const density = useDensity();
   // Read the date-rendering prefs here so each row re-renders when they change.
   const dateFormat = useSettingsStore((s) => s.dateFormat);
+  const dateLocale = useSettingsStore((s) => s.dateLocale);
   const timeFormat = useSettingsStore((s) => s.timeFormat);
   const locale = useLocaleStore((s) => s.locale);
   const tr = useLocaleStore((s) => s.t);
@@ -254,16 +263,17 @@ const EmailRow = React.memo(function EmailRow({
   // The sender's BIMI logo, for a message that passed DMARC for its From
   // domain or was handed in on the same server from one of the organisation's.
   const internalDomains = useInternalMailDomains();
+  const activeAccountId = useAuthStore((s) => s.activeAccountId);
   const brandDomain = React.useMemo(
-    () => (showRecipient ? undefined : brandIndicatorDomain(item, internalDomains)),
-    [showRecipient, item, internalDomains],
+    () => (showRecipient ? undefined : brandIndicatorDomain(item, internalDomains, activeAccountId)),
+    [showRecipient, item, internalDomains, activeAccountId],
   );
 
   return (
     <Pressable
       style={({ pressed }) => [
         styles.emailRow,
-        { paddingVertical: density.rowPaddingVertical },
+        { paddingVertical: density.rowPaddingVertical, gap: density.rowGap },
         unread && styles.emailRowUnread,
         hovered && styles.emailRowHovered,
         pressed && styles.emailRowPressed,
@@ -284,7 +294,7 @@ const EmailRow = React.memo(function EmailRow({
           ]}
         />
       )}
-      {selectionMode && (
+      {selectionMode && !density.showAvatar && (
         <View style={styles.rowCheckboxWrap}>
           {selected ? (
             <SquareCheck size={16} color={c.primary} />
@@ -307,14 +317,20 @@ const EmailRow = React.memo(function EmailRow({
           })}
           testID="email-row-avatar"
         >
-          <SenderAvatar
-            name={senderName}
-            email={senderEmail}
-            size={componentSizes.avatarMd}
-            disableImages={disableAvatarImages}
-            senderWarning={senderWarning}
-            brandDomain={brandDomain}
-          />
+          {selected ? (
+            <View style={styles.selectedAvatarCircle}>
+              <Check size={20} color={c.primaryForeground} strokeWidth={2.5} />
+            </View>
+          ) : (
+            <SenderAvatar
+              name={senderName}
+              email={senderEmail}
+              size={componentSizes.avatarMd}
+              disableImages={disableAvatarImages}
+              senderWarning={senderWarning}
+              brandDomain={brandDomain}
+            />
+          )}
         </Pressable>
       )}
       {!density.showAvatar && !selectionMode && (
@@ -362,7 +378,7 @@ const EmailRow = React.memo(function EmailRow({
                 <Text style={styles.threadBadgeText}>{threadCount}</Text>
               </View>
             )}
-            <Text style={[styles.emailDate, dyn.caption]}>{formatListDate(item.receivedAt, { dateFormat, timeFormat, locale, t: tr })}</Text>
+            <Text style={[styles.emailDate, dyn.caption]}>{formatListDate(item.receivedAt, { dateFormat, dateLocale, timeFormat, locale, t: tr })}</Text>
           </View>
         </View>
 
@@ -568,8 +584,21 @@ export default function EmailListScreen({
   }, [reportListColumn]);
   const selectionCountOnly = isSplit || widthClass === 'compact';
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [drawerOpenAccountMenu, setDrawerOpenAccountMenu] = React.useState(false);
+  const [headerMoreOpen, setHeaderMoreOpen] = React.useState(false);
   const [filterMenuOpen, setFilterMenuOpen] = React.useState(false);
+  const authAccountId = useAuthStore((s) => s.activeAccountId);
+  const persistedAccountId = useAccountStore((s) => s.activeAccountId);
+  const hasRestoredSession = useAuthStore((s) => s.hasRestoredSession);
+  const authLoading = useAuthStore((s) => s.isLoading);
+  const activeAccountId = authAccountId ?? persistedAccountId;
+  const [emailHydrated, setEmailHydrated] = React.useState(() => useEmailStore.persist.hasHydrated());
+  React.useEffect(() => {
+    if (emailHydrated) return undefined;
+    return useEmailStore.persist.onFinishHydration(() => setEmailHydrated(true));
+  }, [emailHydrated]);
   const emails = useEmailStore((s) => s.emails);
+  const totalEmails = useEmailStore((s) => s.totalEmails);
   const mailboxes = useEmailStore((s) => s.mailboxes);
   const loading = useEmailStore((s) => s.loading);
   const error = useEmailStore((s) => s.error);
@@ -918,10 +947,37 @@ export default function EmailListScreen({
 
   // Every loaded message of the row's thread: swipe/batch actions on a
   // collapsed conversation act on all of them, not just the representative.
+  const rowWhere = React.useMemo(() => {
+    const sentIds = new Set(mailboxes.filter((m) => m.role === 'sent').map((m) => m.originalId ?? m.id));
+    const draftIds = new Set(mailboxes.filter((m) => m.role === 'drafts').map((m) => m.originalId ?? m.id));
+    return {
+      folderRole: currentRole,
+      inSent: (e: Email) => Object.keys(e.mailboxIds ?? {}).some((id) => e.mailboxIds[id] && sentIds.has(id)),
+      inDrafts: (e: Email) => Object.keys(e.mailboxIds ?? {}).some((id) => e.mailboxIds[id] && draftIds.has(id)),
+    };
+  }, [mailboxes, currentRole]);
+  const rowWhereRef = React.useRef(rowWhere);
+  React.useEffect(() => { rowWhereRef.current = rowWhere; }, [rowWhere]);
   const idsForRow = React.useCallback(
-    (id: string) => expandThreadSelection([id], emailsRef.current, disableThreading),
+    (id: string, action?: RowAction) => {
+      const keys = expandThreadSelection([id], emailsRef.current, disableThreading);
+      if (!action) return keys;
+      const wanted = new Set(keys);
+      const members = emailsRef.current.filter((e) => wanted.has(rowKeyOf(e)));
+      return rowMessages(members, action, rowWhereRef.current).map(rowKeyOf);
+    },
     [disableThreading],
   );
+  const sayNothingTaken = React.useCallback((action: RowAction, count: number, members: Email[]) => {
+    const onlyDrafts = members.length > 0 && members.every((e) => e.keywords?.$draft === true || rowWhereRef.current.inDrafts(e));
+    if (onlyDrafts) {
+      toast.info(t('notifications.row_only_drafts', '{count, plural, one {Not changed: this is a draft. Open Drafts to change it.} other {Not changed: these are drafts. Open Drafts to change them.}}', { count }));
+    } else if (action === 'spam') {
+      toast.info(t('notifications.spam_own_copies', '{count, plural, one {Not reported as spam: you sent this message.} other {Not reported as spam: you sent these messages.}}', { count }));
+    } else if (action === 'archive') {
+      toast.info(t('notifications.archive_own_copies', '{count, plural, one {Not archived: you sent this message, so it stays in Sent.} other {Not archived: you sent these messages, so they stay in Sent.}}', { count }));
+    }
+  }, [t]);
 
   // Trash / permanent delete with the confirm the webmail shows before any
   // destroy (Trash folder, "permanent" delete action, junk auto-permanent).
@@ -934,21 +990,17 @@ export default function EmailListScreen({
       );
       return;
     }
-    // Rows of a list spanning accounts are judged by their own folders.
-    const permanent = deleteDestroysAcrossAccounts(ids) ?? isPermanentDelete({
-      inTrash: currentMailboxId === trashMailboxId,
-      inJunk,
-      deleteAction,
-      permanentlyDeleteJunk,
-    });
-    if (permanent) {
-      if (!(await confirmPermanentDelete(ids.length, t))) return;
+    // Partition by each message's own folders (#2175) so mixed search hits
+    // only count irreversible destroys in the confirmation prompt.
+    const foreverCount = permanentDeleteCount(ids, rowScope === 'current' ? currentMailboxId : null);
+    if (foreverCount > 0) {
+      if (!(await confirmPermanentDelete(foreverCount, t))) return;
     } else if (!(await confirmMailRemoval('delete', ids.length, t))) {
       return;
     }
     if (ids.length === 1) await deleteEmailAction(ids[0], trashMailboxId, currentMailboxId);
     else await deleteEmailsBatch(ids, trashMailboxId, currentMailboxId);
-  }, [currentMailboxId, trashMailboxId, inJunk, deleteAction, permanentlyDeleteJunk, deleteEmailAction, deleteEmailsBatch, t]);
+  }, [currentMailboxId, trashMailboxId, rowScope, deleteEmailAction, deleteEmailsBatch, t]);
 
   const handleSwipeAction = React.useCallback((id: string, action: SwipeAction) => {
     if (action === 'none') return;
@@ -961,27 +1013,52 @@ export default function EmailListScreen({
     switch (action) {
       case 'archive':
         if (archiveOpen && inboxMailboxId && !email.jmapAccountId) {
-          reportFailure(leave(moveEmailsToMailbox(idsForRow(id), inboxMailboxId)));
+          const allKeys = idsForRow(id);
+          const ids = idsForRow(id, 'archive');
+          if (ids.length === 0) {
+            sayNothingTaken('archive', allKeys.length, emailsRef.current.filter((e) => allKeys.includes(rowKeyOf(e))));
+            break;
+          }
+          reportFailure(leave(moveEmailsToMailbox(ids, inboxMailboxId)));
         } else if (currentMailboxId !== archiveMailboxId) {
           // Without an Archive folder the store makes one (webmail #1176).
-          const ids = idsForRow(id);
+          const allKeys = idsForRow(id);
+          const ids = idsForRow(id, 'archive');
+          if (ids.length === 0) {
+            sayNothingTaken('archive', allKeys.length, emailsRef.current.filter((e) => allKeys.includes(rowKeyOf(e))));
+            break;
+          }
           reportFailure(leave(confirmMailRemoval('archive', ids.length, t).then((ok) => {
             if (!ok) return undefined;
-            return ids.length > 1 ? archiveEmailsBatch(ids) : archiveEmailAction(id);
+            return ids.length > 1 ? archiveEmailsBatch(ids) : archiveEmailAction(ids[0]);
           })));
         }
         break;
-      case 'delete':
-        reportFailure(leave(deleteIds(idsForRow(id))));
+      case 'delete': {
+        const allKeys = idsForRow(id);
+        const ids = idsForRow(id, 'delete');
+        if (ids.length === 0) {
+          sayNothingTaken('delete', allKeys.length, emailsRef.current.filter((e) => allKeys.includes(rowKeyOf(e))));
+          break;
+        }
+        reportFailure(leave(deleteIds(ids)));
         break;
+      }
       case 'spam':
         // Your own outgoing mail is never spam (webmail hides the action in
         // Sent/Drafts); inside Junk the same swipe means "not spam".
         if (currentRole === 'sent' || currentRole === 'drafts') break;
         if (inJunk) {
-          reportFailure(leave(unmarkSpam(idsForRow(id))));
+          const ids = idsForRow(id, 'notSpam');
+          if (ids.length > 0) reportFailure(leave(unmarkSpam(ids)));
         } else if (junkMailboxId) {
-          reportFailure(leave(markSpam(idsForRow(id))));
+          const allKeys = idsForRow(id);
+          const ids = idsForRow(id, 'spam');
+          if (ids.length === 0) {
+            sayNothingTaken('spam', allKeys.length, emailsRef.current.filter((e) => allKeys.includes(rowKeyOf(e))));
+            break;
+          }
+          reportFailure(leave(markSpam(ids)));
         } else {
           Alert.alert(
             t('email_list.error', 'Error'),
@@ -989,16 +1066,33 @@ export default function EmailListScreen({
           );
         }
         break;
-      case 'read':
-        if (isUnread(email)) reportFailure(markRead(id));
+      case 'read': {
+        const ids = idsForRow(id, 'read');
+        const nextSeen = isUnread(email);
+        if (ids.length > 1) reportFailure(setKeywordForEmails(ids, '$seen', nextSeen));
+        else if (nextSeen) reportFailure(markRead(id));
         else reportFailure(markUnread(id));
+        void patchUnloadedThreadMembers([email], emailsRef.current, serverThreadCounts, disableThreading, ids, { $seen: nextSeen ? true : null }).catch(() => undefined);
         break;
-      case 'star':
-        reportFailure(toggleStar(id, !isStarred(email)));
+      }
+      case 'star': {
+        const ids = idsForRow(id, 'star');
+        const wanted = new Set(ids);
+        const members = emailsRef.current.filter((e) => wanted.has(rowKeyOf(e)));
+        const nextStarred = ids.length > 1 ? starToggleTarget(members) : !isStarred(email);
+        if (ids.length > 1) reportFailure(setKeywordForEmails(ids, '$flagged', nextStarred));
+        else reportFailure(toggleStar(id, nextStarred));
+        void patchUnloadedThreadMembers([email], emailsRef.current, serverThreadCounts, disableThreading, ids, { $flagged: nextStarred ? true : null }).catch(() => undefined);
         break;
-      case 'pin':
-        reportFailure(togglePin(id, !isPinned(email)));
+      }
+      case 'pin': {
+        const ids = idsForRow(id, 'pin');
+        const nextPinned = !isPinned(email);
+        if (ids.length > 1) reportFailure(setKeywordForEmails(ids, '$pinned', nextPinned));
+        else reportFailure(togglePin(id, nextPinned));
+        void patchUnloadedThreadMembers([email], emailsRef.current, serverThreadCounts, disableThreading, ids, { $pinned: nextPinned ? true : null }).catch(() => undefined);
         break;
+      }
       case 'move':
         setPendingMoveId(id);
         break;
@@ -1006,7 +1100,8 @@ export default function EmailListScreen({
   }, [
     currentMailboxId, archiveMailboxId, archiveOpen, inboxMailboxId, junkMailboxId, currentRole, inJunk,
     archiveEmailAction, archiveEmailsBatch, moveEmailsToMailbox, deleteIds, markSpam, unmarkSpam, idsForRow,
-    markRead, markUnread, toggleStar, togglePin, t, departures,
+    sayNothingTaken, setKeywordForEmails, markRead, markUnread, toggleStar, togglePin, t, departures,
+    serverThreadCounts, disableThreading,
   ]);
 
   // Rows keep one swipe callback for their whole life. It reads the current
@@ -1108,6 +1203,7 @@ export default function EmailListScreen({
   const handleBulkSetRead = async (read: boolean) => {
     try {
       await setKeywordForEmails(selectedMessageIds, '$seen', read);
+      void patchUnloadedThreadMembers(selectedEmails, emails, serverThreadCounts, disableThreading, selectedMessageIds, { $seen: read ? true : null }).catch(() => undefined);
       clearSelection();
     } catch (err) {
       reportKeywordFailure(t('notifications.error_updating', 'Failed to update email'), err);
@@ -1116,12 +1212,16 @@ export default function EmailListScreen({
   // In Trash: Restore puts the selection back where this device saw it come
   // from, else in the Inbox (lib/trash-origin.ts).
   React.useEffect(() => { void loadTrashOrigins(); }, []);
+  // Clear every star when any selected message is starred so unstarring a
+  // collapsed conversation clears all its members (#1985).
   const allSelectedAreStarred = selectedEmails.length > 0 && selectedEmails.every((e) => isStarred(e));
 
   // One Email/set for the whole selection, not a request per message.
   const handleBulkMarkReadToggle = async () => {
     try {
-      await setKeywordForEmails(selectedMessageIds, '$seen', !allSelectedAreRead);
+      const nextRead = !allSelectedAreRead;
+      await setKeywordForEmails(selectedMessageIds, '$seen', nextRead);
+      void patchUnloadedThreadMembers(selectedEmails, emails, serverThreadCounts, disableThreading, selectedMessageIds, { $seen: nextRead ? true : null }).catch(() => undefined);
       clearSelection();
     } catch (err) {
       reportKeywordFailure(t('notifications.error_updating', 'Failed to update email'), err);
@@ -1130,7 +1230,9 @@ export default function EmailListScreen({
 
   const handleBulkStar = async () => {
     try {
-      await setKeywordForEmails(selectedMessageIds, '$flagged', !allSelectedAreStarred);
+      const nextStarred = starToggleTarget(selectedEmails);
+      await setKeywordForEmails(selectedMessageIds, '$flagged', nextStarred);
+      void patchUnloadedThreadMembers(selectedEmails, emails, serverThreadCounts, disableThreading, selectedMessageIds, { $flagged: nextStarred ? true : null }).catch(() => undefined);
       clearSelection();
     } catch (err) {
       reportKeywordFailure(t('notifications.error_updating', 'Failed to update email'), err);
@@ -1147,15 +1249,14 @@ export default function EmailListScreen({
       );
       return;
     }
-    const ids = selectedMessageIds;
-    const permanent = deleteDestroysAcrossAccounts(ids) ?? isPermanentDelete({
-      inTrash: currentMailboxId === trash.id,
-      inJunk,
-      deleteAction,
-      permanentlyDeleteJunk,
-    });
-    if (permanent) {
-      if (!(await confirmPermanentDelete(ids.length, t))) return;
+    const ids = rowMessages(selectedEmails, 'delete', rowWhere).map(rowKeyOf);
+    if (ids.length === 0) {
+      sayNothingTaken('delete', selectedEmails.length, selectedEmails);
+      return;
+    }
+    const foreverCount = permanentDeleteCount(ids, rowScope === 'current' ? currentMailboxId : null);
+    if (foreverCount > 0) {
+      if (!(await confirmPermanentDelete(foreverCount, t))) return;
     } else if (!(await confirmMailRemoval('delete', ids.length, t))) {
       return;
     }
@@ -1164,13 +1265,23 @@ export default function EmailListScreen({
   };
 
   const handleBulkArchive = async () => {
-    if (!(await confirmMailRemoval('archive', selectedMessageIds.length, t))) return;
-    await archiveEmailsBatch(selectedMessageIds);
+    const ids = rowMessages(selectedEmails, 'archive', rowWhere).map(rowKeyOf);
+    if (ids.length === 0) {
+      sayNothingTaken('archive', selectedEmails.length, selectedEmails);
+      return;
+    }
+    if (!(await confirmMailRemoval('archive', ids.length, t))) return;
+    await archiveEmailsBatch(ids);
     clearSelection();
   };
 
   const handleBulkSpam = async () => {
-    const ids = selectedMessageIds;
+    const action: RowAction = inJunk ? 'notSpam' : 'spam';
+    const ids = rowMessages(selectedEmails, action, rowWhere).map(rowKeyOf);
+    if (ids.length === 0) {
+      sayNothingTaken(action, selectedEmails.length, selectedEmails);
+      return;
+    }
     if (inJunk) await unmarkSpam(ids);
     else await markSpam(ids);
     clearSelection();
@@ -1191,6 +1302,7 @@ export default function EmailListScreen({
   const handleBatchTagToggle = (token: string, on: boolean) => {
     setKeywordForEmails(selectedMessageIds, token, on, undefined, { undoGroup: tagUndoGroup }).catch((err) =>
       reportKeywordFailure(t('notifications.tag_failed', 'Tagging failed'), err));
+    void patchUnloadedThreadMembers(selectedEmails, emails, serverThreadCounts, disableThreading, selectedMessageIds, { [token]: on ? true : null }).catch(() => undefined);
   };
 
   // Local input state for uninterrupted typing. The search runs on submit,
@@ -1438,15 +1550,27 @@ export default function EmailListScreen({
   const [emptying, setEmptying] = React.useState(false);
   const canEmptyFolder =
     (currentRole === 'trash' || inJunk) && !!currentMailbox && (currentMailbox.totalEmails > 0 || emails.length > 0);
+  // Refill short lists when deleting/moving rows leaves the viewport underfilled (#2036).
+  const refillTriedRef = React.useRef<string>('');
+  React.useEffect(() => {
+    if (!currentMailboxId || loading || error || !networkOnline) return;
+    if (visibleEmails.length >= 15 || emails.length >= totalEmails) return;
+    const key = `${viewKey}:${emails.length}`;
+    if (refillTriedRef.current === key) return;
+    refillTriedRef.current = key;
+    void loadMoreEmails();
+  }, [currentMailboxId, loading, error, networkOnline, visibleEmails.length, emails.length, totalEmails, viewKey, loadMoreEmails]);
+
   const handleEmptyFolder = () => {
     if (!currentMailbox || emptying) return;
+    const prompt = emptyFolderPrompt(currentMailbox, false, headerTitle);
     Alert.alert(
-      t('email_list.empty_folder.confirm_title', 'Empty folder'),
-      t('email_list.empty_folder.confirm_message', 'All emails in this folder will be permanently deleted. This action cannot be undone.'),
+      t(prompt.titleKey, prompt.titleDefault, prompt.values),
+      t(prompt.messageKey, prompt.messageDefault, prompt.values),
       [
         { text: t('common.cancel', 'Cancel'), style: 'cancel' },
         {
-          text: t('email_list.empty_folder.confirm_button', 'Empty folder'),
+          text: t(prompt.confirmKey, prompt.confirmDefault, prompt.values),
           style: 'destructive',
           onPress: () => {
             setEmptying(true);
@@ -1479,14 +1603,36 @@ export default function EmailListScreen({
   // A `mail/folder/<ref>` link opens its folder once the folders are here;
   // one that names no folder of this account leaves the list as it is.
   const pendingFolder = usePendingMailFolder((s) => s.ref);
+  const messagePending = usePendingMailMessage((s) => s.pending !== null);
   React.useEffect(() => {
-    if (pendingFolder === null || mailboxes.length === 0) return;
-    const ref = usePendingMailFolder.getState().consume();
-    const id = ref === null ? null : resolveFolderRef(ref, mailboxes);
+    if (pendingFolder === null) return;
+    if (mailboxes.length === 0) {
+      let cancelled = false;
+      void ensureMailboxes().catch(() => undefined).finally(() => {
+        if (cancelled) return;
+        if (folderLinkGivesWay({
+          mailboxCount: useEmailStore.getState().mailboxes.length,
+          ref: usePendingMailFolder.getState().ref,
+          waitingRef: pendingFolder,
+          messagePending: usePendingMailMessage.getState().pending !== null,
+        })) {
+          usePendingMailFolder.getState().consume();
+        }
+      });
+      return () => { cancelled = true; };
+    }
+    const pending = usePendingMailFolder.getState();
+    const id = pending.ref === null ? null : resolveFolderRef(pending.ref, mailboxes);
+    const selects = !!id && id !== currentMailboxId;
+    if (selects) pending.select(id);
+    pending.consume();
     if (!id) return;
     clearSearchAndFilters();
-    if (id !== currentMailboxId) void selectMailbox(id);
-  }, [pendingFolder, mailboxes, currentMailboxId, selectMailbox, clearSearchAndFilters]);
+    if (!selects) return;
+    void selectMailbox(id).finally(() => {
+      if (usePendingMailFolder.getState().selecting === id) pending.select(null);
+    });
+  }, [pendingFolder, messagePending, mailboxes, currentMailboxId, selectMailbox, clearSearchAndFilters, ensureMailboxes]);
 
   React.useEffect(() => {
     if (mailboxes.length > 0 && !currentMailboxId) {
@@ -1510,6 +1656,38 @@ export default function EmailListScreen({
       icon: <Restore size={20} color={c.text} />,
       onPress: () => handleBatchMovePick(restoreTo),
     }] : []),
+    ...(canArchiveSelection ? [{
+      key: 'archive' as const,
+      label: t('context_menu.archive', 'Archive'),
+      icon: <Archive size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkArchive()),
+    }] : []),
+    {
+      key: 'delete',
+      label: t('email_list.batch_actions.delete', 'Delete'),
+      icon: <Trash2 size={20} color={c.error} />,
+      onPress: () => reportFailure(handleBulkDelete()),
+    },
+    {
+      key: 'move',
+      label: t('email_viewer.move', 'Move'),
+      icon: <FolderInput size={20} color={c.text} />,
+      onPress: () => setBatchMoveOpen(true),
+    },
+    {
+      key: 'read',
+      label: allSelectedAreRead
+        ? t('email_list.batch_actions.mark_unread', 'Mark as unread')
+        : t('email_list.batch_actions.mark_read', 'Mark as read'),
+      icon: allSelectedAreRead ? <MailIcon size={20} color={c.text} /> : <MailOpen size={20} color={c.text} />,
+      onPress: () => reportFailure(handleBulkMarkReadToggle()),
+    },
+    {
+      key: 'tag',
+      label: t('context_menu.tag', 'Tag'),
+      icon: <Tag size={20} color={c.text} />,
+      onPress: () => setTagSheetOpen(true),
+    },
     {
       key: 'star',
       label: allSelectedAreStarred ? t('context_menu.unstar', 'Unstar') : t('context_menu.star', 'Star'),
@@ -1522,58 +1700,56 @@ export default function EmailListScreen({
       ),
       onPress: () => reportFailure(handleBulkStar()),
     },
-    {
-      key: 'read',
-      label: allSelectedAreRead
-        ? t('email_list.batch_actions.mark_unread', 'Mark as unread')
-        : t('email_list.batch_actions.mark_read', 'Mark as read'),
-      icon: allSelectedAreRead ? <MailIcon size={20} color={c.text} /> : <MailOpen size={20} color={c.text} />,
-      onPress: () => reportFailure(handleBulkMarkReadToggle()),
-    },
     ...(selectionMixedRead ? [{
       key: 'unread' as const,
       label: t('email_list.batch_actions.mark_unread', 'Mark as unread'),
       icon: <MailIcon size={20} color={c.text} />,
       onPress: () => reportFailure(handleBulkSetRead(false)),
     }] : []),
-    {
-      key: 'tag',
-      label: t('context_menu.tag', 'Tag'),
-      icon: <Tag size={20} color={c.text} />,
-      onPress: () => setTagSheetOpen(true),
-    },
-    {
-      key: 'move',
-      label: t('email_viewer.move', 'Move'),
-      icon: <FolderInput size={20} color={c.text} />,
-      onPress: () => setBatchMoveOpen(true),
-    },
     ...(canSpamSelection ? [{
       key: 'spam' as const,
       label: inJunk ? t('context_menu.not_spam', 'Not spam') : t('context_menu.mark_as_spam', 'Report spam'),
       icon: inJunk ? <ShieldCheck size={20} color={c.text} /> : <ShieldAlert size={20} color={c.text} />,
       onPress: () => reportFailure(handleBulkSpam()),
     }] : []),
-    ...(canArchiveSelection ? [{
-      key: 'archive' as const,
-      label: t('context_menu.archive', 'Archive'),
-      icon: <Archive size={20} color={c.text} />,
-      onPress: () => reportFailure(handleBulkArchive()),
-    }] : []),
-    {
-      key: 'delete',
-      label: t('email_list.batch_actions.delete', 'Delete'),
-      icon: <Trash2 size={20} color={c.text} />,
-      onPress: () => reportFailure(handleBulkDelete()),
-    },
   ];
   const toolbarFit = fitToolbarActions(selectionActions.map((a) => a.key), {
     width: selectionBarWidth,
     // Padding (sm each side), the close button and the count (min 24 + xs each side).
     reserved: spacing.sm * 2 + headerLeading + componentSizes.buttonLg + 24 + spacing.xs * 2,
     button: componentSizes.buttonLg,
-    overflowOrder: ['spam', 'tag', 'star', 'unread', 'read', 'move', 'restore', 'archive', 'delete'],
+    overflowOrder: ['spam', 'unread', 'star', 'tag', 'read', 'move', 'restore', 'archive', 'delete'],
   });
+
+  const renderSearchPill = (compact: boolean) => (
+    <MailSearchPill
+      inputRef={searchInputRef}
+      value={searchInput}
+      onChangeText={setSearchInput}
+      onSubmit={() => submitSearch(searchInput)}
+      onClear={clearOrCloseSearch}
+      onFocus={() => setSearchFocused(true)}
+      // Delay so a tap on a recent-search row lands before the list hides.
+      onBlur={() => { setTimeout(() => setSearchFocused(false), 150); }}
+      closable={searchFocused}
+      compact={compact}
+    >
+      {compact && (searchFocused || activeFilterCount > 0) && (
+        <Pressable
+          style={[styles.inlineFilterButton, activeFilterCount > 0 && styles.inlineFilterButtonActive]}
+          onPress={() => setFilterMenuOpen(true)}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={filterButtonLabel(activeFilterCount, t)}
+        >
+          <Filter size={activeFilterCount > 0 ? 14 : 16} color={activeFilterCount > 0 ? c.primaryForeground : c.textMuted} />
+          {activeFilterCount > 0 && (
+            <Text style={styles.inlineFilterCount}>{activeFilterCount}</Text>
+          )}
+        </Pressable>
+      )}
+    </MailSearchPill>
+  );
 
   const renderSearchBar = (inHeader: boolean) => (
     <View style={[styles.searchBar, inHeader && styles.searchBarInHeader]}>
@@ -1595,40 +1771,7 @@ export default function EmailListScreen({
           <Square size={18} color={c.textMuted} />
         )}
       </Pressable>
-      <View style={styles.searchInputArea}>
-        <Search size={16} color={c.textMuted} />
-        <TextInput
-          // No full-screen keyboard in landscape: it would hide the suggestions
-          // and the text around the field.
-          disableFullscreenUI
-          ref={searchInputRef}
-          style={styles.searchInput}
-          accessibilityLabel={t('advanced_search.search', 'Search')}
-          placeholder={t('email_list.search_placeholder', 'Search mail...')}
-          placeholderTextColor={c.textMuted}
-          value={searchInput}
-          onChangeText={setSearchInput}
-          onFocus={() => setSearchFocused(true)}
-          // Delay so a tap on a recent-search row lands before the list hides.
-          onBlur={() => { setTimeout(() => setSearchFocused(false), 150); }}
-          onSubmitEditing={() => submitSearch(searchInput)}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-        />
-        {(searchInput.length > 0 || searchFocused) && (
-          <Pressable
-            onPress={clearOrCloseSearch}
-            hitSlop={8}
-            style={styles.searchClearButton}
-            accessibilityRole="button"
-            // Named for what it does: on an empty field it closes the search.
-            accessibilityLabel={searchInput.length > 0 ? t('contacts.clear_search', 'Clear search') : t('common.close', 'Close')}
-          >
-            <X size={14} color={c.textMuted} />
-          </Pressable>
-        )}
-      </View>
+      {renderSearchPill(false)}
       <Pressable
         style={styles.filterButton}
         onPress={() => setSortMenuOpen(true)}
@@ -1660,6 +1803,9 @@ export default function EmailListScreen({
     </View>
   );
 
+  const showPhoneFolderSubheader =
+    !isSplit && !selectionMode && (Boolean(filters.keyword) || (!!currentMailbox && currentRole !== 'inbox'));
+
   return (
     <View
       ref={rootRef}
@@ -1675,14 +1821,6 @@ export default function EmailListScreen({
           style={besideControls([styles.header, styles.selectionHeader])}
           onLayout={(e) => setSelectionBarWidth(e.nativeEvent.layout.width)}
         >
-          <Pressable
-            onPress={clearSelection}
-            style={styles.headerButton}
-            accessibilityRole="button"
-            accessibilityLabel={t('email_list.batch_actions.clear_selection', 'Clear selection')}
-          >
-            <X size={20} color={c.text} />
-          </Pressable>
           {/* Beside seven buttons a phone or the list pane has room for the
               number only; the full label wrapped to three lines there. */}
           <Text
@@ -1718,12 +1856,41 @@ export default function EmailListScreen({
               <MoreVertical size={20} color={c.text} />
             </Pressable>
           ) : null}
+          <Pressable
+            onPress={clearSelection}
+            style={styles.headerButton}
+            accessibilityRole="button"
+            accessibilityLabel={t('email_list.batch_actions.clear_selection', 'Clear selection')}
+          >
+            <X size={20} color={c.text} />
+          </Pressable>
         </View>
+      ) : !isSplit ? (
+        <MailPhoneHeader
+          key="phone-header"
+          sidebarDocked={sidebarDocked}
+          onOpenDrawer={(accountMenu) => {
+            setDrawerOpenAccountMenu(accountMenu);
+            setDrawerOpen(true);
+          }}
+          action={{
+            icon: importing
+              ? <ActivityIndicator size="small" color={c.textMuted} />
+              : <MoreVertical size={20} color={c.text} />,
+            label: t('email_list.batch_actions.more', 'More actions'),
+            onPress: () => setHeaderMoreOpen(true),
+          }}
+        >
+          {renderSearchPill(true)}
+        </MailPhoneHeader>
       ) : (
         <View key="header" style={besideControls([styles.header, sidebarDocked && styles.headerWithoutMenu])}>
           {!sidebarDocked && (
             <HeaderMenuButton
-              onPress={() => setDrawerOpen(true)}
+              onPress={() => {
+                setDrawerOpenAccountMenu(false);
+                setDrawerOpen(true);
+              }}
               accessibilityLabel={t('sidebar.mobile.toggle_menu', 'Toggle menu')}
             />
           )}
@@ -1755,10 +1922,11 @@ export default function EmailListScreen({
           />
         </View>
       )}
+      {showPhoneFolderSubheader && <MailListSubheader title={headerTitle} />}
       <OrgAnnouncementBanner />
 
-      {/* Search bar (always visible; inside the header in a short window) */}
-      {!shortHeight && renderSearchBar(false)}
+      {/* Search bar (split view only; phone embeds search in the unified header) */}
+      {isSplit && !selectionMode && !shortHeight && renderSearchBar(false)}
 
       {searchEverythingAt === 'panel' && (
         <View style={styles.recentSearches}>
@@ -2006,59 +2174,84 @@ export default function EmailListScreen({
       )}
 
       {/* Email list */}
-      {refusedAccountId ? (
-        <RefusedAccountPrompt accountId={refusedAccountId} />
-      ) : loading && emails.length === 0 ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator color={c.primary} />
-          <Text style={styles.loadingText}>{t('email_list.loading', 'Loading emails...')}</Text>
-        </View>
-      ) : error && emails.length === 0 ? (
-        <View style={styles.loadingContainer}>
-          <Text style={styles.errorText}>
-            {networkOnline
-              ? error
-              : t('email_list.offline_nothing_cached', 'No connection. Showing nothing because no mail has been cached yet.')}
-          </Text>
-          <Pressable
-            onPress={() => {
-              // A failed first load left no folders behind (lazy provisioning,
-              // #217): retry the mailbox fetch — refreshEmails() would return
-              // immediately with no folder selected.
-              if (mailboxes.length === 0 || !currentMailboxId) void fetchMailboxes();
-              else void refreshEmails();
-            }}
-          >
-            <Text style={styles.retryText}>{t('common.retry', 'Retry')}</Text>
-          </Pressable>
-        </View>
-      ) : mailboxes.length === 0 ? (
-        <View style={styles.loadingContainer}>
-          <Text style={styles.loadingText}>{t('email_list.no_mailboxes', 'No mailboxes found')}</Text>
-          <Text style={styles.hintText}>
-            {t('email_list.no_mailboxes_hint', 'Check that your JMAP account has mail capability.')}
-          </Text>
-          <Pressable onPress={() => { void fetchMailboxes(); }}>
-            <Text style={styles.retryText}>{t('common.retry', 'Retry')}</Text>
-          </Pressable>
-        </View>
-      ) : emails.length === 0 ? (
-        <View style={styles.loadingContainer}>
-          <Text style={styles.loadingText}>
-            {hasActiveSearchOrFilter
-              ? t('email_list.no_search_results', 'No emails found')
-              : t('email_list.no_emails_in', `No emails in ${headerTitle}`, { folder: headerTitle })}
-          </Text>
-          {currentMailbox && !hasActiveSearchOrFilter ? (
-            <Text style={styles.hintText}>
-              {t('email_list.folder_counts', '{total} total · {unread} unread', {
-                total: currentMailbox.totalEmails,
-                unread: currentMailbox.unreadEmails,
-              })}
-            </Text>
-          ) : null}
-        </View>
-      ) : (
+      {(() => {
+        const viewState = resolveMailListViewState({
+          refusedAccountId,
+          emailHydrated,
+          hasRestoredSession,
+          authLoading,
+          loading,
+          error,
+          networkOnline,
+          mailboxCount: mailboxes.length,
+          emailCount: emails.length,
+        });
+        if (viewState === 'refused' && refusedAccountId) {
+          return <RefusedAccountPrompt accountId={refusedAccountId} />;
+        }
+        if (viewState === 'loading') {
+          return (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator color={c.primary} />
+              <Text style={styles.loadingText}>{t('email_list.loading', 'Loading emails...')}</Text>
+            </View>
+          );
+        }
+        if (viewState === 'error' || viewState === 'offline_empty') {
+          return (
+            <View style={styles.loadingContainer}>
+              <Text style={styles.errorText}>
+                {networkOnline && error
+                  ? error
+                  : t('email_list.offline_nothing_cached', 'No connection. Showing nothing because no mail has been cached yet.')}
+              </Text>
+              <Pressable
+                onPress={() => {
+                  // A failed first load left no folders behind (lazy provisioning,
+                  // #217): retry the mailbox fetch — refreshEmails() would return
+                  // immediately with no folder selected.
+                  if (mailboxes.length === 0 || !currentMailboxId) void fetchMailboxes();
+                  else void refreshEmails();
+                }}
+              >
+                <Text style={styles.retryText}>{t('common.retry', 'Retry')}</Text>
+              </Pressable>
+            </View>
+          );
+        }
+        if (viewState === 'no_mailboxes') {
+          return (
+            <View style={styles.loadingContainer}>
+              <Text style={styles.loadingText}>{t('email_list.no_mailboxes', 'No mailboxes found')}</Text>
+              <Text style={styles.hintText}>
+                {t('email_list.no_mailboxes_hint', 'Check that your JMAP account has mail capability.')}
+              </Text>
+              <Pressable onPress={() => { void fetchMailboxes(); }}>
+                <Text style={styles.retryText}>{t('common.retry', 'Retry')}</Text>
+              </Pressable>
+            </View>
+          );
+        }
+        if (viewState === 'empty_folder') {
+          return (
+            <View style={styles.loadingContainer}>
+              <Text style={styles.loadingText}>
+                {hasActiveSearchOrFilter
+                  ? t('email_list.no_search_results', 'No emails found')
+                  : t('email_list.no_emails_in', `No emails in ${headerTitle}`, { folder: headerTitle })}
+              </Text>
+              {currentMailbox && !hasActiveSearchOrFilter ? (
+                <Text style={styles.hintText}>
+                  {t('email_list.folder_counts', '{total} total · {unread} unread', {
+                    total: currentMailbox.totalEmails,
+                    unread: currentMailbox.unreadEmails,
+                  })}
+                </Text>
+              ) : null}
+            </View>
+          );
+        }
+        return (
         <SwipeLockedFlatList
           ref={listRef}
           data={visibleEmails}
@@ -2069,6 +2262,11 @@ export default function EmailListScreen({
           strictMode
           ItemSeparatorComponent={EmailRowSeparator}
           contentContainerStyle={styles.listContent}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews={Platform.OS === 'android'}
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.3}
           onScrollBeginDrag={scrollMonitor.start}
@@ -2077,11 +2275,21 @@ export default function EmailListScreen({
           onRefresh={pullRefresh.onRefresh}
           {...rowHoverListProps}
         />
-      )}
+        );
+      })()}
 
       <ComposeFab onPress={() => onComposePress?.()} split={isSplit} />
 
-      {!sidebarDocked && <SidebarDrawer visible={drawerOpen} onClose={() => setDrawerOpen(false)} />}
+      {!sidebarDocked && (
+        <SidebarDrawer
+          visible={drawerOpen}
+          openAccountMenu={drawerOpenAccountMenu}
+          onClose={() => {
+            setDrawerOpen(false);
+            setDrawerOpenAccountMenu(false);
+          }}
+        />
+      )}
       <GlobalSearchSheet
         visible={globalSearchOpen}
         initialQuery={searchInput}
@@ -2421,21 +2629,75 @@ export default function EmailListScreen({
         visible={selectionMoreOpen && selectionMode && toolbarFit.overflow.length > 0}
         title={selectedLabel}
         onClose={() => setSelectionMoreOpen(false)}
-        items={toolbarFit.overflow.map((key) => {
-          const action = selectionActions.find((a) => a.key === key)!;
-          return {
-            key,
-            label: action.label,
-            icon: action.icon,
-            destructive: key === 'delete',
+        items={[
+          ...toolbarFit.overflow.map((key) => {
+            const action = selectionActions.find((a) => a.key === key)!;
+            return {
+              key,
+              label: action.label,
+              icon: action.icon,
+              destructive: key === 'delete',
+              onPress: () => {
+                setSelectionMoreOpen(false);
+                // A sheet opened from here waits for this one to go (iOS
+                // drops a Modal shown while another is dismissing).
+                setTimeout(action.onPress, Platform.OS === 'ios' ? 350 : 0);
+              },
+            };
+          }),
+          {
+            key: 'select-all',
+            label: selectAll.label,
+            icon: allSelected ? <SquareCheck size={20} color={c.primary} /> : <Square size={20} color={c.text} />,
             onPress: () => {
               setSelectionMoreOpen(false);
-              // A sheet opened from here waits for this one to go (iOS
-              // drops a Modal shown while another is dismissing).
-              setTimeout(action.onPress, Platform.OS === 'ios' ? 350 : 0);
+              toggleSelectAllVisible();
             },
-          };
-        })}
+          },
+        ]}
+      />
+      <ActionSheet
+        visible={headerMoreOpen}
+        title={t('email_list.batch_actions.more', 'More actions')}
+        onClose={() => setHeaderMoreOpen(false)}
+        items={[
+          {
+            key: 'sort',
+            label: t('email_list.sort.title', 'Sort'),
+            icon: <ArrowUpDown size={20} color={c.text} />,
+            onPress: () => {
+              setHeaderMoreOpen(false);
+              setTimeout(() => setSortMenuOpen(true), Platform.OS === 'ios' ? 350 : 0);
+            },
+          },
+          {
+            key: 'filter',
+            label: t('email_list.filter_title', 'Filter emails'),
+            icon: <Filter size={20} color={activeFilterCount > 0 ? c.primary : c.text} />,
+            onPress: () => {
+              setHeaderMoreOpen(false);
+              setTimeout(() => setFilterMenuOpen(true), Platform.OS === 'ios' ? 350 : 0);
+            },
+          },
+          {
+            key: 'select-all',
+            label: selectAll.label,
+            icon: allSelected ? <SquareCheck size={20} color={c.primary} /> : <Square size={20} color={c.text} />,
+            onPress: () => {
+              setHeaderMoreOpen(false);
+              toggleSelectAllVisible();
+            },
+          },
+          {
+            key: 'import',
+            label: t('email_viewer.import_email', 'Import .eml or .zip'),
+            icon: <Upload size={20} color={c.text} />,
+            onPress: () => {
+              setHeaderMoreOpen(false);
+              setTimeout(() => { void handleImport(); }, Platform.OS === 'ios' ? 350 : 0);
+            },
+          },
+        ]}
       />
       <ActionSheet
         visible={sortMenuOpen}
@@ -2595,8 +2857,35 @@ function makeStyles(c: ThemePalette) {
   // Delete was pushed off the screen.
   // With the sidebar docked the title starts the row, off the edge.
   headerWithoutMenu: { paddingLeft: spacing.lg },
-  selectionHeader: { gap: 0, paddingHorizontal: spacing.sm },
-  selectionCount: { flex: 1, minWidth: 24, marginHorizontal: spacing.xs },
+  inlineFilterButton: {
+    minWidth: 28,
+    height: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+  },
+  inlineFilterButtonActive: {
+    gap: 3,
+    paddingHorizontal: 8,
+    backgroundColor: c.primary,
+  },
+  inlineFilterCount: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: c.primaryForeground,
+    lineHeight: 14,
+  },
+  selectionHeader: { gap: 0, paddingLeft: spacing.lg, paddingRight: spacing.sm },
+  selectionCount: { flex: 1, minWidth: 24, marginRight: spacing.xs },
+  selectedAvatarCircle: {
+    width: componentSizes.avatarMd,
+    height: componentSizes.avatarMd,
+    borderRadius: radius.full,
+    backgroundColor: c.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   headerButton: {
     width: componentSizes.buttonLg, height: componentSizes.buttonLg, // h-11 w-11 = 44px
     alignItems: 'center', justifyContent: 'center',
@@ -2625,22 +2914,6 @@ function makeStyles(c: ThemePalette) {
     alignItems: 'center', justifyContent: 'center',
     borderRadius: radius.xs,
   },
-  searchInputArea: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    // A minimum, not a fixed height: at a larger system font the text used
-    // to be cut off at the top.
-    minHeight: componentSizes.inputHeight, // h-10 = 40px
-    // Webmail mobile header: a filled pill, no border.
-    backgroundColor: c.muted,
-    borderRadius: radius.full,
-    gap: spacing.sm,
-  },
-  // No lineHeight and no Android default padding on a TextInput: both clip
-  // the text when the system font is scaled up.
-  searchInput: { flex: 1, fontSize: typography.body.fontSize, color: c.text, paddingVertical: 4 },
   filterButton: {
     width: componentSizes.buttonMd, height: componentSizes.buttonMd,
     alignItems: 'center', justifyContent: 'center',
@@ -2648,7 +2921,7 @@ function makeStyles(c: ThemePalette) {
     position: 'relative',
   },
   filterButtonActive: {
-    backgroundColor: c.accent,
+    backgroundColor: c.muted,
   },
   filterBadge: {
     position: 'absolute',
@@ -2667,13 +2940,6 @@ function makeStyles(c: ThemePalette) {
     fontWeight: '700',
     color: c.primaryForeground,
     lineHeight: 14,
-  },
-  searchClearButton: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
   },
   filterChipsRow: {
     flexDirection: 'row',
@@ -2882,8 +3148,8 @@ function makeStyles(c: ThemePalette) {
     backgroundColor: c.background,
   },
   triToggleOn: {
-    backgroundColor: 'rgba(59, 130, 246, 0.1)',
-    borderColor: 'rgba(59, 130, 246, 0.3)',
+    backgroundColor: c.muted,
+    borderColor: c.primary,
   },
   triToggleOff: {
     backgroundColor: c.muted,
@@ -2895,6 +3161,7 @@ function makeStyles(c: ThemePalette) {
   },
   triToggleTextOn: {
     color: c.primary,
+    fontWeight: '500',
   },
   triToggleTextOff: {
     color: c.textMuted,

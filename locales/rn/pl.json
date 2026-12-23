@@ -576,7 +576,12 @@
       "title": "Pakiet aplikacji z e-maila",
       "message": "„{name}” to pakiet aplikacji na Androida. Aplikacja zainstalowana z e-maila może przejąć kontrolę nad tym urządzeniem. Kontynuuj tylko wtedy, gdy spodziewasz się tego pliku.",
       "continue": "Kontynuuj"
-    }
+    },
+    "link_actions": {
+      "share": "Udostępnij link",
+      "copy_text": "Kopiuj tekst"
+    },
+    "print_failed": "Nie udało się wydrukować tej wiadomości."
   },
   "files": {
     "delete_cascade_hint": "Foldery są usuwane wraz z całą zawartością. Tej operacji nie można cofnąć.",
@@ -785,7 +790,10 @@
       "server_cert_active": "Logowanie z certyfikatem klienta „{alias}”. Stuknij, aby wybrać inny.",
       "server_cert_clear": "Zaloguj się bez certyfikatu",
       "server_cert_failed": "Nie udało się wybrać certyfikatu",
-      "server_cert_hint": "Czy Twój serwer wymaga certyfikatu klienta? Wybierz jeden z zainstalowanych na tym urządzeniu."
+      "server_cert_hint": "Czy Twój serwer wymaga certyfikatu klienta? Wybierz jeden z zainstalowanych na tym urządzeniu.",
+      "client_id_label": "Identyfikator klienta OAuth",
+      "client_id_show": "Użyj konkretnego identyfikatora klienta OAuth",
+      "client_id_hint": "Tylko jeśli podał go administrator. Zostaw puste, a Bulwark wybierze go za Ciebie."
     }
   },
   "offline": {
@@ -1243,7 +1251,10 @@
       },
       "calendar": {
         "invitation_parsing": "Rozpoznawaj zaproszenia e-mail",
-        "invitation_parsing_desc": "Wykrywaj zaproszenia kalendarzowe w załącznikach wiadomości e-mail i pokazuj akcje kalendarza"
+        "invitation_parsing_desc": "Wykrywaj zaproszenia kalendarzowe w załącznikach wiadomości e-mail i pokazuj akcje kalendarza",
+        "exact_alarms": "Przypomnienia na czas",
+        "exact_alarms_allow": "Zezwól",
+        "exact_alarms_desc": "Android może dostarczać przypomnienia z kilkuminutowym opóźnieniem. Zezwól tej aplikacji na „Alarmy i przypomnienia”, aby przychodziły na czas."
       }
     },
     "offline": {
@@ -1375,12 +1386,7 @@
         "disable_hint_code": "Wpisz hasło i kod z aplikacji uwierzytelniającej, aby wyłączyć uwierzytelnianie dwuskładnikowe."
       },
       "restricted": "Twój serwer pozwala zmieniać hasło, logowanie dwuskładnikowe, hasła aplikacji i klucze API tylko aplikacjom zatwierdzonym przez administratora. Bulwark zalogował się bez tego zatwierdzenia, więc poczta, kontakty, kalendarze i pliki działają, ale te ustawienia nie. Zmień je w interfejsie webowym serwera lub w webmailu Bulwark.",
-      "restricted_sign_in_again": "Bulwark zalogował się, zanim Twój serwer pozwolił aplikacjom zarządzać tymi ustawieniami. Zaloguj się ponownie, aby zarządzać tutaj hasłem, logowaniem dwuskładnikowym, hasłami aplikacji i kluczami API.",
-      "screen_privacy": {
-        "block_screenshots": "Blokuj zrzuty ekranu",
-        "block_screenshots_description": "Blokuje zrzuty i nagrania ekranu aplikacji oraz ukrywa jej zawartość w widoku ostatnich aplikacji.",
-        "title": "Prywatność ekranu"
-      }
+      "restricted_sign_in_again": "Bulwark zalogował się, zanim Twój serwer pozwolił aplikacjom zarządzać tymi ustawieniami. Zaloguj się ponownie, aby zarządzać tutaj hasłem, logowaniem dwuskładnikowym, hasłami aplikacji i kluczami API."
     },
     "sidebar_apps": {
       "add": "Dodaj aplikację",

@@ -60,6 +60,8 @@ export interface ComposeDraftContext {
   keywords?: Record<string, boolean>;
   /** The draft's classification label headers (X-Bulwark-Label, SIO-Label). */
   labelHeaders?: Array<{ name: string; value: string }>;
+  /** Whether a plain-text draft ends with the composer's own signature (`X-Bulwark-Signature`). */
+  signatureAtEnd?: boolean;
 }
 
 export type RootStackParamList = {
@@ -82,6 +84,7 @@ export type RootStackParamList = {
     emailIds?: string[];
     /** Open the composer on a reply once the message has loaded (widget Reply). */
     action?: 'reply';
+    fromPane?: boolean;
   };
   EmailSource: { emailId: string; blobId: string; subject?: string; jmapAccountId?: string };
   Compose:

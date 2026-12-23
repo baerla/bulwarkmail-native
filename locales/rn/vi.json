@@ -539,7 +539,12 @@
       "no_identity": "Không có danh tính gửi thư nào"
     },
     "view_dark_mode": "Xem ở chế độ tối",
-    "view_light_mode": "Xem ở chế độ sáng"
+    "view_light_mode": "Xem ở chế độ sáng",
+    "link_actions": {
+      "share": "Chia sẻ liên kết",
+      "copy_text": "Sao chép văn bản"
+    },
+    "print_failed": "Không thể in thư này."
   },
   "encryption": {
     "armored_key": "Khóa dạng văn bản (armored)",
@@ -812,7 +817,10 @@
       "unencrypted": "Kết nối không mã hóa",
       "use_password": "Đăng nhập bằng mật khẩu",
       "username_label": "Email hoặc tên người dùng",
-      "your_server": "máy chủ của bạn"
+      "your_server": "máy chủ của bạn",
+      "client_id_label": "ID ứng dụng khách OAuth",
+      "client_id_show": "Dùng một ID ứng dụng khách OAuth cụ thể",
+      "client_id_hint": "Chỉ khi quản trị viên cung cấp cho bạn. Để trống và Bulwark sẽ chọn giúp bạn."
     }
   },
   "notifications": {
@@ -1329,7 +1337,10 @@
     "notifications": {
       "calendar": {
         "invitation_parsing": "Phân tích lời mời trong email",
-        "invitation_parsing_desc": "Phát hiện lời mời lịch trong tệp đính kèm email và hiển thị các thao tác lịch"
+        "invitation_parsing_desc": "Phát hiện lời mời lịch trong tệp đính kèm email và hiển thị các thao tác lịch",
+        "exact_alarms": "Lời nhắc đúng giờ",
+        "exact_alarms_allow": "Cho phép",
+        "exact_alarms_desc": "Android có thể gửi lời nhắc trễ vài phút. Hãy cho phép \"Chuông báo và lời nhắc\" cho ứng dụng này để lời nhắc đến đúng giờ."
       },
       "email": {
         "app_icon_badge": "Số thư chưa đọc trên biểu tượng ứng dụng",
@@ -1507,11 +1518,6 @@
       },
       "restricted": "Máy chủ của bạn chỉ cho phép các ứng dụng được quản trị viên phê duyệt thay đổi mật khẩu, đăng nhập hai yếu tố, mật khẩu ứng dụng và khóa API. Bulwark đã đăng nhập mà không có phê duyệt đó, nên thư, danh bạ, lịch và tệp vẫn hoạt động nhưng các cài đặt này thì không. Hãy thay đổi chúng trong giao diện web của máy chủ hoặc trong thư điện tử trên web của Bulwark.",
       "restricted_sign_in_again": "Bulwark đã đăng nhập trước khi máy chủ của bạn cho phép ứng dụng quản lý các cài đặt này. Hãy đăng nhập lại để quản lý mật khẩu, đăng nhập hai yếu tố, mật khẩu ứng dụng và khóa API tại đây.",
-      "screen_privacy": {
-        "block_screenshots": "Chặn chụp màn hình",
-        "block_screenshots_description": "Ngăn chụp và quay màn hình ứng dụng, đồng thời ẩn nội dung của ứng dụng trong màn hình ứng dụng gần đây.",
-        "title": "Quyền riêng tư màn hình"
-      },
       "two_factor": {
         "active": "Đang bật",
         "code": "Mã xác minh",

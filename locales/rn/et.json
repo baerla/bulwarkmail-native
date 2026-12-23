@@ -357,7 +357,12 @@
       "title": "Rakenduse pakett e-kirjast",
       "message": "„{name}“ on Androidi rakenduse pakett. E-kirjast paigaldatud rakendus võib selle seadme üle võtta. Jätka ainult siis, kui ootasid seda faili.",
       "continue": "Jätka"
-    }
+    },
+    "link_actions": {
+      "share": "Jaga linki",
+      "copy_text": "Kopeeri tekst"
+    },
+    "print_failed": "Seda kirja ei õnnestunud printida."
   },
   "files": {
     "batch_delete_confirm_message": "Kas oled kindel, et soovid kustutada {count, plural, one {# üksuse} other {# üksust}}? Seda ei saa tagasi võtta.",
@@ -519,7 +524,10 @@
     "notifications": {
       "calendar": {
         "invitation_parsing": "Tuvasta e-kirjade kutsed",
-        "invitation_parsing_desc": "Tuvasta kalendrikutsed e-kirjade manustest ja kuva kalenditoimingud"
+        "invitation_parsing_desc": "Tuvasta kalendrikutsed e-kirjade manustest ja kuva kalenditoimingud",
+        "exact_alarms": "Õigeaegsed meeldetuletused",
+        "exact_alarms_allow": "Luba",
+        "exact_alarms_desc": "Android võib meeldetuletused edastada mõni minut hiljem. Luba sellele rakendusele „Alarmid ja meeldetuletused“, et need tuleksid õigel ajal."
       },
       "email": {
         "app_icon_badge": "Lugemata arv rakenduse ikoonil",
@@ -1062,11 +1070,6 @@
       },
       "restricted": "Sinu server lubab parooli, kaheastmelist sisselogimist, rakenduste paroole ja API võtmeid muuta ainult administraatori heakskiidetud rakendustel. Bulwark logis sisse ilma selle heakskiiduta, seega kirjad, kontaktid, kalendrid ja failid töötavad, kuid need seaded mitte. Muuda neid oma serveri veebiliideses või Bulwarki veebimeilis.",
       "restricted_sign_in_again": "Bulwark logis sisse enne, kui sinu server lubas rakendustel neid seadeid hallata. Logi uuesti sisse, et hallata siin parooli, kaheastmelist sisselogimist, rakenduste paroole ja API võtmeid.",
-      "screen_privacy": {
-        "block_screenshots": "Blokeeri ekraanipildid",
-        "block_screenshots_description": "Takistab rakendusest ekraanipiltide ja ekraanisalvestuste tegemist ning peidab selle sisu hiljutiste rakenduste vaates.",
-        "title": "Ekraani privaatsus"
-      },
       "two_factor": {
         "active": "Aktiivne",
         "code": "Kinnituskood",
@@ -1570,7 +1573,10 @@
       "unencrypted": "Krüpteerimata ühendus",
       "use_password": "Logi hoopis parooliga sisse",
       "username_label": "E-post või kasutajanimi",
-      "your_server": "sinu server"
+      "your_server": "sinu server",
+      "client_id_label": "OAuthi kliendi ID",
+      "client_id_show": "Kasuta kindlat OAuthi kliendi ID-d",
+      "client_id_hint": "Ainult siis, kui administraator andis selle sulle. Jäta tühjaks ja Bulwark valib selle ise."
     }
   },
   "notifications": {

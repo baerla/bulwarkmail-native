@@ -344,7 +344,9 @@ export function getDateParts(dateInput: AnniversaryDate): { year?: number; month
   }
   const d = new Date(s);
   if (!isNaN(d.getTime())) {
-    return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() };
+    // Use UTC components so date-only strings and midnight timestamps stay on
+    // their own calendar day west of UTC (#1726).
+    return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
   }
   return {};
 }
@@ -411,7 +413,7 @@ export function formatAddress(address: {
 
 export function getContactKeywords(contact: ContactCard): string[] {
   if (!contact.keywords) return [];
-  return Object.keys(contact.keywords).filter((k) => contact.keywords![k]);
+  return Object.keys(contact.keywords).filter((k) => contact.keywords![k] && k.trim().length > 0);
 }
 
 export function isGroup(contact: ContactCard): boolean {

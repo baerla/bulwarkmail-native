@@ -28,3 +28,13 @@
 # app dies in InitializationProvider at startup.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class androidx.work.impl.WorkDatabase_Impl { *; }
+
+# expo-notifications stores every scheduled notification with Java
+# serialization before it sets the alarm (SharedPreferencesNotificationsStore),
+# through the private writeObject/readObject of NotificationContent and its
+# trigger classes. The library ships this rule in its proguard-rules.pro but
+# doesn't pass it on (no consumerProguardFiles), so R8 removed those methods:
+# saving threw NotSerializableException and no calendar reminder was ever set
+# when Bulwark handles them (#251). Keeping the names also lets a reminder
+# saved by one release be read by the next.
+-keep class expo.modules.notifications.** { *; }

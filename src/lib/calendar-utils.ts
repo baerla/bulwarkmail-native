@@ -6,7 +6,7 @@ import {
   subMilliseconds,
 } from 'date-fns';
 import type { Calendar, CalendarEvent } from '../api/types';
-import { colors } from '../theme/tokens';
+import { CALENDAR_FALLBACK_COLORS } from '../theme/data-palettes';
 import type { TranslateFn } from '../stores/locale-store';
 import { zonedWallTimeToUtc } from './recurrence-expansion';
 import { getEffectiveTimeZone, localDateTimeToInstant, toDisplayDate } from './calendar-timezone';
@@ -604,16 +604,7 @@ export function layoutOverlappingEvents(
 // ─── Calendar color resolution ───────────────────────────
 // Falls back to a deterministic palette slice when `color` is missing,
 // mirroring webmail's behavior.
-const CALENDAR_PALETTE = [
-  colors.calendar.blue,
-  colors.calendar.green,
-  colors.calendar.purple,
-  colors.calendar.orange,
-  colors.calendar.red,
-  colors.calendar.pink,
-  colors.calendar.teal,
-  colors.calendar.indigo,
-] as const;
+const CALENDAR_PALETTE = CALENDAR_FALLBACK_COLORS;
 
 export const CALENDAR_COLOR_PALETTE = CALENDAR_PALETTE;
 
@@ -676,10 +667,10 @@ export function getEventColor(
 ): string {
   const calendarId = Object.keys(event.calendarIds || {})[0];
   const cal = calendars.find((c) => c.id === calendarId);
-  // A local color override on a shared calendar wins over per-event colors,
-  // so the whole shared calendar paints uniformly in the viewer's chosen hue.
-  if (cal?.colorIsLocalOverride && cal.color) return cal.color;
+  // An event's own colour wins over its calendar's, a shared calendar's local
+  // colour included (webmail #2072).
   if (event.color) return event.color;
+  if (cal?.colorIsLocalOverride && cal.color) return cal.color;
   return getCalendarColor(cal);
 }
 

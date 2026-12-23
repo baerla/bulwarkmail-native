@@ -71,7 +71,7 @@ export function startWidgetSync(): () => void {
   if (Platform.OS === 'android') {
     void hasPlacedWidgets(0).then((placed) => { if (placed) void schedulePeriodicRefresh(); });
   }
-  schedule(3000, true);
+  schedule(8000, true);
   const unsubscribers = [
     useEmailStore.subscribe((state, prev) => {
       if (state.mailboxes !== prev.mailboxes || state.emails !== prev.emails) schedule(5000);
@@ -87,6 +87,8 @@ export function startWidgetSync(): () => void {
         || state.timeFormat !== prev.timeFormat
         || state.calendarFirstDayOfWeek !== prev.calendarFirstDayOfWeek
         || state.enableCalendarTasks !== prev.enableCalendarTasks
+        || state.widgetOpacity !== prev.widgetOpacity
+        || state.widgetOpacities !== prev.widgetOpacities
       ) {
         schedule(500, true);
       }

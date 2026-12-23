@@ -582,7 +582,12 @@
       "title": "Paquete de aplicación de un correo",
       "message": "«{name}» es un paquete de aplicación de Android. Una aplicación instalada desde un correo puede tomar el control de este dispositivo. Continúa solo si esperabas este archivo.",
       "continue": "Continuar"
-    }
+    },
+    "link_actions": {
+      "share": "Compartir enlace",
+      "copy_text": "Copiar texto"
+    },
+    "print_failed": "No se pudo imprimir este mensaje."
   },
   "files": {
     "delete_cascade_hint": "Las carpetas se eliminan junto con todo su contenido. Esta acción no se puede deshacer.",
@@ -791,7 +796,10 @@
       "server_cert_active": "Iniciando sesión con el certificado de cliente «{alias}». Toca para elegir otro.",
       "server_cert_clear": "Iniciar sesión sin el certificado",
       "server_cert_failed": "No se pudo elegir un certificado",
-      "server_cert_hint": "¿Tu servidor pide un certificado de cliente? Elige uno instalado en este dispositivo."
+      "server_cert_hint": "¿Tu servidor pide un certificado de cliente? Elige uno instalado en este dispositivo.",
+      "client_id_label": "ID de cliente OAuth",
+      "client_id_show": "Usar un ID de cliente OAuth concreto",
+      "client_id_hint": "Solo si tu administrador te ha dado uno. Déjalo vacío y Bulwark lo elegirá por ti."
     }
   },
   "offline": {
@@ -1249,7 +1257,10 @@
       },
       "calendar": {
         "invitation_parsing": "Analizar invitaciones por correo",
-        "invitation_parsing_desc": "Detectar invitaciones de calendario en archivos adjuntos y mostrar acciones de calendario"
+        "invitation_parsing_desc": "Detectar invitaciones de calendario en archivos adjuntos y mostrar acciones de calendario",
+        "exact_alarms": "Recordatorios a tiempo",
+        "exact_alarms_allow": "Permitir",
+        "exact_alarms_desc": "Android puede entregar los recordatorios con unos minutos de retraso. Permite «Alarmas y recordatorios» para esta aplicación para que lleguen a tiempo."
       }
     },
     "offline": {
@@ -1381,12 +1392,7 @@
         "disable_hint_code": "Introduce tu contraseña y un código de tu aplicación de autenticación para desactivar la autenticación de dos factores."
       },
       "restricted": "Tu servidor solo permite que las apps aprobadas por su administrador cambien la contraseña, el inicio de sesión de dos factores, las contraseñas de aplicación y las claves API. Bulwark inició sesión sin esa aprobación, así que el correo, los contactos, los calendarios y los archivos funcionan, pero estos ajustes no. Cámbialos en la interfaz web de tu servidor o en el webmail de Bulwark.",
-      "restricted_sign_in_again": "Bulwark inició sesión antes de que tu servidor permitiera a las apps gestionar estos ajustes. Vuelve a iniciar sesión para gestionar aquí la contraseña, el inicio de sesión de dos factores, las contraseñas de aplicación y las claves API.",
-      "screen_privacy": {
-        "block_screenshots": "Bloquear capturas de pantalla",
-        "block_screenshots_description": "Impide las capturas y grabaciones de pantalla de la app y oculta su contenido en la vista de apps recientes.",
-        "title": "Privacidad de pantalla"
-      }
+      "restricted_sign_in_again": "Bulwark inició sesión antes de que tu servidor permitiera a las apps gestionar estos ajustes. Vuelve a iniciar sesión para gestionar aquí la contraseña, el inicio de sesión de dos factores, las contraseñas de aplicación y las claves API."
     },
     "sidebar_apps": {
       "add": "Añadir aplicación",

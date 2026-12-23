@@ -1,4 +1,7 @@
 {
+  "account": {
+    "not_connected": "This account isn't connected"
+  },
   "advanced_search": {
     "advanced_filters_count": "{name}, {count} active",
     "after": "After",
@@ -55,6 +58,10 @@
     "form": {
       "description_placeholder": "Notes, agenda…",
       "location_placeholder": "Place or address",
+      "status": "Status",
+      "status_cancelled": "Cancelled",
+      "status_confirmed": "Confirmed",
+      "status_tentative": "Tentative",
       "time": "Time"
     },
     "import": {
@@ -75,7 +82,9 @@
       "add_to_calendar": "Add to calendar",
       "added": "Added to calendar",
       "already_in_calendar": "Already in your calendar",
+      "cancel_not_organizer": "Only {organizer} can cancel this event (sent by {sender}).",
       "cancel_outdated": "Your calendar has a newer version of this event than this cancellation.",
+      "cancel_unverified": "This cancellation could not be verified as coming from the organizer.",
       "cancelled": "This event was cancelled",
       "decline": "No",
       "join_video": "Join video call",
@@ -148,6 +157,8 @@
     "settings": {
       "device_sync_desc": "Show your calendars in the Calendar app and other apps on this device. Changes sync both ways.",
       "device_sync_title": "Sync to this device",
+      "maps_provider": "Map service for addresses",
+      "maps_provider_system": "System default",
       "show_week_numbers_mobile_desc": "Display week numbers in the month view.",
       "time_zone": "Time zone",
       "time_zone_auto": "Device time zone",
@@ -194,6 +205,9 @@
       "three_days": "3 days"
     }
   },
+  "classification": {
+    "encryption_required": "This label requires encryption. Enable S/MIME or OpenPGP encryption in the composer."
+  },
   "common": {
     "add": "Add",
     "back": "Back",
@@ -230,6 +244,7 @@
     "create_hint_mobile": "Long-press to create a group instead",
     "delete_category": "Delete category",
     "delete_confirm_title": "Delete contact",
+    "deselect_contact": "Deselect {name}",
     "detail": {
       "add_to_group_failed": "Add to group failed",
       "copy_name": "{name} (Copy)",
@@ -304,7 +319,8 @@
       "not_found": "Group not found",
       "remove_member": "Remove member",
       "remove_member_confirm": "Remove \"{name}\" from this group?",
-      "remove_member_failed": "Failed to remove member"
+      "remove_member_failed": "Failed to remove member",
+      "title": "Groups"
     },
     "import": {
       "change_target": "Change",
@@ -364,6 +380,8 @@
     "attachment_reminder_body": "Your message mentions \"{keyword}\" but no file is attached. Send anyway?",
     "attachment_reminder_title": "Forgot an attachment?",
     "attachments_too_large_total": "The attachments would exceed the {max} this server allows per message.",
+    "different_account_body": "This message came to {origin}, and you are replying from {sender}.",
+    "different_account_title": "Send from another account?",
     "draft_kept_body": "It goes to Drafts once you are signed in and online again.",
     "draft_kept_title": "Saved on this device",
     "editor_unavailable": "Could not read the message content. Copy your text, then close and reopen the composer.",
@@ -534,6 +552,8 @@
     "outbox_failed": "{count, plural, one {# change could not be saved to the server.} other {# changes could not be saved to the server.}}",
     "recent_searches": "Recent searches",
     "remove_filter": "Remove filter {label}",
+    "removed_from_folder": "Removed from folder",
+    "removed_from_folder_count": "{count, plural, one {# email} other {# emails}} removed from folder",
     "scope_all_folders": "All folders",
     "scope_this_folder": "This folder",
     "search_placeholder": "Search mail...",
@@ -588,6 +608,7 @@
       "title": "Color tag",
       "yellow": "Yellow"
     },
+    "delete_conversation": "Delete conversation",
     "delete_permanently_message": "This message will be deleted permanently and cannot be recovered.",
     "delete_permanently_title": "Delete permanently?",
     "details": {
@@ -599,10 +620,13 @@
     "forwarded": "Forwarded",
     "import_email": "Import .eml or .zip",
     "load_failed": "Failed to load email",
+    "load_failed_retry": "Couldn't load this message. Check your connection and try again.",
+    "move_conversation": "Move conversation to…",
     "new_tag": "New tag",
     "new_tag_placeholder": "Tag name",
     "next": "Next",
     "not_spam_short": "Not spam",
+    "offline_uncached": "You're offline. This message hasn't been downloaded yet. Reconnect and try again.",
     "package_handoff": {
       "continue": "Continue",
       "message": "\"{name}\" is an Android app package. An app installed from a mail can take over this device. Only continue if you expected this file.",
@@ -719,8 +743,16 @@
     "unsubscribe_banner": {
       "no_identity": "No sending identity available"
     },
+    "verification_code": {
+      "copy_short": "Copy code"
+    },
     "view_dark_mode": "View in dark mode",
-    "view_light_mode": "View in light mode"
+    "view_light_mode": "View in light mode",
+    "link_actions": {
+      "share": "Share link",
+      "copy_text": "Copy text"
+    },
+    "print_failed": "Could not print this message."
   },
   "encryption": {
     "armored_key": "Armored key",
@@ -875,6 +907,9 @@
       "camera_needed": "Bulwark Mail needs camera access to scan a sign-in QR code.",
       "cancel_sign_in": "Cancel sign-in",
       "choose_subtitle": "Choose how you'd like to sign in.",
+      "client_id_hint": "Only if your admin gave you one. Leave it empty and Bulwark picks it for you.",
+      "client_id_label": "OAuth client ID",
+      "client_id_show": "Use a specific OAuth client ID",
       "confirm_check": "Check this looks right",
       "confirm_found": "Found your mail server",
       "confirm_subtitle": "Next you'll sign in on your provider's own page.",
@@ -1005,15 +1040,26 @@
       "your_server": "your server"
     }
   },
+  "mail_p2_folders": {
+    "empty_folder_confirm_delete": "Delete {count, plural, one {the message} other {all # messages}} in {folder} forever? You can't undo this.",
+    "empty_folder_confirm_trash": "Move {count, plural, one {the message} other {all # messages}} in {folder} to the Trash?",
+    "empty_folder_delete": "Delete forever",
+    "empty_folder_move": "Move to Trash",
+    "empty_folder_title": "Empty {folder}?"
+  },
   "notifications": {
+    "archive_own_copies": "{count, plural, one {Not archived: you sent this message, so it stays in Sent.} other {Not archived: you sent these messages, so they stay in Sent.}}",
     "emails_marked_read": "{count, plural, one {# email marked as read} other {# emails marked as read}}",
     "emails_marked_unread": "{count, plural, one {# email marked as unread} other {# emails marked as unread}}",
+    "row_only_drafts": "{count, plural, one {Not changed: this is a draft. Open Drafts to change it.} other {Not changed: these are drafts. Open Drafts to change them.}}",
+    "spam_own_copies": "{count, plural, one {Not reported as spam: you sent this message.} other {Not reported as spam: you sent these messages.}}",
     "tag_removed_count": "{count, plural, one {Tag removed from # email} other {Tag removed from # emails}}",
     "vacation_filters_off": "Out of office settings saved, but your filters are switched off. Save again to turn them back on."
   },
   "offline": {
     "banner": "You are offline",
     "discarded_changes": "{count, plural, one {# offline change was} other {# offline changes were}} discarded because the mail server changed",
+    "load_failed": "You're offline. Reconnect and try again.",
     "queued_changes": "{count, plural, one {# change} other {# changes}} will sync when you reconnect",
     "sync": {
       "cached_count": "{count, plural, one {# new message cached} other {# new messages cached}} • {size}",
@@ -1069,6 +1115,12 @@
     "enable": "Enable",
     "title": "Get notified about new mail"
   },
+  "remove_questions": {
+    "delete_conversation_forever_message": "{count, plural, one {You can't get its message back.} other {You can't get its # messages back.}}",
+    "delete_conversation_forever_title": "Delete this conversation forever?",
+    "delete_conversation_message": "Its messages move to the trash.",
+    "delete_conversation_title": "Delete this conversation?"
+  },
   "scheduled": {
     "actions": "Actions",
     "already_sent": "This message was already sent.",
@@ -1089,6 +1141,7 @@
   },
   "server_status": {
     "rate_limited": "{host} is limiting requests. New mail may be late.",
+    "reconnecting": "Reconnecting…",
     "server_error": "{host} is having problems. New mail may not arrive.",
     "sign_in_failing": "Your sign-in to {host} can't be renewed. New mail won't arrive until it is.",
     "unreachable": "Can't reach {host}. New mail may not arrive."
@@ -1144,7 +1197,9 @@
         "description_mobile": "Turns off sliding panels and transitions. The app also does this when reduced motion is on in your device's settings."
       },
       "text_size": {
-        "description_mobile": "Scales the app's text on top of your device's text size. 100% is your device's size."
+        "description_mobile": "Scales the app's text on top of your device's text size. 100% is your device's size.",
+        "description_mobile_device": "Picking a size sets it on this device only. Default follows your account's synced size, on top of your device's text size.",
+        "follow_account": "Default ({size})"
       },
       "toast_duration": {
         "automatic": "Automatic (longer with a screen reader)"
@@ -1195,6 +1250,16 @@
       },
       "toolbar_labels": {
         "description_mobile": "Display text labels next to toolbar and navigation icons."
+      },
+      "widget_opacity": {
+        "default": "Default",
+        "description": "Lower the opacity so your wallpaper shows through home screen widgets.",
+        "label": "Widget background opacity",
+        "opaque": "100% (Opaque)",
+        "per_widget": "Per-widget opacity",
+        "per_widget_description": "Set a different opacity for individual widgets.",
+        "title": "Home screen widgets",
+        "transparent": "0% (Transparent)"
       }
     },
     "backup": {
@@ -1286,6 +1351,7 @@
       "rationale_title_calendar": "Allow access to calendars",
       "rationale_title_contacts": "Allow access to contacts",
       "read_only": "Read-only",
+      "read_only_on_device": "Read-only on this device",
       "reminder_owner_bulwark": "Bulwark",
       "reminder_owner_device": "Calendar app",
       "reminder_question_message": "Synced events can remind you from the calendar app on this device or from Bulwark. Pick one so you are not reminded twice. You can change it later.",
@@ -1374,6 +1440,15 @@
         "ask_mobile": "Ask",
         "block_mobile": "Block"
       },
+      "mark_read_on_reply": {
+        "description": "A message you reply to or forward is marked as read, also when messages are never marked as read on opening.",
+        "label": "Mark as read after replying or forwarding"
+      },
+      "message_zoom": {
+        "default": "100% (Default)",
+        "description": "Default zoom for message content on this device.",
+        "label": "Message zoom"
+      },
       "placeholder_warning": {
         "description": "Ask for confirmation before sending a message that still has placeholders like [TIME] or [Your Name], template fields left empty, or unfinished text like TODO or TBD.",
         "label": "Placeholder warning"
@@ -1383,6 +1458,10 @@
       },
       "recipient_mentions": {
         "description_mobile": "Typing @ in the message offers its recipients and inserts the chosen one's first name."
+      },
+      "request_dsn": {
+        "description": "Turn on Delivery notification for every message you write, where your mail server offers it.",
+        "label": "Request delivery notifications by default"
       },
       "send_delay": {
         "description_mobile": "Hold outgoing mail for a few seconds so you can cancel it. Requires server support."
@@ -1412,8 +1491,11 @@
     },
     "filters": {
       "apply_existing_regex": "A rule that matches a regular expression cannot run on existing messages.",
+      "plugin_section_label": "Rules from {id}",
+      "plugin_sections_title": "Orphaned plugin rules",
       "remove_action": "Remove action",
       "remove_condition": "Remove condition",
+      "server_rules": "Server rules",
       "sieve_editor": {
         "confirm_save": "Confirm save",
         "line_count": "{count, plural, one {# line} other {# lines}}",
@@ -1481,6 +1563,10 @@
     },
     "layout": {
       "description": "Tune the email list interactions for mobile.",
+      "open_at_start": {
+        "description": "Choose which tab opens on a fresh start. Notification taps and links still open directly.",
+        "label": "Open at start"
+      },
       "quick_actions": {
         "description": "The three buttons shown between Prev/Next at the bottom of an open email. Defaults to Reply, Reply All and Forward.",
         "label": "Reader quick actions",
@@ -1508,7 +1594,11 @@
         "reveal": "Reveal (swipe, then tap)"
       },
       "unified_cross_account": "Unified views across accounts",
-      "unified_cross_account_description": "Combine every signed-in account in \"All inboxes\". Off keeps the unified views inside the active account and its shared folders."
+      "unified_cross_account_description": "Combine every signed-in account in \"All inboxes\". Off keeps the unified views inside the active account and its shared folders.",
+      "visible_tabs": {
+        "description": "Choose which tabs appear on this device. Mail and Settings always stay visible.",
+        "title": "Navigation"
+      }
     },
     "licences": {
       "app_desc": "The app is free software under the {licence}. You can use, study, share and change it.",
@@ -1531,14 +1621,23 @@
     },
     "notifications": {
       "calendar": {
+        "exact_alarms": "Reminders on time",
+        "exact_alarms_allow": "Allow",
+        "exact_alarms_desc": "Android may deliver reminders a few minutes late. Allow \"Alarms & reminders\" for this app so they come on time.",
         "invitation_parsing": "Parse email invitations",
         "invitation_parsing_desc": "Detect calendar invitations in email attachments and show calendar actions"
       },
       "email": {
         "app_icon_badge": "Unread count on app icon",
         "app_icon_badge_desc": "Show the inbox unread count as a badge on the app icon.",
+        "do_not_disturb": "Pause notifications",
+        "do_not_disturb_desc": "Silence mail notifications and calendar reminders until you turn this off",
         "mute_account": "Mute this account",
         "mute_account_desc": "No alerts for new mail in this account. Long-press a folder in the sidebar to mute or unmute it on its own.",
+        "quiet_hours": "Quiet hours",
+        "quiet_hours_desc": "Silence mail notifications on this device during a daily window",
+        "quiet_hours_end": "End",
+        "quiet_hours_start": "Start",
         "sound_channel_hint": "Sound and vibration for mail alerts are controlled by the Android notification channel: long-press a notification or open the system app settings."
       },
       "push": {
@@ -1549,6 +1648,8 @@
         "err_apns_empty": "iOS returned an empty push token.",
         "err_apns_token": "iOS could not issue a push token ({detail}).",
         "err_fcm_empty": "Firebase returned an empty device token.",
+        "err_fcm_play_services": "Google Play services is unavailable on this device, so Firebase push cannot be enabled. Install a UnifiedPush distributor such as ntfy and switch Delivery method to UnifiedPush.",
+        "err_fcm_play_services_up": "Google Play services is unavailable on this device. Switch Delivery method to UnifiedPush instead.",
         "err_fcm_token": "Firebase could not issue a device token ({detail}). Push over FCM needs Google Play services on this device.",
         "err_fcm_token_up": "Firebase could not issue a device token ({detail}). Push over FCM needs Google Play services on this device. This device has a UnifiedPush distributor installed: switch the delivery method to UnifiedPush instead.",
         "err_fcm_unavailable": "Push through Firebase isn't available in this build of the app.",
@@ -1648,6 +1749,26 @@
       "updates_android": "The app asks GitHub for the latest release to tell you about updates. Turn that off under Updates."
     },
     "security": {
+      "app_lock": {
+        "description": "Ask for your fingerprint, face, or device PIN when opening Bulwark. Notifications stay hidden on the lock screen while enabled.",
+        "disable_title": "Turn off screen unlock",
+        "enable_title": "Turn on screen unlock",
+        "failed": "Could not verify your device credentials.",
+        "grace_15m": "15 minutes",
+        "grace_1m": "1 minute",
+        "grace_30s": "30 seconds",
+        "grace_5m": "5 minutes",
+        "grace_description": "How long Bulwark can stay in the background before locking again.",
+        "grace_immediate": "Immediately",
+        "grace_label": "Lock after",
+        "label": "Require screen unlock",
+        "locked_title": "Bulwark is locked",
+        "prompt_subtitle": "Confirm your device credentials to continue.",
+        "prompt_title": "Unlock Bulwark",
+        "title": "Screen unlock",
+        "unavailable": "Set up a PIN, pattern, fingerprint, or face unlock in your device settings first.",
+        "unlock": "Unlock"
+      },
       "client_cert": {
         "active": "Active: {alias}",
         "choose_another": "Choose another",
@@ -1713,11 +1834,6 @@
       },
       "restricted": "Your server lets only apps its administrator approved change the password, two-factor sign-in, app passwords and API keys. Bulwark signed in without that approval, so mail, contacts, calendars and files work, but these settings don't. Change them in your server's web interface or the Bulwark webmail.",
       "restricted_sign_in_again": "Bulwark signed in before your server let apps manage these settings. Sign in again to manage the password, two-factor sign-in, app passwords and API keys here.",
-      "screen_privacy": {
-        "block_screenshots": "Block screenshots",
-        "block_screenshots_description": "Stops screenshots and screen recordings of the app and hides its content in the recent apps view.",
-        "title": "Screen privacy"
-      },
       "two_factor": {
         "active": "Active",
         "code": "Verification code",

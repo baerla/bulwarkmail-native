@@ -576,7 +576,12 @@
       "title": "Pachet de aplicație dintr-un e-mail",
       "message": "„{name}” este un pachet de aplicație Android. O aplicație instalată dintr-un e-mail poate prelua controlul acestui dispozitiv. Continuați doar dacă vă așteptați la acest fișier.",
       "continue": "Continuați"
-    }
+    },
+    "link_actions": {
+      "share": "Distribuie linkul",
+      "copy_text": "Copiază textul"
+    },
+    "print_failed": "Mesajul nu a putut fi tipărit."
   },
   "files": {
     "delete_cascade_hint": "Folderele sunt șterse împreună cu tot conținutul lor. Această acțiune nu poate fi anulată.",
@@ -785,7 +790,10 @@
       "server_cert_active": "Autentificare cu certificatul de client „{alias}”. Atingeți pentru a alege altul.",
       "server_cert_clear": "Autentificare fără certificat",
       "server_cert_failed": "Nu s-a putut alege un certificat",
-      "server_cert_hint": "Serverul dvs. cere un certificat de client? Alegeți unul instalat pe acest dispozitiv."
+      "server_cert_hint": "Serverul dvs. cere un certificat de client? Alegeți unul instalat pe acest dispozitiv.",
+      "client_id_label": "ID client OAuth",
+      "client_id_show": "Folosește un anumit ID client OAuth",
+      "client_id_hint": "Doar dacă ți-a dat administratorul unul. Lasă gol și Bulwark îl alege pentru tine."
     }
   },
   "offline": {
@@ -1243,7 +1251,10 @@
       },
       "calendar": {
         "invitation_parsing": "Analizați invitațiile prin e-mail",
-        "invitation_parsing_desc": "Detectați invitațiile din calendar din atașamentele de e-mail și afișați acțiunile din calendar"
+        "invitation_parsing_desc": "Detectați invitațiile din calendar din atașamentele de e-mail și afișați acțiunile din calendar",
+        "exact_alarms": "Mementouri la timp",
+        "exact_alarms_allow": "Permite",
+        "exact_alarms_desc": "Android poate livra mementourile cu câteva minute întârziere. Permite „Alarme și mementouri” pentru această aplicație ca să vină la timp."
       }
     },
     "offline": {
@@ -1375,12 +1386,7 @@
         "disable_hint_code": "Introduceți parola și un cod din aplicația de autentificare pentru a dezactiva autentificarea în doi pași."
       },
       "restricted": "Serverul dvs. permite doar aplicațiilor aprobate de administrator să schimbe parola, autentificarea în doi pași, parolele pentru aplicații și cheile API. Bulwark s-a autentificat fără această aprobare, așa că e-mailul, contactele, calendarele și fișierele funcționează, dar aceste setări nu. Modificați-le în interfața web a serverului sau în webmailul Bulwark.",
-      "restricted_sign_in_again": "Bulwark s-a autentificat înainte ca serverul dvs. să permită aplicațiilor să gestioneze aceste setări. Autentificați-vă din nou pentru a gestiona aici parola, autentificarea în doi pași, parolele pentru aplicații și cheile API.",
-      "screen_privacy": {
-        "block_screenshots": "Blocați capturile de ecran",
-        "block_screenshots_description": "Împiedică capturile și înregistrările de ecran ale aplicației și îi ascunde conținutul în lista aplicațiilor recente.",
-        "title": "Confidențialitatea ecranului"
-      }
+      "restricted_sign_in_again": "Bulwark s-a autentificat înainte ca serverul dvs. să permită aplicațiilor să gestioneze aceste setări. Autentificați-vă din nou pentru a gestiona aici parola, autentificarea în doi pași, parolele pentru aplicații și cheile API."
     },
     "sidebar_apps": {
       "add": "Adăugați aplicația",

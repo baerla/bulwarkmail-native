@@ -575,7 +575,12 @@
       "title": "來自郵件的應用程式套件",
       "message": "「{name}」是 Android 應用程式套件。從郵件安裝的應用程式可能會控制此裝置。只有在你預期收到這個檔案時才繼續。",
       "continue": "繼續"
-    }
+    },
+    "link_actions": {
+      "share": "分享連結",
+      "copy_text": "複製文字"
+    },
+    "print_failed": "無法列印此郵件。"
   },
   "files": {
     "delete_cascade_hint": "資料夾會連同其中的所有內容一併刪除。此動作無法復原。",
@@ -784,7 +789,10 @@
       "server_cert_active": "正在使用用戶端憑證「{alias}」登入。點一下可選擇其他憑證。",
       "server_cert_clear": "不使用憑證登入",
       "server_cert_failed": "無法選擇憑證",
-      "server_cert_hint": "您的伺服器要求用戶端憑證嗎？請選擇此裝置上已安裝的憑證。"
+      "server_cert_hint": "您的伺服器要求用戶端憑證嗎？請選擇此裝置上已安裝的憑證。",
+      "client_id_label": "OAuth 用戶端 ID",
+      "client_id_show": "使用指定的 OAuth 用戶端 ID",
+      "client_id_hint": "僅在管理員提供時填寫。留空則由 Bulwark 自動選擇。"
     }
   },
   "offline": {
@@ -1242,7 +1250,10 @@
       },
       "calendar": {
         "invitation_parsing": "解析郵件邀請",
-        "invitation_parsing_desc": "偵測郵件附件中的行事曆邀請，並顯示行事曆動作"
+        "invitation_parsing_desc": "偵測郵件附件中的行事曆邀請，並顯示行事曆動作",
+        "exact_alarms": "準時提醒",
+        "exact_alarms_allow": "允許",
+        "exact_alarms_desc": "Android 可能會晚幾分鐘才顯示提醒。請允許此應用程式使用「鬧鐘和提醒」，以便準時收到提醒。"
       }
     },
     "offline": {
@@ -1374,12 +1385,7 @@
         "disable_hint_code": "輸入您的密碼和驗證器應用程式中的驗證碼，以關閉雙因素驗證。"
       },
       "restricted": "您的伺服器只允許管理員核准的應用程式變更密碼、雙因素驗證、應用程式密碼和 API 金鑰。Bulwark 登入時未獲得此核准，因此郵件、聯絡人、行事曆和檔案都能正常使用，但這些設定無法變更。請在伺服器的網頁介面或 Bulwark 網頁郵件中變更。",
-      "restricted_sign_in_again": "Bulwark 在您的伺服器允許應用程式管理這些設定之前就已登入。請重新登入，以便在此管理密碼、雙因素驗證、應用程式密碼和 API 金鑰。",
-      "screen_privacy": {
-        "block_screenshots": "封鎖螢幕截圖",
-        "block_screenshots_description": "禁止對應用程式截圖和錄影，並在最近使用的應用程式畫面中隱藏其內容。",
-        "title": "螢幕隱私"
-      }
+      "restricted_sign_in_again": "Bulwark 在您的伺服器允許應用程式管理這些設定之前就已登入。請重新登入，以便在此管理密碼、雙因素驗證、應用程式密碼和 API 金鑰。"
     },
     "sidebar_apps": {
       "add": "新增應用程式",

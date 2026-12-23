@@ -15,6 +15,9 @@ import { fetchCalendarBlobText, findEventsByUid, parseCalendarBlob } from '../..
 import { useCalendarStore } from '../../stores/calendar-store';
 import { useSettingsStore } from '../../stores/settings-store';
 import { useLocaleStore } from '../../stores/locale-store';
+import { useAuthStore } from '../../stores/auth-store';
+import { toast } from '../../stores/toast-store';
+import { currentStoreEpoch, isSameLoginEpoch } from '../../lib/store-epoch';
 import {
   calendarInvitationKey,
   findCalendarAttachment,
@@ -24,6 +27,8 @@ import {
   getInvitationTrustAssessment,
   getOrganizerName,
   invitationZoneLabel,
+  isFromOrganizerOf,
+  storedOrganizerEmail,
   buildReplyTo,
   type InvitationMethod,
   type InvitationTrustAssessment,
@@ -37,6 +42,7 @@ import { getDateFnsLocale } from '../../lib/calendar-locale';
 import { useCalendarSubscriptionsStore } from '../../stores/calendar-subscriptions-store';
 import {
   canRemoveCancelled as canRemoveCancelledMeeting,
+  cancellationTargets,
   planCancellationRemoval,
   removeCancelledMeeting,
   sameRecurrenceId,
@@ -74,13 +80,37 @@ function trustReasonText(
 }
 
 export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
+  const enabled = useSettingsStore((s) => s.calendarInvitationParsingEnabled);
+  const attachment = React.useMemo(() => findCalendarAttachment(email), [email]);
+  const invitationKey = calendarInvitationKey(email, attachment, jmapAccountId);
+  if (!attachment || !enabled || !invitationKey) return null;
+  return (
+    <MessageInvitationBanner
+      key={invitationKey}
+      email={email}
+      jmapAccountId={jmapAccountId}
+      attachment={attachment}
+      invitationKey={invitationKey}
+    />
+  );
+}
+
+function MessageInvitationBanner({
+  email,
+  jmapAccountId,
+  attachment,
+  invitationKey,
+}: Props & {
+  attachment: NonNullable<ReturnType<typeof findCalendarAttachment>>;
+  invitationKey: string;
+}) {
   const c = useColors();
   const paint = useCvdColor();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
   const locale = useLocaleStore((s) => s.locale);
   const dateLocale = getDateFnsLocale(locale);
-  const enabled = useSettingsStore((s) => s.calendarInvitationParsingEnabled);
+  const enabled = true;
   const timeFormat = useSettingsStore((s) => s.calendarTimeFormat);
   const calendars = useCalendarStore((s) => s.calendars);
   const storeEvents = useCalendarStore((s) => s.events);
@@ -89,17 +119,15 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
   const rsvpEvent = useCalendarStore((s) => s.rsvpEvent);
   const deleteEvent = useCalendarStore((s) => s.deleteEvent);
   const updateEvent = useCalendarStore((s) => s.updateEvent);
-  const attachment = React.useMemo(() => findCalendarAttachment(email), [email]);
   // Login address + identities + aliases, so invitations addressed to an
   // alias still show the RSVP buttons. Only an invitation looks the aliases up.
-  const currentUserEmails = useUserCalendarAddresses(!!attachment && enabled);
+  const currentUserEmails = useUserCalendarAddresses(true);
   // The organisation's other domains (identities plus the policy's
   // externalMail.domains): an invitation handed in from one of them is
   // internal mail too (webmail #1593).
   const internalMailDomains = useInternalMailDomains();
   // The invitation is loaded once per message, account and calendar part;
   // a mark-read or star hands a new `email` for the same one.
-  const invitationKey = calendarInvitationKey(email, attachment, jmapAccountId);
   const latest = React.useRef({ email, attachment });
   latest.current = { email, attachment };
 
@@ -117,6 +145,8 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
   // What removing a cancelled meeting from the calendar takes, read from the
   // events stored with its uid; null until known (webmail #1425).
   const [cancelRemoval, setCancelRemoval] = React.useState<CancellationRemoval | null>(null);
+  const [cancelTargets, setCancelTargets] = React.useState<CalendarEvent[]>([]);
+  const originRef = React.useRef({ login: useAuthStore.getState().activeAccountId, epoch: currentStoreEpoch() });
 
   React.useEffect(() => {
     let cancelled = false;
@@ -162,13 +192,19 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
   const isCancellation = state !== 'loading' && method === 'cancel';
   React.useEffect(() => {
     setCancelRemoval(null);
+    setCancelTargets([]);
+    originRef.current = { login: useAuthStore.getState().activeAccountId, epoch: currentStoreEpoch() };
     if (!isCancellation || !event?.uid) return;
     let current = true;
     findEventsByUid(event.uid)
-      .then((stored) => { if (current) setCancelRemoval(planCancellationRemoval(stored, event)); })
+      .then((stored) => {
+        if (!current) return;
+        setCancelTargets(cancellationTargets(stored, event));
+        setCancelRemoval(planCancellationRemoval(stored, event, email));
+      })
       .catch(() => { /* no remove action then */ });
     return () => { current = false; };
-  }, [isCancellation, event]);
+  }, [isCancellation, event, email]);
 
   // Import into the account's default calendar; never into a shared calendar,
   // an iCal subscription (the next feed sync would delete the event) or a
@@ -239,6 +275,10 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
 
   const ensureImportedAndRsvp = async (status: RsvpStatus) => {
     if (busy || !targetCalendar) return;
+    if (!isSameLoginEpoch(originRef.current.login, originRef.current.epoch, useAuthStore.getState().activeAccountId)) {
+      toast.error(t('account.not_connected', "This account isn't connected"));
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -269,6 +309,10 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
 
   const handleImport = async () => {
     if (busy || !targetCalendar) return;
+    if (!isSameLoginEpoch(originRef.current.login, originRef.current.epoch, useAuthStore.getState().activeAccountId)) {
+      toast.error(t('account.not_connected', "This account isn't connected"));
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -286,18 +330,34 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
     }
   };
 
-  // A cancellation that fails authentication, or comes from someone other
-  // than the organizer without passing it, does not get to remove anything.
+  // Only the organizer of the stored meeting may cancel it, and the message
+  // must be verified as theirs.
   const senderAddress = email.from?.[0]?.email?.toLowerCase() ?? '';
   const userIsSender = !!senderAddress && currentUserEmails.some((a) => a.toLowerCase() === senderAddress);
+  const cancelFromOrganizer = cancelRemoval?.kind !== 'not_organizer'
+    && (cancelTargets.length === 0 || isFromOrganizerOf(cancelTargets, email));
+  const cancelRemovable = isCancellation && !userIsSender
+    && (cancelRemoval?.kind === 'delete' || cancelRemoval?.kind === 'exclude');
   const canRemoveCancelled = canRemoveCancelledMeeting({
-    isCancellation, userIsSender, trustLevel: trust?.level, removal: cancelRemoval,
+    isCancellation, userIsSender, trustLevel: trust?.level, fromOrganizer: cancelFromOrganizer, removal: cancelRemoval,
   });
+  const cancelOrganizer = cancelRemoval?.kind === 'not_organizer'
+    ? cancelRemoval.organizer
+    : storedOrganizerEmail(cancelTargets);
+  const cancelNotice = isCancellation && !userIsSender && cancelRemoval?.kind === 'not_organizer' && cancelOrganizer
+    ? t('calendar.invitation.cancel_not_organizer', 'Only {organizer} can cancel this event (sent by {sender}).', { organizer: cancelOrganizer, sender: senderAddress })
+    : cancelRemovable && !canRemoveCancelled
+      ? t('calendar.invitation.cancel_unverified', 'This cancellation could not be verified as coming from the organizer.')
+      : null;
   const cancellationOutdated = isCancellation && cancelRemoval?.kind === 'outdated';
 
   const handleRemoveCancelled = async () => {
     const cancel = event;
     if (busy || !cancel.uid) return;
+    if (!isSameLoginEpoch(originRef.current.login, originRef.current.epoch, useAuthStore.getState().activeAccountId)) {
+      toast.error(t('account.not_connected', "This account isn't connected"));
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -305,7 +365,7 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
         findEventsByUid: (uid) => findEventsByUid(uid),
         deleteEvent,
         updateEvent,
-      });
+      }, email);
       if (removal.kind !== 'delete' && removal.kind !== 'exclude') {
         setCancelRemoval(removal);
         return;
@@ -327,8 +387,10 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
 
   const trustColor = trust?.level === 'warning' ? c.error : trust?.level === 'caution' ? c.warning : c.success;
 
+  const isReply = method === 'reply';
+
   return (
-    <View style={[styles.banner, trust?.level === 'warning' && styles.bannerWarning]}>
+    <View style={[styles.banner, !isReply && trust?.level === 'warning' && styles.bannerWarning]}>
       <View style={styles.headerRow}>
         <View style={styles.iconBadge}>
           <CalendarEventIcon size={18} color={c.primary} />
@@ -345,13 +407,16 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
               {t('calendar.invitation.cancel_outdated', 'Your calendar has a newer version of this event than this cancellation.')}
             </Text>
           )}
+          {cancelNotice && (
+            <Text style={styles.subtitle}>{cancelNotice}</Text>
+          )}
           {method === 'reply' && (
             <Text style={styles.subtitle}>{t('calendar.invitation.reply', 'A participant replied to this invitation')}</Text>
           )}
         </View>
       </View>
 
-      {trust && (
+      {trust && !isReply && (
         <View style={[styles.trustRow, { borderColor: trustColor }]}>
           {trust.level === 'trusted' ? (
             <RosetteDiscountCheck size={14} color={trustColor} />
@@ -395,7 +460,7 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
         />
       )}
 
-      {state !== 'done' && !existing && targetCalendar && candidates.length > 1 && (
+      {state !== 'done' && !isReply && !existing && targetCalendar && candidates.length > 1 && (
         <View>
           <Pressable style={styles.calendarPicker} onPress={() => setPickerOpen((v) => !v)}>
             <View style={[styles.calendarSwatch, { backgroundColor: paint(getCalendarColor(targetCalendar)) }]} />
@@ -421,7 +486,7 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
 
       {notice && <Text style={styles.notice}>{notice}</Text>}
 
-      {state !== 'done' && (
+      {state !== 'done' && !isReply && (
         <View style={styles.actions}>
           {canRsvp ? (
             <>
@@ -449,7 +514,7 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
               )}
               <Text style={styles.removeBtnText}>{t('calendar.invitation.remove_from_calendar', 'Remove from calendar')}</Text>
             </Pressable>
-          ) : !existing && method !== 'reply' && method !== 'cancel' ? (
+          ) : !existing && method !== 'cancel' ? (
             <Pressable
               style={[styles.importBtn, (busy || !targetCalendar) && { opacity: 0.5 }]}
               onPress={() => { void handleImport(); }}
@@ -466,7 +531,7 @@ export function CalendarInvitationBanner({ email, jmapAccountId }: Props) {
         </View>
       )}
 
-      {!targetCalendar && state !== 'done' && (
+      {!targetCalendar && state !== 'done' && !isReply && (
         <View style={styles.warnRow}>
           <AlertTriangle size={14} color={c.warning} />
           <Text style={styles.warnText}>{t('calendar.invitation.no_writable_calendar', 'No writable calendar available')}</Text>

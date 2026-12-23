@@ -13,6 +13,7 @@ import { useColors } from '../../theme/colors';
 import SenderAvatar from '../SenderAvatar';
 import { useSettingsStore } from '../../stores/settings-store';
 import { useLocaleStore } from '../../stores/locale-store';
+import { useAuthStore } from '../../stores/auth-store';
 import { useAccountKeywordDefs, useKeywordsStore } from '../../stores/keywords-store';
 import { formatKeyword } from '../../lib/keyword-nesting';
 import { emailDisplayDate, formatHeaderDate, formatHeaderTime, formatFullDateTime } from '../../lib/email-date';
@@ -133,6 +134,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
   );
   const verificationText = verification ? describeSenderVerification(verification, t) : null;
   const internalDomains = useInternalMailDomains();
+  const activeAccountId = useAuthStore((s) => s.activeAccountId);
   // The sign-in code of the message, offered for copying. Looked up again
   // only when the message or its loaded body changes, not on a keyword change.
   const verificationCode = React.useMemo(
@@ -196,7 +198,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
             email={from?.email}
             size={compact ? componentSizes.avatarSm : componentSizes.avatarMd}
             senderWarning={verificationText?.label}
-            brandDomain={brandIndicatorDomain(email, internalDomains)}
+            brandDomain={brandIndicatorDomain(email, internalDomains, activeAccountId)}
           />
         </Pressable>
         <View style={styles.info}>
@@ -239,7 +241,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
           {onToggleStar && (
             <Pressable
               onPress={() => onToggleStar(email)}
-              hitSlop={8}
+              hitSlop={13}
               style={styles.star}
               accessibilityRole="button"
               accessibilityLabel={starred ? t('email_viewer.unstar', 'Unstar') : t('email_viewer.star', 'Star')}
@@ -304,7 +306,7 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
       )}
 
       {!compact && (
-        <Pressable onPress={() => setShowDetails((v) => !v)} style={styles.detailsToggle} hitSlop={6}>
+        <Pressable onPress={() => setShowDetails((v) => !v)} style={styles.detailsToggle} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           {showDetails ? <ChevronUp size={14} color={c.primary} /> : <ChevronDown size={14} color={c.primary} />}
           <Text style={styles.detailsToggleText}>
             {showDetails ? t('email_viewer.hide_details', 'Hide details') : t('email_viewer.show_details', 'Show details')}
@@ -352,7 +354,9 @@ export function MessageHeader({ email, identities, headerInfo, onToggleStar, onA
               />
               <DetailRow
                 label={t('email_viewer.details.ai_verdict', 'AI verdict')}
-                value={info.spamLLM ? `${info.spamLLM.verdict} - ${info.spamLLM.explanation}` : undefined}
+                value={info.spamLLM
+                  ? (info.spamLLM.explanation ? `${info.spamLLM.verdict} - ${info.spamLLM.explanation}` : info.spamLLM.verdict)
+                  : undefined}
                 styles={styles}
               />
             </>

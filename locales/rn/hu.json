@@ -572,7 +572,12 @@
       "title": "Alkalmazáscsomag egy levélből",
       "message": "A(z) „{name}” egy Android-alkalmazáscsomag. Egy levélből telepített alkalmazás átveheti az irányítást az eszköz felett. Csak akkor folytasd, ha vártad ezt a fájlt.",
       "continue": "Folytatás"
-    }
+    },
+    "link_actions": {
+      "share": "Hivatkozás megosztása",
+      "copy_text": "Szöveg másolása"
+    },
+    "print_failed": "Az üzenetet nem sikerült kinyomtatni."
   },
   "files": {
     "delete_cascade_hint": "A mappák a teljes tartalmukkal együtt törlődnek. Ez nem vonható vissza.",
@@ -781,7 +786,10 @@
       "server_cert_active": "Bejelentkezés a(z) „{alias}” klienstanúsítvánnyal. Koppints, ha másikat választanál.",
       "server_cert_clear": "Bejelentkezés tanúsítvány nélkül",
       "server_cert_failed": "Nem sikerült tanúsítványt választani",
-      "server_cert_hint": "A szervered klienstanúsítványt kér? Válassz egyet az eszközre telepítettek közül."
+      "server_cert_hint": "A szervered klienstanúsítványt kér? Válassz egyet az eszközre telepítettek közül.",
+      "client_id_label": "OAuth-kliensazonosító",
+      "client_id_show": "Adott OAuth-kliensazonosító használata",
+      "client_id_hint": "Csak akkor, ha a rendszergazda adott egyet. Hagyja üresen, és a Bulwark kiválasztja."
     }
   },
   "offline": {
@@ -1239,7 +1247,10 @@
       },
       "calendar": {
         "invitation_parsing": "E-mail meghívók feldolgozása",
-        "invitation_parsing_desc": "Naptármeghívók észlelése az e-mail csatolmányokban és naptár műveletek megjelenítése"
+        "invitation_parsing_desc": "Naptármeghívók észlelése az e-mail csatolmányokban és naptár műveletek megjelenítése",
+        "exact_alarms": "Pontos emlékeztetők",
+        "exact_alarms_allow": "Engedélyezés",
+        "exact_alarms_desc": "Az Android néhány perccel később is kézbesítheti az emlékeztetőket. Engedélyezze az „Ébresztések és emlékeztetők” lehetőséget ennek az alkalmazásnak, hogy időben megérkezzenek."
       }
     },
     "offline": {
@@ -1371,12 +1382,7 @@
         "disable_hint_code": "A kétfaktoros hitelesítés kikapcsolásához add meg a jelszavad és egy kódot a hitelesítő alkalmazásodból."
       },
       "restricted": "A szervered csak a rendszergazda által jóváhagyott alkalmazásoknak engedi módosítani a jelszót, a kétfaktoros bejelentkezést, az alkalmazásjelszavakat és az API-kulcsokat. A Bulwark e jóváhagyás nélkül jelentkezett be, ezért a levelek, névjegyek, naptárak és fájlok működnek, ezek a beállítások azonban nem. Módosítsd őket a szervered webes felületén vagy a Bulwark webmailben.",
-      "restricted_sign_in_again": "A Bulwark azelőtt jelentkezett be, hogy a szervered engedte volna az alkalmazásoknak ezeknek a beállításoknak a kezelését. Jelentkezz be újra, hogy itt kezelhesd a jelszót, a kétfaktoros bejelentkezést, az alkalmazásjelszavakat és az API-kulcsokat.",
-      "screen_privacy": {
-        "block_screenshots": "Képernyőképek tiltása",
-        "block_screenshots_description": "Megakadályozza a képernyőképeket és képernyőfelvételeket az alkalmazásról, és elrejti a tartalmát a legutóbbi alkalmazások nézetben.",
-        "title": "Képernyővédelem"
-      }
+      "restricted_sign_in_again": "A Bulwark azelőtt jelentkezett be, hogy a szervered engedte volna az alkalmazásoknak ezeknek a beállításoknak a kezelését. Jelentkezz be újra, hogy itt kezelhesd a jelszót, a kétfaktoros bejelentkezést, az alkalmazásjelszavakat és az API-kulcsokat."
     },
     "sidebar_apps": {
       "add": "Alkalmazás hozzáadása",

@@ -532,7 +532,7 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   if (!settings.hydrated) await settings.hydrate();
   const keywordsState = useKeywordsStore.getState();
   if (!keywordsState.hydrated) await keywordsState.hydrate();
-  const { theme, timeFormat, calendarFirstDayOfWeek } = useSettingsStore.getState();
+  const { theme, timeFormat, calendarFirstDayOfWeek, widgetOpacity, widgetOpacities } = useSettingsStore.getState();
 
   // With no UI in this runtime (a widget or push task started it), sign the
   // app's client in to the active account, so calendar and tasks load as
@@ -547,6 +547,8 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
     generatedAt: now,
     signedIn: true,
     theme,
+    widgetOpacity,
+    widgetOpacities,
     locale: await notificationLocale(),
     hour12: timeFormat === '12h',
     weekStart: calendarFirstDayOfWeek === 0 ? 0 : 1,

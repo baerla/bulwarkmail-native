@@ -236,6 +236,7 @@ class FakeStyle {
   setProperty(name: string, value: string, priority = '') { this.props.set(name, { value, priority }); }
   getPropertyValue(name: string) { return this.props.get(name)?.value ?? ''; }
   getPropertyPriority(name: string) { return this.props.get(name)?.priority ?? ''; }
+  removeProperty(name: string) { this.props.delete(name); }
 }
 
 class FakeElement {
@@ -249,6 +250,7 @@ class FakeElement {
     add: (name: string) => { this.classes.add(name); },
   };
   isConnected = true;
+  ownerDocument: unknown = null;
   constructor(public tagName: string, public css: Css = {}, public id = '') {}
 
   contains(other: FakeElement | null): boolean {
@@ -342,6 +344,7 @@ function makeDoc(content: FakeElement[], opts: { htmlBg?: string; bodyBg?: strin
       : { complete: true, naturalWidth: 4, naturalHeight: 4, src: '' },
     byId: (id: string) => html.descendants().find((e) => e.id === id)!,
   };
+  for (const node of [html, ...html.descendants()]) node.ownerDocument = doc;
   return doc;
 }
 
@@ -569,6 +572,31 @@ describe('the mail canvas in every dark theme', () => {
       expect(apca(text, canvas)).toBeGreaterThanOrEqual(60);
       expect(DM.contrastRatio(text, canvas)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it.each(themes)('%s: text that only inherits the body colour reads, as do the greys and links beside it (#189)', (_name, background) => {
+    // The shape of the notification mails in native#189: paragraphs, a list,
+    // emphasis and <sub> with no colour of their own, a footer in #666 and
+    // links in the base link colour.
+    const canvas = emailDarkCanvas(background);
+    const doc = makeDoc([
+      el('DIV', {}, 'head', el('STRONG', {}, 'author'), el('A', { color: hex('#1a73e8') }, 'ref')),
+      el('H2', {}, 'title'),
+      el('P', {}, 'summary'),
+      el('UL', {}, '', el('LI', {}, 'item')),
+      el('P', {}, 'note', el('EM', {}, 'em')),
+      el('P', {}, 'meta', el('SUB', {}, 'sub', el('A', { color: hex('#1a73e8') }, 'commit'))),
+      el('P', { color: hex('#666666') }, 'footer', el('A', { color: hex('#1a73e8') }, 'footer-link')),
+    ]);
+    new Function('document', 'window', buildEmailDarkModeScript({ canvas }))(doc, {});
+    expect(doc.documentElement.classList.contains(DARK_PENDING_CLASS)).toBe(false);
+    for (const id of ['head', 'author', 'ref', 'title', 'summary', 'item', 'note', 'em', 'meta', 'sub', 'commit', 'footer', 'footer-link']) {
+      const shown = c(computed(doc.byId(id)).color);
+      expect(DM.contrastRatio(shown, canvas), id).toBeGreaterThanOrEqual(4.5);
+    }
+    // The body's own colour is written, so text the pass never visits
+    // (added after it ran) inherits a readable one too.
+    expect(DM.contrastRatio(writtenColor(doc.body), canvas)).toBeGreaterThanOrEqual(7);
   });
 
   it("is fed from the active theme's dark palette by the body view, which paints it behind the mail", () => {

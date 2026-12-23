@@ -576,7 +576,12 @@
       "title": "App-pakket uit een e-mail",
       "message": "'{name}' is een Android-app-pakket. Een app die vanuit een e-mail wordt geïnstalleerd, kan dit apparaat overnemen. Ga alleen door als je dit bestand verwachtte.",
       "continue": "Doorgaan"
-    }
+    },
+    "link_actions": {
+      "share": "Link delen",
+      "copy_text": "Tekst kopiëren"
+    },
+    "print_failed": "Dit bericht kon niet worden afgedrukt."
   },
   "files": {
     "delete_cascade_hint": "Mappen worden samen met alles erin verwijderd. Dit kan niet ongedaan worden gemaakt.",
@@ -785,7 +790,10 @@
       "server_cert_active": "Inloggen met het clientcertificaat \"{alias}\". Tik om een ander te kiezen.",
       "server_cert_clear": "Inloggen zonder het certificaat",
       "server_cert_failed": "Kan geen certificaat kiezen",
-      "server_cert_hint": "Vraagt je server om een clientcertificaat? Kies er een dat op dit apparaat is geïnstalleerd."
+      "server_cert_hint": "Vraagt je server om een clientcertificaat? Kies er een dat op dit apparaat is geïnstalleerd.",
+      "client_id_label": "OAuth-client-ID",
+      "client_id_show": "Een specifieke OAuth-client-ID gebruiken",
+      "client_id_hint": "Alleen als je beheerder je er een heeft gegeven. Laat het leeg en Bulwark kiest er een voor je."
     }
   },
   "offline": {
@@ -1243,7 +1251,10 @@
       },
       "calendar": {
         "invitation_parsing": "E-mailuitnodigingen herkennen",
-        "invitation_parsing_desc": "Agenda-uitnodigingen in e-mailbijlagen detecteren en agendaacties tonen"
+        "invitation_parsing_desc": "Agenda-uitnodigingen in e-mailbijlagen detecteren en agendaacties tonen",
+        "exact_alarms": "Herinneringen op tijd",
+        "exact_alarms_allow": "Toestaan",
+        "exact_alarms_desc": "Android kan herinneringen een paar minuten te laat tonen. Sta \"Wekkers en herinneringen\" toe voor deze app zodat ze op tijd komen."
       }
     },
     "offline": {
@@ -1376,12 +1387,7 @@
         "disable_hint_code": "Voer je wachtwoord en een code uit je authenticator-app in om tweefactorauthenticatie uit te schakelen."
       },
       "restricted": "Je server laat alleen apps die de beheerder heeft goedgekeurd het wachtwoord, tweefactorauthenticatie, app-wachtwoorden en API-sleutels wijzigen. Bulwark is zonder die goedkeuring ingelogd, dus e-mail, contacten, agenda's en bestanden werken, maar deze instellingen niet. Wijzig ze in de webinterface van je server of in de Bulwark-webmail.",
-      "restricted_sign_in_again": "Bulwark logde in voordat je server apps deze instellingen liet beheren. Log opnieuw in om hier het wachtwoord, tweefactorauthenticatie, app-wachtwoorden en API-sleutels te beheren.",
-      "screen_privacy": {
-        "block_screenshots": "Schermafbeeldingen blokkeren",
-        "block_screenshots_description": "Voorkomt schermafbeeldingen en schermopnamen van de app en verbergt de inhoud in het overzicht van recente apps.",
-        "title": "Schermprivacy"
-      }
+      "restricted_sign_in_again": "Bulwark logde in voordat je server apps deze instellingen liet beheren. Log opnieuw in om hier het wachtwoord, tweefactorauthenticatie, app-wachtwoorden en API-sleutels te beheren."
     },
     "sidebar_apps": {
       "add": "App toevoegen",

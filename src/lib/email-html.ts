@@ -1,12 +1,14 @@
 // Safe HTML shaping for email bodies rendered inside a sandboxed WebView.
 //
 // Layered defenses (in order of importance):
-//   1. The WebView runs the content with `originWhitelist={['about:blank']}`
-//      and a strict Content-Security-Policy meta (default-src 'none'), so
-//      external resources are blocked by the engine itself unless the policy
-//      allows them. This is the primary boundary.
-//   2. `onShouldStartLoadWithRequest` refuses any navigation except the
-//      initial about:blank doc - links are opened in the OS browser / composer.
+//   1. The WebView runs the content with a strict Content-Security-Policy
+//      meta (default-src 'none'), so external resources are blocked by the
+//      engine itself unless the policy allows them. This is the primary
+//      boundary.
+//   2. `onShouldStartLoadWithRequest` sees every navigation
+//      (`WEBVIEW_ORIGIN_WHITELIST` in lib/webview-navigation) and refuses all
+//      but the initial about:blank doc - links are opened in the OS browser /
+//      composer only through its checks.
 //   3. This module pre-strips known-dangerous tags and on* attributes so the
 //      rendered DOM is also clean. Regex stripping is imperfect; it is here
 //      as belt-and-suspenders, not the primary defense. The attribute pass
@@ -25,6 +27,7 @@ import { DARK_PENDING_CLASS, emailColorScheme, emailDarkCanvas, emailDarkModeCss
 import { mailFontStack, readingFontFaceCss, type AppFont } from '../theme/reading-fonts';
 import { decodeCharacterReferences } from './structured-mail/html-parser';
 import { MEASURE_RELEASED_ATTR, READING_MEASURE, type ReadingColumn } from './mail-reading';
+import { splitTextLinks } from './linkify-text';
 
 const FORBIDDEN_TAGS = [
   'script', 'iframe', 'object', 'embed', 'form',
@@ -323,8 +326,10 @@ function mapTags(
 
 const FORBIDDEN_TAG_SET = new Set(FORBIDDEN_TAGS);
 // `on*` handlers, and the rarer `formmethod`, `srcdoc`, `ping` families that
-// have a side-channel.
-const DANGEROUS_ATTR = /^(?:on|srcdoc$|ping$|formmethod$|formenctype$|formtarget$|form$)/;
+// have a side-channel. `contenteditable` (left in by newsletter editors such
+// as Sendy's) makes the body editable: a tap then places a caret instead of
+// following a link. The webmail's DOMPurify drops it as well.
+const DANGEROUS_ATTR = /^(?:on|srcdoc$|ping$|formmethod$|formenctype$|formtarget$|form$|contenteditable$)/;
 const URI_ATTRS = new Set(['href', 'src', 'action', 'xlink:href', 'formaction', 'poster', 'background']);
 
 /** Drop forbidden tags and dangerous attributes, neutralise unsafe URIs. */
@@ -406,6 +411,12 @@ function safeUri(raw: string): string {
     }
     return '#blocked';
   }
+  // A colon before the first `/`, `?` or `#` is still a scheme to the
+  // browser, which decodes every named character reference (`&period;`,
+  // `&plus;`, `&fjlig;`, ...) while the decoder above knows only a few: a
+  // scheme spelled with one of those reaches here undecoded. A relative URL
+  // can't start that way, so anything that does is refused.
+  if (/^[^/?#]*:/.test(trimmed)) return '#blocked';
   // No scheme: relative URL, fragment, or plain text. Safe to keep as-is.
   return raw;
 }
@@ -430,12 +441,15 @@ function safeSrcset(value: string): string {
   return kept.join(', ');
 }
 
+// URLs are found in the text as written, then escaped: found in the escaped
+// text, `<https://…>` kept its `&gt;` and a trailing `)` went along too.
 export function plainTextToSafeHtml(text: string): string {
-  const escaped = escapeHtml(text);
-  return escaped.replace(
-    /(https?:\/\/[^\s<>"']+)/g,
-    (url) => `<a href="${url}" rel="noopener noreferrer">${url}</a>`,
-  );
+  return splitTextLinks(text)
+    .map((seg) => {
+      const shown = escapeHtml(seg.text);
+      return seg.url ? `<a href="${escapeHtml(seg.url)}" rel="noopener noreferrer">${shown}</a>` : shown;
+    })
+    .join('');
 }
 
 // ─── External-resource detection / blocking ──────────────────────────────

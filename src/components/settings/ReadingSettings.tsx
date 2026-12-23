@@ -19,6 +19,7 @@ import { archiveEmails, queryEmails, getEmails } from '../../api/email';
 import { ownMailboxes } from '../../lib/mailbox-tree';
 import { useLocaleStore } from '../../stores/locale-store';
 import { usePolicyFeature, useSettingHidden, useSettingLocked } from '../../stores/policy-store';
+import { MESSAGE_ZOOM_LEVELS, type MessageZoom } from '../../lib/mail-reading';
 
 export function ReadingSettings() {
   const c = useColors();
@@ -33,6 +34,7 @@ export function ReadingSettings() {
   // action off (webmail message-list-settings.tsx).
   const archiveEnabled = usePolicyFeature('archiveActionEnabled');
   const markAsReadDelay = useSettingsStore((s) => s.markAsReadDelay);
+  const markReadOnReply = useSettingsStore((s) => s.markReadOnReply);
   const deleteAction = useSettingsStore((s) => s.deleteAction);
   const permanentlyDeleteJunk = useSettingsStore((s) => s.permanentlyDeleteJunk);
   const showPreview = useSettingsStore((s) => s.showPreview);
@@ -52,6 +54,7 @@ export function ReadingSettings() {
   const hideInlineImageAttachments = useSettingsStore((s) => s.hideInlineImageAttachments);
   const plainTextFont = useSettingsStore((s) => s.plainTextFont);
   const messageSpacing = useSettingsStore((s) => s.messageSpacing);
+  const messageZoom = useSettingsStore((s) => s.messageZoom);
   const readReceiptResponse = useSettingsStore((s) => s.readReceiptResponse);
   // Settings the organisation pins or hides (webmail reading-settings.tsx,
   // message-list-settings.tsx, layout-settings.tsx).
@@ -152,6 +155,13 @@ export function ReadingSettings() {
           />
         </SettingItem>
       )}
+
+      <SettingItem
+        label={t('settings.email_behavior.mark_read_on_reply.label', 'Mark as read after replying or forwarding')}
+        description={t('settings.email_behavior.mark_read_on_reply.description', 'A message you reply to or forward is marked as read, also when messages are never marked as read on opening.')}
+      >
+        <ToggleSwitch checked={markReadOnReply} onChange={(v) => update('markReadOnReply', v)} />
+      </SettingItem>
 
       {!deleteActionHidden && (
         <View style={styles.group}>
@@ -381,6 +391,22 @@ export function ReadingSettings() {
           />
         </SettingItem>
       )}
+
+      <SettingItem
+        label={t('settings.email_behavior.message_zoom.label', 'Message zoom')}
+        description={t('settings.email_behavior.message_zoom.description', 'Default zoom for message content on this device.')}
+      >
+        <Select
+          value={String(messageZoom)}
+          onChange={(v) => update('messageZoom', Number(v) as MessageZoom)}
+          options={MESSAGE_ZOOM_LEVELS.map((level) => ({
+            value: String(level),
+            label: level === 100
+              ? t('settings.email_behavior.message_zoom.default', '100% (Default)')
+              : `${level}%`,
+          }))}
+        />
+      </SettingItem>
 
       <SettingItem label={t('settings.email_behavior.read_receipt_response.label', "Respond to read-receipt requests")} description={t('settings.email_behavior.read_receipt_response.description', "What to do when an incoming message asks for a read receipt.")}>
         <Select

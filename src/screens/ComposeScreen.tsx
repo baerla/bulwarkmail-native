@@ -22,7 +22,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Clipboard from 'expo-clipboard';
 import { spacing, radius, typography, componentSizes, type ThemePalette } from '../theme/tokens';
-import { useColors } from '../theme/colors';
+import { useColors, tintWithAlpha } from '../theme/colors';
 import { Button, IdentitySheet } from '../components';
 import { TemplateSheet } from '../components/TemplateSheet';
 import RichTextEditor, {
@@ -42,6 +42,7 @@ import { usePolicyFeature, usePolicyStore } from '../stores/policy-store';
 import { remoteContentBlockedByOrg, useRemoteContentBlockedByOrg } from '../lib/remote-content-lock';
 import { classifyOutgoing, draftLabelProperty, labelMissing, resolveLabel } from '../lib/classification-labels';
 import { labelOriginalOf, labelsPolicyFor, reopenedLabelChoice } from '../lib/outgoing/classification';
+import { checkProtection } from '../lib/outgoing/data-protection';
 import { recipientsToConfirm } from '../lib/outgoing/external-recipients';
 import { effectiveSignatureIdentity, finalizeOrgOutgoing, orgSignatureSetup, htmlCarriesDisclaimer, textCarriesDisclaimer } from '../lib/org-signature';
 import { policyForSender } from '../lib/sender-policy';
@@ -53,13 +54,15 @@ import { useSendUndoStore } from '../stores/send-undo-store';
 import { toast } from '../stores/toast-store';
 import { useTemplatesStore, type EmailTemplate } from '../stores/templates-store';
 import { getIdentities } from '../api/identity';
-import { loadComposerIdentities, readCachedIdentities } from '../lib/identity-cache';
+import { freshCachedIdentities, loadComposerIdentities, readCachedIdentities } from '../lib/identity-cache';
 import { defaultSenderIdentity, sortIdentities } from '../lib/identity-order';
 import {
   sendEmail, saveDraftVersion, getFullEmail, patchKeywordsForEmails, SendUnconfirmedError,
   type OutgoingAttachment, type OutgoingEmail,
 } from '../api/email';
 import { draftContextFromEmail } from '../lib/draft-context';
+import { replyKeywordPatch } from '../lib/reply-mark-read';
+import { markAnsweredByInReplyTo, markEarlierUnreadInThread } from '../lib/mark-answered-in-reply-to';
 import { showDraftSavedNotice } from '../lib/compose-draft-close-notice';
 import { jmapClient, RequestTimeoutError, ScheduleTooLateError } from '../api/jmap-client';
 import { pruneEmailSubmissions } from '../api/submissions';
@@ -453,6 +456,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const autoSelectReplyIdentity = useSettingsStore((s) => s.autoSelectReplyIdentity);
   const replyIdentityMatch = useSettingsStore((s) => s.replyIdentityMatch);
   const customFromEnabled = usePolicyFeature('customFromEnabled');
+  const subAddressingEnabled = usePolicyFeature('subAddressingEnabled');
   // No third-party traffic (webmail #903), or External content locked to
   // "block": a quoted original's remote images stay blocked, trusted or not.
   const remoteBlockedByOrg = useRemoteContentBlockedByOrg();
@@ -469,6 +473,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const signatureNewMailEnabled = useSettingsStore((s) => s.signatureNewMailEnabled);
   const signatureReplyForwardEnabled = useSettingsStore((s) => s.signatureReplyForwardEnabled);
   const requestReadReceiptDefault = useSettingsStore((s) => s.requestReadReceiptDefault);
+  const requestDsnDefault = useSettingsStore((s) => s.requestDsnDefault);
   const emptySubjectWarningEnabled = useSettingsStore((s) => s.emptySubjectWarningEnabled);
   const placeholderWarningEnabled = useSettingsStore((s) => s.placeholderWarningEnabled);
   const autoSaveDraftInterval = useSettingsStore((s) => s.autoSaveDraftInterval);
@@ -496,6 +501,16 @@ export default function ComposeScreen({ route, navigation }: Props) {
     return Array.from(out);
   }, [identities]);
 
+  // For a message in a shared/delegated mailbox, scope self-sent checks to
+  // that mailbox's address rather than every identity across accounts (#2194).
+  const selfSentEmails = React.useMemo(() => {
+    const sharedId = replyTo?.jmapAccountId;
+    if (!sharedId || sharedId === jmapClient.accountId) return ownEmails;
+    const sharedName = jmapClient.currentSession?.accounts?.[sharedId]?.name?.trim();
+    if (!sharedName || !sharedName.includes('@')) return ownEmails;
+    return [sharedName];
+  }, [replyTo?.jmapAccountId, ownEmails]);
+
   const replySource = React.useMemo<ReplySource | undefined>(
     () => (replyTo
       ? {
@@ -513,7 +528,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     if (!replyTo) return toRecipientList(prefillTo);
     if (mode === 'forward') return [];
     return toRecipientList(
-      buildReplyRecipients(replySource, mode === 'replyAll' ? 'replyAll' : 'reply', ownEmails).to,
+      buildReplyRecipients(replySource, mode === 'replyAll' ? 'replyAll' : 'reply', ownEmails, selfSentEmails).to,
     );
     // Seeds state once; identity-based refinement happens in the effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -523,7 +538,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     if (draft) return toRecipientList(draft.cc);
     if (!replyTo) return toRecipientList(prefillCc);
     if (mode !== 'replyAll') return [];
-    return toRecipientList(buildReplyRecipients(replySource, 'replyAll', ownEmails).cc);
+    return toRecipientList(buildReplyRecipients(replySource, 'replyAll', ownEmails, selfSentEmails).cc);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyTo, draft, mode, prefillCc]);
 
@@ -672,11 +687,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const [requestReadReceipt, setRequestReadReceipt] = React.useState(requestReadReceiptDefault);
   // Per-message submission options and priority (webmail composer options
   // menu): DSN and REQUIRETLS ride on the envelope, priority on the headers.
-  const [requestDsn, setRequestDsn] = React.useState(false);
+  const [requestDsn, setRequestDsn] = React.useState(requestDsnDefault);
   const [requireTls, setRequireTls] = React.useState(false);
   const initialPriority: MessagePriority = draft?.priority ?? 'normal';
   const [priority, setPriority] = React.useState<MessagePriority>(initialPriority);
   const [optionsSheetOpen, setOptionsSheetOpen] = React.useState(false);
+  const [formatBarOpen, setFormatBarOpen] = React.useState(false);
   // Tags (webmail composer Tags menu, #1610): a draft keeps its own, a reply
   // or forward starts with the original's; the draft and the sent copy carry
   // them. A group account's message offers the group's shared tags.
@@ -868,6 +884,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
     // The login's own identity first (lib/identity-order), as in the
     // settings store: Stalwart 1.x lists a group's identity ahead of it.
     const username = jmapClient.username || useAccountStore.getState().getActiveAccount()?.username || '';
+    const recent = freshCachedIdentities(login);
+    if (recent) {
+      setIdentities(sortIdentities(recent, username));
+      setIdentityError(null);
+      setIdentitiesFresh(true);
+      return;
+    }
     void (async () => {
       if (!online) {
         const cached = sortIdentities(await readCachedIdentities(login), username);
@@ -881,6 +904,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       if (result.identities.length > 0 || result.fresh) {
         setIdentities(sortIdentities(result.identities, username));
         setIdentityError(null);
+        if (result.fresh) useSettingsStore.getState().setFreshIdentities(result.identities, login);
       } else if (result.error) {
         setIdentityError(result.error);
       }
@@ -904,6 +928,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       replySource,
       mode === 'replyAll' ? 'replyAll' : 'reply',
       ownEmails,
+      selfSentEmails,
     );
     const nextTo = toRecipientList(to);
     const nextCc = toRecipientList(cc);
@@ -1068,11 +1093,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const primaryIdentity = React.useMemo(() => {
     if (identities.length === 0) return null;
     const activeEmail = useAccountStore.getState().getActiveAccount()?.email || jmapClient.username;
-    const defaultIdentity = identities.find(
-      (i) => i.email.toLowerCase() === activeEmail?.toLowerCase()
-    ) ?? identities[0];
+    const connectedAccountId = jmapClient.connectedAccountId;
+    const preferredId = connectedAccountId ? preferredIdentityIds[connectedAccountId] : undefined;
+    const defaultIdentity = defaultSenderIdentity(identities, activeEmail, preferredId)!;
     return identities.find((i) => i.id === selectedIdentityId) ?? defaultIdentity;
-  }, [identities, selectedIdentityId]);
+  }, [identities, selectedIdentityId, preferredIdentityIds]);
 
   // Classification label (webmail use-composer-classification.ts): the
   // labels of the identity the message goes out from; the user's pick, else
@@ -1351,6 +1376,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const sendingRef = React.useRef(false);
   // The login this message was started in (see lib/draft-login).
   const ownerLoginRef = React.useRef(useAccountStore.getState().activeAccountId);
+  const discardedRef = React.useRef(false);
+  const hasMultipleAccounts = useAccountStore((s) => s.accounts.length > 1);
   const loginMoved = () => loginMovedFrom(ownerLoginRef.current);
   /** The address of the login this message was started in, for the "switch back" alerts. */
   const ownerAccountLabel = () => {
@@ -1440,16 +1467,33 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // it off nothing is inserted or swapped, and what the body already carries
   // stays.
   const autoSignatureEnabled = mode === 'compose' ? signatureNewMailEnabled : signatureReplyForwardEnabled;
+  const signatureKey = signatureIdentity
+    ? `${signatureIdentity.id}\0${signatureIdentity.htmlSignature ?? ''}\0${signatureIdentity.textSignature ?? ''}`
+    : '';
+  const prevSignatureKeyRef = React.useRef('');
+  const plainSignatureAtEndRef = React.useRef<boolean | undefined>(draft?.signatureAtEnd);
   const signatureEmbeddedRef = React.useRef(false);
   const prevSignatureIdentityRef = React.useRef<Identity | null>(null);
   React.useEffect(() => {
     if (!primaryIdentity || !autoSignatureEnabled) return;
+    if (!selectedIdentityId) return;
     if (!signatureEmbeddedRef.current) {
       signatureEmbeddedRef.current = true;
       prevSignatureIdentityRef.current = signatureIdentity;
-      if (draft || !signatureIdentity) return;
+      prevSignatureKeyRef.current = signatureKey;
+      if (draft) {
+        // A plain-text draft saved with X-Bulwark-Signature: none keeps its
+        // ending untouched so a matching forwarded/quoted closing is not
+        // mistaken for a signature; if absent, leave reopened draft as saved.
+        return;
+      }
+      if (!signatureIdentity) {
+        if (plainTextMode) plainSignatureAtEndRef.current = false;
+        return;
+      }
       if (plainTextMode) {
         const next = placeSignaturePlain(latestRef.current.plainBody, signatureIdentity);
+        plainSignatureAtEndRef.current = !isReplyLike || signaturePosition !== 'above_quote';
         setPlainBody(next);
         baselineRef.current = snapshotOf({
           to: initialTo, cc: initialCc, bcc: initialBcc, subject: initialSubject, body: next, attachments: initialAttachments,
@@ -1487,16 +1531,30 @@ export default function ComposeScreen({ route, navigation }: Props) {
       }
       return;
     }
-    // Identity switch: swap the signature block, leaving the text alone.
+    // Identity switch or fresh server signature for the same identity: swap
+    // the signature block, leaving the text alone. A reopened draft keeps its
+    // saved body unless the user switches to another identity.
     const prev = prevSignatureIdentityRef.current;
-    if (prev?.id === signatureIdentity?.id) return;
+    if (prevSignatureKeyRef.current === signatureKey) return;
+    if (draft && prev?.id === signatureIdentity?.id) {
+      prevSignatureIdentityRef.current = signatureIdentity;
+      prevSignatureKeyRef.current = signatureKey;
+      return;
+    }
     prevSignatureIdentityRef.current = signatureIdentity;
+    prevSignatureKeyRef.current = signatureKey;
     if (plainTextMode) {
+      const priorAtEnd = plainSignatureAtEndRef.current;
+      plainSignatureAtEndRef.current = signatureIdentity
+        ? (!isReplyLike || signaturePosition !== 'above_quote')
+        : false;
       setPlainBody((body) => {
         let stripped = body;
-        if (prev && plainTextBodyHasSignature(body, prev)) {
+        // Only strip a trailing match when the draft didn't explicitly mark
+        // its end as non-signature (`X-Bulwark-Signature: none`).
+        if (priorAtEnd !== false && prev && plainTextBodyHasSignature(body, prev)) {
           stripped = plainTextBodyWithoutSignature(body, prev);
-        } else if (prev) {
+        } else if (priorAtEnd !== false && prev) {
           const old = getPlainTextSignature(prev);
           const marker = `${wantsSignatureSeparator(signatureSeparatorEnabled, prev) ? '\n\n-- \n' : '\n\n'}${old}`;
           if (old && body.includes(marker)) stripped = body.replace(marker, '');
@@ -1522,15 +1580,20 @@ export default function ComposeScreen({ route, navigation }: Props) {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [primaryIdentity?.id, signatureIdentity?.id]);
+  }, [primaryIdentity?.id, selectedIdentityId, signatureKey]);
 
   // ── Outgoing message assembly ─────────────────────────────────────────
 
   // Without the organisation's custom From, an override set earlier no longer applies.
   const senderAddress = React.useCallback(
     (identity: Identity): { from: EmailAddress; envelopeMailFrom?: string } =>
-      composeSenderAddress(identity, { fromOverride, customFromEnabled, subAddressTag, subAddressDelimiter }),
-    [fromOverride, customFromEnabled, subAddressTag, subAddressDelimiter],
+      composeSenderAddress(identity, {
+        fromOverride,
+        customFromEnabled,
+        subAddressTag: subAddressingEnabled ? subAddressTag : '',
+        subAddressDelimiter,
+      }),
+    [fromOverride, customFromEnabled, subAddressingEnabled, subAddressTag, subAddressDelimiter],
   );
   const shownFromOverride = activeFromOverride(fromOverride, customFromEnabled);
 
@@ -1632,8 +1695,16 @@ export default function ComposeScreen({ route, navigation }: Props) {
       envelopeMailFrom,
       labelHeaders,
       labelHeaderLines: labelled.headerLines,
+      ...(opts.forDraft && plainTextMode
+        ? {
+            signatureAtEnd:
+              plainSignatureAtEndRef.current !== undefined
+                ? plainSignatureAtEndRef.current
+                : (signatureIdentity ? plainTextBodyHasSignature(plainBody, signatureIdentity) : false),
+          }
+        : {}),
     };
-  }, [senderAddress, plainTextMode, plainBody, attachments, replyTo, draft, mode, finalTo, finalCc, finalBcc, subject, requestReadReceipt, priority, tagTokens, signatureSeparatorEnabled, t, labelsPolicy, sendLabel, draftLabelChoice]);
+  }, [senderAddress, plainTextMode, plainBody, attachments, replyTo, draft, mode, finalTo, finalCc, finalBcc, subject, requestReadReceipt, priority, tagTokens, signatureSeparatorEnabled, t, labelsPolicy, sendLabel, draftLabelChoice, signatureIdentity]);
 
   // Which of OpenPGP / S/MIME the From address has a key for, and who of the
   // recipients has none (read while the options sheet is open).
@@ -1931,6 +2002,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   };
 
   const discardAndClose = (proceed: () => void) => {
+    discardedRef.current = true;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -2611,8 +2683,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const [overrideName, setOverrideName] = React.useState('');
   const [overrideEmail, setOverrideEmail] = React.useState('');
   const openFromOptions = () => {
-    setTagDraft(subAddressTag);
-    setOverrideEnabled(!!shownFromOverride);
+    if (!subAddressingEnabled && !customFromEnabled) return;
+    setTagDraft(subAddressingEnabled ? subAddressTag : '');
+    setOverrideEnabled(customFromEnabled && !!shownFromOverride);
     setOverrideName(shownFromOverride?.name ?? primaryIdentity?.name ?? '');
     setOverrideEmail(shownFromOverride?.email ?? primaryIdentity?.email ?? '');
     setFromOptionsOpen(true);
@@ -2637,8 +2710,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
       setSubAddressTag('');
     } else {
       setFromOverride(null);
-      if (tagDraft && tagError) return;
-      setSubAddressTag(tagDraft.trim());
+      if (!subAddressingEnabled) {
+        setSubAddressTag('');
+      } else {
+        if (tagDraft && tagError) return;
+        setSubAddressTag(tagDraft.trim());
+      }
     }
     setFromOptionsOpen(false);
   };
@@ -2895,8 +2972,42 @@ export default function ComposeScreen({ route, navigation }: Props) {
       return;
     }
 
+    if (sendLabel?.requireEncryption && !secureEncrypt) {
+      toast.error(t('classification.encryption_required', 'This label requires encryption. Enable S/MIME or OpenPGP encryption in the composer.'));
+      setOptionsSheetOpen(true);
+      return;
+    }
+
     if (!(await passesSendWarnings(plainTextMode ? plainBody : liveBodyHtml, !!scheduledAt))) return;
-    if (!(await passesSendConfirmation())) return;
+    const protectionOk = await checkProtection({
+      senderEmail: primaryIdentity?.email,
+      label: sendLabel?.id,
+      recipients: [
+        ...expandRecipients(finalTo).map((r) => r.email),
+        ...expandRecipients(finalCc).map((r) => r.email),
+        ...expandRecipients(finalBcc).map((r) => r.email),
+      ],
+      subject,
+      text: plainTextMode ? plainBody : htmlToPlainText(liveBodyHtml),
+      files: attachments.map((a) => ({ name: a.name, size: a.size })),
+    }, {
+      block: (message) => toast.error(message),
+      inform: (message) => toast.info(message),
+      confirm: (message) => new Promise<boolean>((resolve) => {
+        Alert.alert(
+          t('email_composer.send_confirm.title', 'Send this message?'),
+          message,
+          [
+            { text: t('email_composer.cancel', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+            { text: t('email_composer.send', 'Send'), onPress: () => resolve(true) },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) },
+        );
+      }),
+    });
+    if (!protectionOk || discardedRef.current) return;
+    if (refuseSendAfterSwitch()) return;
+    if (!(await passesSendConfirmation()) || discardedRef.current) return;
 
     // Autosave must not race the send: cancel a scheduled save and let an
     // in-flight one finish so its version can be destroyed after the send.
@@ -2908,8 +3019,17 @@ export default function ComposeScreen({ route, navigation }: Props) {
       try { await inflightSaveRef.current; } catch { /* stale version stays; cleaned up below */ }
     }
     // The confirmations above wait for the user, long enough for a
-    // notification tap to switch logins.
-    if (refuseSendAfterSwitch()) return;
+    // notification tap to switch logins or a discard to close the composer.
+    if (discardedRef.current || refuseSendAfterSwitch()) return;
+    // Re-read the body after async waits so edits made meanwhile go out.
+    if (!plainTextMode) {
+      try {
+        liveBodyHtml = (await editorRef.current?.getHtml()) ?? latestRef.current.bodyHtml;
+      } catch {
+        liveBodyHtml = latestRef.current.bodyHtml;
+      }
+      if (discardedRef.current) return;
+    }
 
     // Offline, or the connection fails on the way: the message waits in the
     // Outbox and goes out once the app is back online (parity 04/09/10
@@ -2931,6 +3051,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         draftAccountId: draftIdRef.current ? draftAccount() : undefined,
         requestDsn,
         requireTls,
+        labelId: sendLabel?.id,
         scheduledAt: scheduledAt?.toISOString(),
         original: replyTo?.originalEmailId
           ? { emailId: replyTo.originalEmailId, accountId: replyTo.jmapAccountId, keyword: mode === 'forward' ? '$forwarded' : '$answered' }
@@ -2973,14 +3094,43 @@ export default function ComposeScreen({ route, navigation }: Props) {
       // A group or shared identity sends from its own account, and its Sent
       // copy goes there (#1090).
       const target = await sendTargetFor(primaryIdentity, outgoing.from[0]?.email ?? primaryIdentity.email, mailboxes);
-      if (refuseSendAfterSwitch()) return;
+      if (discardedRef.current || refuseSendAfterSwitch()) return;
+      // Warn before replying from another account than the message arrived in (#1666).
+      if (replyTo?.originalEmailId && mode !== 'forward') {
+        const originAccount = replyTo.jmapAccountId ?? jmapClient.accountId;
+        const sendAccount = target.accountId ?? jmapClient.accountId;
+        if (originAccount && sendAccount && originAccount !== sendAccount) {
+          const originName = jmapClient.currentSession?.accounts?.[originAccount]?.name || originAccount;
+          const sendName = jmapClient.currentSession?.accounts?.[sendAccount]?.name || outgoing.from[0]?.email || sendAccount;
+          const confirmed = await new Promise<boolean>((resolve) => {
+            Alert.alert(
+              t('email_composer.different_account_title', 'Send from another account?'),
+              t(
+                'email_composer.different_account_body',
+                'This message came to {origin}, and you are replying from {sender}.',
+                { origin: originName, sender: sendName },
+              ),
+              [
+                { text: t('email_composer.cancel', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+                { text: t('email_composer.send', 'Send'), onPress: () => resolve(true) },
+              ],
+              { cancelable: true, onDismiss: () => resolve(false) },
+            );
+          });
+          if (!confirmed || discardedRef.current || refuseSendAfterSwitch()) return;
+        }
+      }
       const submissionAccountId = target.accountId ?? jmapClient.connectedAccountId ?? undefined;
       let rawBlobId: string | undefined;
       if (secureChoice) {
         const blobId = await prepareSecureBlob(secureChoice, outgoing, target.accountId);
         if (!blobId) return;
-        if (refuseSendAfterSwitch()) return;
+        if (discardedRef.current || refuseSendAfterSwitch()) return;
         rawBlobId = blobId;
+      }
+      if (sendLabel?.requireEncryption && !rawBlobId) {
+        toast.error(t('classification.encryption_required', 'This label requires encryption. Enable S/MIME or OpenPGP encryption in the composer.'));
+        return;
       }
       const result = await sendEmail(
         outgoing,
@@ -3016,14 +3166,21 @@ export default function ComposeScreen({ route, navigation }: Props) {
       // A switch during the send: the original's id and the trusted senders
       // book below are the other login's now.
       const sameLogin = !loginMoved();
-      // Flag the original so the list shows the reply/forward arrow; best
-      // effort - the message already left.
+      // Flag the original so the list shows the reply/forward arrow (and mark
+      // it and earlier unread thread messages read when enabled); best effort.
+      const markReadOnReply = useSettingsStore.getState().markReadOnReply !== false;
       if (replyTo?.originalEmailId && sameLogin) {
+        const keyword: '$answered' | '$forwarded' = mode === 'forward' ? '$forwarded' : '$answered';
         void patchKeywordsForEmails(
           [replyTo.originalEmailId],
-          { [mode === 'forward' ? '$forwarded' : '$answered']: true },
+          replyKeywordPatch(keyword, markReadOnReply),
           replyTo.jmapAccountId,
         ).catch(() => undefined);
+        if (markReadOnReply && mode !== 'forward') {
+          void markEarlierUnreadInThread(replyTo.originalEmailId, undefined, replyTo.jmapAccountId);
+        }
+      } else if (!replyTo?.originalEmailId && draft?.inReplyTo?.length && sameLogin) {
+        void markAnsweredByInReplyTo(result.emailId, draft.inReplyTo, target.accountId, markReadOnReply);
       }
       // People you reply to are people you trust: allow their remote content
       // from now on (webmail 1.5.x). Not while the organisation blocks remote
@@ -3113,20 +3270,27 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
   };
 
-  // A new message has no title: the empty fields already say what it is.
   const headerTitle =
     mode === 'forward' ? t('email_composer.forward', 'Forward')
     : mode === 'replyAll' ? t('email_composer.reply_all', 'Reply All')
     : replyTo ? t('email_composer.reply', 'Reply')
-    : '';
+    : t('email_composer.new_message', 'New message');
 
   const fromDisplay = React.useMemo(() => {
     if (!primaryIdentity) return identityError ? t('email_composer.identity_unavailable', 'Identity unavailable') : t('common.loading', 'Loading...');
     const { from } = senderAddress(primaryIdentity);
     // An IDN domain arrives in its xn-- form; show it as written (#1100).
     const email = toUnicodeEmail(from.email);
-    return from.name ? `${from.name} <${email}>` : email;
-  }, [primaryIdentity, identityError, senderAddress, t]);
+    const base = from.name ? `${from.name} <${email}>` : email;
+    if (hasMultipleAccounts) {
+      const acct = ownerAccountLabel();
+      if (acct && !base.toLowerCase().includes(acct.toLowerCase())) {
+        return `${base} (${acct})`;
+      }
+    }
+    return base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [primaryIdentity, identityError, senderAddress, t, hasMultipleAccounts]);
 
   const draftStatusText =
     savingDraft || draftStatus === 'saving' ? t('email_composer.saving', 'Saving...')
@@ -3207,55 +3371,69 @@ export default function ComposeScreen({ route, navigation }: Props) {
               onLongPress={() => setChipMenu({ field, index: i })}
             />
           ))}
-          <TextInput
-            // No full-screen keyboard in landscape: it would hide the suggestions
-            // and the text around the field.
-            disableFullscreenUI
-            accessibilityLabel={label}
-            style={[styles.recipientInput, invalidInput && styles.recipientInputInvalid]}
-            placeholder={placeholder}
-            placeholderTextColor={c.textMuted}
-            value={input}
-            onChangeText={(text) => {
-              changeFieldInput(field, text);
-              measureFieldRow(field);
-            }}
-            onFocus={() => {
-              setActiveField(field);
-              // A phone in landscape: no room for suggestions above the
-              // keyboard, so the full-screen picker takes the typing (U-069).
-              if (needsRecipientPicker({ shortHeight, windowHeight, keyboardObstruction: kbObstruction, fieldBottom: null })) {
-                openRecipientPicker(field);
-              } else {
+          <View style={styles.recipientInputWrap}>
+            {!input && (
+              <Text
+                style={styles.recipientPlaceholder}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                pointerEvents="none"
+                importantForAccessibility="no"
+              >
+                {placeholder}
+              </Text>
+            )}
+            <TextInput
+              // No full-screen keyboard in landscape: it would hide the suggestions
+              // and the text around the field.
+              disableFullscreenUI
+              multiline={false}
+              numberOfLines={1}
+              accessibilityLabel={label}
+              accessibilityHint={placeholder}
+              style={[styles.recipientInput, invalidInput && styles.recipientInputInvalid]}
+              value={input}
+              onChangeText={(text) => {
+                changeFieldInput(field, text);
                 measureFieldRow(field);
-              }
-            }}
-            onBlur={() => {
-              setTimeout(() => {
-                if (!isPickingSuggestion.current) {
-                  addTyped(field);
+              }}
+              onFocus={() => {
+                setActiveField(field);
+                // A phone in landscape: no room for suggestions above the
+                // keyboard, so the full-screen picker takes the typing (U-069).
+                if (needsRecipientPicker({ shortHeight, windowHeight, keyboardObstruction: kbObstruction, fieldBottom: null })) {
+                  openRecipientPicker(field);
+                } else {
+                  measureFieldRow(field);
                 }
-                setActiveField((f) => (f === field ? null : f));
-                isPickingSuggestion.current = false;
-              }, 200);
-            }}
-            // Return turns typed text into a chip; on an empty field it
-            // moves on to the subject.
-            returnKeyType="next"
-            onSubmitEditing={() => {
-              if (inputFor(field).trim()) addTyped(field);
-              else subjectRef.current?.focus();
-            }}
-            blurOnSubmit={false}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            // The contact suggestions below are the autocomplete here, not
-            // the system's autofill (webmail: autoComplete off).
-            autoComplete="off"
-            importantForAutofill="no"
-            textContentType="none"
-          />
+              }}
+              onBlur={() => {
+                setTimeout(() => {
+                  if (!isPickingSuggestion.current) {
+                    addTyped(field);
+                  }
+                  setActiveField((f) => (f === field ? null : f));
+                  isPickingSuggestion.current = false;
+                }, 200);
+              }}
+              // Return turns typed text into a chip; on an empty field it
+              // moves on to the subject.
+              returnKeyType="next"
+              onSubmitEditing={() => {
+                if (inputFor(field).trim()) addTyped(field);
+                else subjectRef.current?.focus();
+              }}
+              blurOnSubmit={false}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              // The contact suggestions below are the autocomplete here, not
+              // the system's autofill (webmail: autoComplete off).
+              autoComplete="off"
+              importantForAutofill="no"
+              textContentType="none"
+            />
+          </View>
         </View>
         {activeField === field && !pickerField && (suggestions.length > 0 || (canSearchServer && !!input.trim())) && (
           <RecipientSuggestionList
@@ -3289,7 +3467,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
             <Text style={styles.ccToggleText}>{t('email_composer.cc', 'Cc')}</Text>
           </Pressable>
         )}
-        {field === 'cc' && !bccVisible && (
+        {field === 'to' && !bccVisible && (
           <Pressable onPress={() => setBccVisible(true)} style={styles.ccToggle} hitSlop={10} accessibilityRole="button">
             <Text style={styles.ccToggleText}>{t('email_composer.bcc', 'Bcc')}</Text>
           </Pressable>
@@ -3336,49 +3514,44 @@ export default function ComposeScreen({ route, navigation }: Props) {
             accessibilityRole="button"
             accessibilityLabel={t('email_composer.discard', 'Discard')}
           >
-            <Trash2 size={20} color={c.text} />
+            <Trash2 size={20} color={c.textMuted} />
           </Pressable>
-          <Pressable
-            onPress={() => setAttachMenuOpen(true)}
-            style={styles.headerBtn}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('email_composer.attach', 'Attach')}
-          >
-            <Paperclip size={20} color={c.text} />
-          </Pressable>
-          {/* Only offer scheduling when the server can hold the message (webmail parity). */}
-          {jmapClient.hasDelayedSend() && (
+          <View style={[styles.splitSend, !canSend && styles.sendButtonDisabled]}>
             <Pressable
-              onPress={() => setScheduleSheetOpen(true)}
-              style={styles.headerBtn}
-              hitSlop={8}
+              onPress={onSend}
               disabled={!canSend}
+              style={styles.splitSendMain}
               accessibilityRole="button"
-              accessibilityLabel={t('email_composer.schedule_send', 'Schedule send')}
+              accessibilityLabel={sending ? t('email_composer.sending', 'Sending...') : t('email_composer.send', 'Send')}
+              accessibilityState={{ disabled: !canSend, busy: sending }}
             >
-              <CalendarClock size={20} color={canSend ? c.text : c.textMuted} />
-            </Pressable>
-          )}
-          <Button
-            variant="default"
-            size="sm"
-            onPress={onSend}
-            disabled={!canSend}
-            icon={
-              sending ? (
+              {sending ? (
                 <ActivityIndicator color={c.primaryForeground} size="small" />
               ) : (
-                <Send
-                  size={14}
-                  color={canSend ? c.primaryForeground : c.textMuted}
-                />
-              )
-            }
-            style={!canSend ? styles.sendButtonDisabled : undefined}
-          >
-            {sending ? t('email_composer.sending', 'Sending...') : t('email_composer.send', 'Send')}
-          </Button>
+                <Send size={15} color={c.primaryForeground} />
+              )}
+              <Text style={styles.splitSendText}>
+                {sending ? t('email_composer.sending', 'Sending...') : t('email_composer.send', 'Send')}
+              </Text>
+            </Pressable>
+            {/* Only offer scheduling when the server can hold the message (webmail parity). */}
+            {jmapClient.hasDelayedSend() && (
+              <>
+                <View style={styles.splitSendDivider} />
+                <Pressable
+                  onPress={() => setScheduleSheetOpen(true)}
+                  disabled={!canSend}
+                  style={styles.splitSendChevron}
+                  hitSlop={{ top: 4, bottom: 4, right: 4 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('email_composer.schedule_send', 'Schedule send')}
+                  accessibilityState={{ disabled: !canSend }}
+                >
+                  <ChevronDown size={16} color={c.primaryForeground} />
+                </Pressable>
+              </>
+            )}
+          </View>
         </View>
       </View>
 
@@ -3404,17 +3577,6 @@ export default function ComposeScreen({ route, navigation }: Props) {
               </Text>
               {identities.length > 1 && <ChevronDown size={14} color={c.textMuted} />}
             </Pressable>
-            {!!primaryIdentity && (
-              <Pressable
-                onPress={openFromOptions}
-                hitSlop={8}
-                style={styles.fromOptionsBtn}
-                accessibilityRole="button"
-                accessibilityLabel={t('email_composer.from_options', 'Sender options')}
-              >
-                <Tag size={16} color={subAddressTag || shownFromOverride ? c.primary : c.textMuted} />
-              </Pressable>
-            )}
           </View>
 
           {renderRecipientField('to', t('email_composer.to', 'To'), t('email_composer.to_placeholder', 'Recipient email addresses'), 6)}
@@ -3441,10 +3603,161 @@ export default function ComposeScreen({ route, navigation }: Props) {
               blurOnSubmit={false}
               onSubmitEditing={() => {
                 if (plainTextMode) plainBodyRef.current?.focus();
-                else editorRef.current?.focus();
+                else {
+                  subjectRef.current?.blur();
+                  editorRef.current?.focus();
+                }
               }}
             />
           </View>
+
+          {sendLabel?.requireEncryption && (
+            <Text style={styles.encryptionNotice} accessibilityRole="text">
+              {t('classification.encryption_required', 'This label requires encryption. Enable S/MIME or OpenPGP encryption in the composer.')}
+            </Text>
+          )}
+
+          {!typingInShortWindow && (
+            <View style={styles.toolsBar}>
+              <ToolbarButton
+                onPress={() => setAttachMenuOpen(true)}
+                label={t('email_composer.attach', 'Attach')}
+                icon={<Paperclip size={18} color={c.textSecondary} />}
+              />
+              {templatesEnabled && (
+                <ToolbarButton
+                  onPress={() => setTemplateSheetOpen(true)}
+                  label={t('email_composer.use_template', 'Template')}
+                  icon={<LayoutTemplate size={18} color={c.textSecondary} />}
+                />
+              )}
+              <ToolbarButton
+                active={activeComposerOptionCount(composerOptions) > 0}
+                onPress={() => setOptionsSheetOpen(true)}
+                label={t('email_composer.options', 'Options')}
+                icon={<AdjustmentsHorizontal size={18} color={activeComposerOptionCount(composerOptions) > 0 ? c.primary : c.textSecondary} />}
+              />
+              <ToolbarButton
+                active={tagTokens.length > 0}
+                onPress={() => setTagSheetOpen(true)}
+                label={t('email_composer.tags', 'Tags')}
+                icon={<Tag size={18} color={tagTokens.length > 0 ? c.primary : c.textSecondary} />}
+              />
+              <ToolbarButton
+                active={requestReadReceipt}
+                onPress={() => setRequestReadReceipt((v) => !v)}
+                label={t('email_composer.request_read_receipt', 'Request a read receipt')}
+                icon={<MailCheck size={18} color={requestReadReceipt ? c.primary : c.textSecondary} />}
+              />
+              <View style={{ flex: 1 }} />
+              <ToolbarButton
+                active={formatBarOpen}
+                onPress={() => setFormatBarOpen((v) => !v)}
+                label={t('email_composer.formatting', 'Formatting')}
+                icon={<Type size={18} color={formatBarOpen ? c.primary : c.textSecondary} />}
+              />
+            </View>
+          )}
+
+          {!typingInShortWindow && formatBarOpen && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.formatBar}
+              contentContainerStyle={styles.formatActions}
+              keyboardShouldPersistTaps="always"
+            >
+              <ToolbarButton active={plainTextMode} onPress={() => { void togglePlainTextMode(); }}
+                label={plainTextMode
+                  ? t('email_composer.format_rich_text', 'Switch to rich text (HTML)')
+                  : t('email_composer.format_plain_text', 'Switch to plain text')}
+                icon={<Type size={18} color={plainTextMode ? c.primary : c.textSecondary} />} />
+
+              {!plainTextMode && (
+                <>
+                  <View style={styles.formatSep} />
+
+                  <ToolbarButton active={selState.bold} onPress={() => editorRef.current?.exec('bold')}
+                    label={t('email_composer.toolbar.bold', 'Bold')}
+                    icon={<Bold size={18} color={selState.bold ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.italic} onPress={() => editorRef.current?.exec('italic')}
+                    label={t('email_composer.toolbar.italic', 'Italic')}
+                    icon={<Italic size={18} color={selState.italic ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.underline} onPress={() => editorRef.current?.exec('underline')}
+                    label={t('email_composer.toolbar.underline', 'Underline')}
+                    icon={<Underline size={18} color={selState.underline ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.strikeThrough} onPress={() => editorRef.current?.exec('strikeThrough')}
+                    label={t('email_composer.toolbar.strikethrough', 'Strikethrough')}
+                    icon={<Strikethrough size={18} color={selState.strikeThrough ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton onPress={() => setColorTarget('text')}
+                    label={t('email_composer.toolbar.text_color', 'Text color')}
+                    icon={<Baseline size={18} color={c.textSecondary} />} />
+                  <ToolbarButton onPress={() => setColorTarget('background')}
+                    label={t('email_composer.toolbar.background_color', 'Background color')}
+                    icon={<Highlighter size={18} color={c.textSecondary} />} />
+
+                  <View style={styles.formatSep} />
+
+                  <ToolbarButton active={selState.h1} onPress={() => editorRef.current?.exec('formatBlock:H1')}
+                    label={t('email_composer.toolbar.heading_1', 'Heading 1')}
+                    icon={<Heading1 size={18} color={selState.h1 ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.h2} onPress={() => editorRef.current?.exec('formatBlock:H2')}
+                    label={t('email_composer.toolbar.heading_2', 'Heading 2')}
+                    icon={<Heading2 size={18} color={selState.h2 ? c.primary : c.textSecondary} />} />
+
+                  <View style={styles.formatSep} />
+
+                  <ToolbarButton active={selState.ul} onPress={() => editorRef.current?.exec('insertUnorderedList')}
+                    label={t('email_composer.toolbar.bullet_list', 'Bullet list')}
+                    icon={<List size={18} color={selState.ul ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.ol} onPress={() => editorRef.current?.exec('insertOrderedList')}
+                    label={t('email_composer.toolbar.ordered_list', 'Ordered list')}
+                    icon={<ListOrdered size={18} color={selState.ol ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.blockquote} onPress={() => editorRef.current?.exec('formatBlock:BLOCKQUOTE')}
+                    label={t('email_composer.toolbar.quote', 'Quote')}
+                    icon={<Quote size={18} color={selState.blockquote ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton onPress={() => setTableMenuOpen(true)}
+                    label={t('email_composer.toolbar.table', 'Table')}
+                    icon={<Table size={18} color={c.textSecondary} />} />
+
+                  <View style={styles.formatSep} />
+
+                  <ToolbarButton active={selState.alignLeft} onPress={() => editorRef.current?.exec('justifyLeft')}
+                    label={t('email_composer.toolbar.align_left', 'Align left')}
+                    icon={<AlignLeft size={18} color={selState.alignLeft ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.alignCenter} onPress={() => editorRef.current?.exec('justifyCenter')}
+                    label={t('email_composer.toolbar.align_center', 'Align center')}
+                    icon={<AlignCenter size={18} color={selState.alignCenter ? c.primary : c.textSecondary} />} />
+                  <ToolbarButton active={selState.alignRight} onPress={() => editorRef.current?.exec('justifyRight')}
+                    label={t('email_composer.toolbar.align_right', 'Align right')}
+                    icon={<AlignRight size={18} color={selState.alignRight ? c.primary : c.textSecondary} />} />
+
+                  <View style={styles.formatSep} />
+
+                  <ToolbarButton active={selState.link} onPress={onLinkPress}
+                    label={selState.link ? t('email_composer.toolbar.remove_link', 'Remove link') : t('email_composer.toolbar.link', 'Link')}
+                    icon={selState.link
+                      ? <Link2Off size={18} color={c.primary} />
+                      : <Link2 size={18} color={c.textSecondary} />} />
+                  <ToolbarButton onPress={() => { void insertInlineImage(); }}
+                    label={t('email_composer.toolbar.insert_image', 'Insert image')}
+                    icon={<ImageIcon size={18} color={c.textSecondary} />} />
+                  <ToolbarButton onPress={() => editorRef.current?.exec('removeFormat')}
+                    label={t('email_composer.toolbar.clear_formatting', 'Clear formatting')}
+                    icon={<RemoveFormatting size={18} color={c.textSecondary} />} />
+
+                  <View style={styles.formatSep} />
+
+                  <ToolbarButton onPress={() => editorRef.current?.exec('undo')}
+                    label={t('email_composer.toolbar.undo', 'Undo')}
+                    icon={<Undo2 size={18} color={c.textSecondary} />} />
+                  <ToolbarButton onPress={() => editorRef.current?.exec('redo')}
+                    label={t('email_composer.toolbar.redo', 'Redo')}
+                    icon={<Redo2 size={18} color={c.textSecondary} />} />
+                </>
+              )}
+            </ScrollView>
+          )}
 
           {attachments.length > 0 && (
             <View style={styles.attachmentList}>
@@ -3512,122 +3825,6 @@ export default function ComposeScreen({ route, navigation }: Props) {
 
         {!plainTextMode && (
           <MentionSuggestionList items={mentionItems} onPick={pickMention} shortWindow={typingInShortWindow} />
-        )}
-
-        {/* A phone in landscape with the keyboard up has room for a few lines
-            of text only; the format bar comes back with the keyboard down. */}
-        {!typingInShortWindow && (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.formatBar}
-            contentContainerStyle={styles.formatActions}
-            keyboardShouldPersistTaps="always"
-          >
-            {templatesEnabled && (
-              <ToolbarButton onPress={() => setTemplateSheetOpen(true)}
-                label={t('email_composer.use_template', 'Template')}
-                icon={<LayoutTemplate size={18} color={c.textSecondary} />} />
-            )}
-            <ToolbarButton active={requestReadReceipt} onPress={() => setRequestReadReceipt((v) => !v)}
-              label={t('email_composer.request_read_receipt', 'Request a read receipt')}
-              icon={<MailCheck size={18} color={requestReadReceipt ? c.primary : c.textSecondary} />} />
-            <ToolbarButton active={activeComposerOptionCount(composerOptions) > 0} onPress={() => setOptionsSheetOpen(true)}
-              label={t('email_composer.options', 'Options')}
-              icon={<AdjustmentsHorizontal size={18} color={activeComposerOptionCount(composerOptions) > 0 ? c.primary : c.textSecondary} />} />
-            <ToolbarButton active={tagTokens.length > 0} onPress={() => setTagSheetOpen(true)}
-              label={t('email_composer.tags', 'Tags')}
-              icon={<Tag size={18} color={tagTokens.length > 0 ? c.primary : c.textSecondary} />} />
-            <ToolbarButton active={plainTextMode} onPress={() => { void togglePlainTextMode(); }}
-              label={plainTextMode
-                ? t('email_composer.format_rich_text', 'Switch to rich text (HTML)')
-                : t('email_composer.format_plain_text', 'Switch to plain text')}
-              icon={<Type size={18} color={plainTextMode ? c.primary : c.textSecondary} />} />
-
-            {!plainTextMode && (
-              <>
-                <View style={styles.formatSep} />
-
-                <ToolbarButton active={selState.bold} onPress={() => editorRef.current?.exec('bold')}
-                  label={t('email_composer.toolbar.bold', 'Bold')}
-                  icon={<Bold size={18} color={selState.bold ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.italic} onPress={() => editorRef.current?.exec('italic')}
-                  label={t('email_composer.toolbar.italic', 'Italic')}
-                  icon={<Italic size={18} color={selState.italic ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.underline} onPress={() => editorRef.current?.exec('underline')}
-                  label={t('email_composer.toolbar.underline', 'Underline')}
-                  icon={<Underline size={18} color={selState.underline ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.strikeThrough} onPress={() => editorRef.current?.exec('strikeThrough')}
-                  label={t('email_composer.toolbar.strikethrough', 'Strikethrough')}
-                  icon={<Strikethrough size={18} color={selState.strikeThrough ? c.primary : c.textSecondary} />} />
-                <ToolbarButton onPress={() => setColorTarget('text')}
-                  label={t('email_composer.toolbar.text_color', 'Text color')}
-                  icon={<Baseline size={18} color={c.textSecondary} />} />
-                <ToolbarButton onPress={() => setColorTarget('background')}
-                  label={t('email_composer.toolbar.background_color', 'Background color')}
-                  icon={<Highlighter size={18} color={c.textSecondary} />} />
-
-                <View style={styles.formatSep} />
-
-                <ToolbarButton active={selState.h1} onPress={() => editorRef.current?.exec('formatBlock:H1')}
-                  label={t('email_composer.toolbar.heading_1', 'Heading 1')}
-                  icon={<Heading1 size={18} color={selState.h1 ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.h2} onPress={() => editorRef.current?.exec('formatBlock:H2')}
-                  label={t('email_composer.toolbar.heading_2', 'Heading 2')}
-                  icon={<Heading2 size={18} color={selState.h2 ? c.primary : c.textSecondary} />} />
-
-                <View style={styles.formatSep} />
-
-                <ToolbarButton active={selState.ul} onPress={() => editorRef.current?.exec('insertUnorderedList')}
-                  label={t('email_composer.toolbar.bullet_list', 'Bullet list')}
-                  icon={<List size={18} color={selState.ul ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.ol} onPress={() => editorRef.current?.exec('insertOrderedList')}
-                  label={t('email_composer.toolbar.ordered_list', 'Ordered list')}
-                  icon={<ListOrdered size={18} color={selState.ol ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.blockquote} onPress={() => editorRef.current?.exec('formatBlock:BLOCKQUOTE')}
-                  label={t('email_composer.toolbar.quote', 'Quote')}
-                  icon={<Quote size={18} color={selState.blockquote ? c.primary : c.textSecondary} />} />
-                <ToolbarButton onPress={() => setTableMenuOpen(true)}
-                  label={t('email_composer.toolbar.table', 'Table')}
-                  icon={<Table size={18} color={c.textSecondary} />} />
-
-                <View style={styles.formatSep} />
-
-                <ToolbarButton active={selState.alignLeft} onPress={() => editorRef.current?.exec('justifyLeft')}
-                  label={t('email_composer.toolbar.align_left', 'Align left')}
-                  icon={<AlignLeft size={18} color={selState.alignLeft ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.alignCenter} onPress={() => editorRef.current?.exec('justifyCenter')}
-                  label={t('email_composer.toolbar.align_center', 'Align center')}
-                  icon={<AlignCenter size={18} color={selState.alignCenter ? c.primary : c.textSecondary} />} />
-                <ToolbarButton active={selState.alignRight} onPress={() => editorRef.current?.exec('justifyRight')}
-                  label={t('email_composer.toolbar.align_right', 'Align right')}
-                  icon={<AlignRight size={18} color={selState.alignRight ? c.primary : c.textSecondary} />} />
-
-                <View style={styles.formatSep} />
-
-                <ToolbarButton active={selState.link} onPress={onLinkPress}
-                  label={selState.link ? t('email_composer.toolbar.remove_link', 'Remove link') : t('email_composer.toolbar.link', 'Link')}
-                  icon={selState.link
-                    ? <Link2Off size={18} color={c.primary} />
-                    : <Link2 size={18} color={c.textSecondary} />} />
-                <ToolbarButton onPress={() => { void insertInlineImage(); }}
-                  label={t('email_composer.toolbar.insert_image', 'Insert image')}
-                  icon={<ImageIcon size={18} color={c.textSecondary} />} />
-                <ToolbarButton onPress={() => editorRef.current?.exec('removeFormat')}
-                  label={t('email_composer.toolbar.clear_formatting', 'Clear formatting')}
-                  icon={<RemoveFormatting size={18} color={c.textSecondary} />} />
-
-                <View style={styles.formatSep} />
-
-                <ToolbarButton onPress={() => editorRef.current?.exec('undo')}
-                  label={t('email_composer.toolbar.undo', 'Undo')}
-                  icon={<Undo2 size={18} color={c.textSecondary} />} />
-                <ToolbarButton onPress={() => editorRef.current?.exec('redo')}
-                  label={t('email_composer.toolbar.redo', 'Redo')}
-                  icon={<Redo2 size={18} color={c.textSecondary} />} />
-              </>
-            )}
-          </ScrollView>
         )}
       </View>
 
@@ -3981,7 +4178,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t('email_composer.from', 'From')}</Text>
-            {!(overrideEnabled && customFromEnabled) && (
+            {subAddressingEnabled && !(overrideEnabled && customFromEnabled) && (
               <>
                 <Text style={styles.modalLabel}>{t('identities.sub_address.popover_title', 'Add Sub-Address Tag')}</Text>
                 <TextInput
@@ -4105,6 +4302,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
         requireTlsAvailable={requireTlsAvailable}
         onChange={onComposerOptionsChange}
         onSaveAsTemplate={templatesEnabled ? openSaveAsTemplate : undefined}
+        onSenderOptions={primaryIdentity ? () => {
+          setOptionsSheetOpen(false);
+          setTimeout(openFromOptions, Platform.OS === 'ios' ? 350 : 0);
+        } : undefined}
         onClose={() => setOptionsSheetOpen(false)}
         secureAvailable={secureAvailable}
         secureHint={secureHint}
@@ -4219,7 +4420,38 @@ function makeStyles(c: ThemePalette) {
   headerTitleWrapUntitled: { alignSelf: 'stretch', justifyContent: 'center' },
   headerTitle: { ...typography.h3, color: c.text },
   headerSubtitle: { ...typography.caption, color: c.textMuted, marginTop: -2 },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  splitSend: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 36,
+    borderRadius: radius.md,
+    backgroundColor: c.primary,
+    overflow: 'hidden',
+  },
+  splitSendMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: '100%',
+    paddingHorizontal: spacing.md,
+  },
+  splitSendText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: c.primaryForeground,
+  },
+  splitSendDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 20,
+    backgroundColor: tintWithAlpha(c.primaryForeground, 0.28, c.border),
+  },
+  splitSendChevron: {
+    height: '100%',
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sendButtonDisabled: { opacity: 0.5 },
 
   fieldRow: {
@@ -4255,24 +4487,45 @@ function makeStyles(c: ThemePalette) {
     gap: spacing.xs,
     paddingVertical: 4,
   },
-  recipientInput: {
+  recipientInputWrap: {
     flexGrow: 1,
+    flexShrink: 1,
     minWidth: 100,
+    justifyContent: 'center',
+  },
+  recipientPlaceholder: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    ...typography.body,
+    color: c.textMuted,
+  },
+  recipientInput: {
+    width: '100%',
     ...typography.body,
     color: c.text,
     paddingVertical: 6,
+    paddingHorizontal: 0,
   },
   recipientInputInvalid: { color: c.error },
   ccToggle: {
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs,
     paddingVertical: 6,
   },
-  ccToggleText: { ...typography.caption, color: c.primary },
+  ccToggleText: { ...typography.caption, fontWeight: '500', color: c.textSecondary },
   subjectInput: {
     flex: 1,
     ...typography.body,
     color: c.text,
     paddingVertical: 10,
+  },
+  encryptionNotice: {
+    ...typography.caption,
+    color: c.textSecondary,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: 1,
+    borderBottomColor: c.borderLight,
   },
   plainEditor: {
     ...typography.body,
@@ -4306,9 +4559,19 @@ function makeStyles(c: ThemePalette) {
   progressTrack: { height: 3, borderRadius: 2, backgroundColor: c.borderLight, marginTop: 4, overflow: 'hidden' },
   progressFill: { height: 3, backgroundColor: c.primary },
 
+  toolsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: 1,
+    borderBottomColor: c.borderLight,
+    backgroundColor: c.background,
+  },
   formatBar: {
-    borderTopWidth: 1,
-    borderTopColor: c.border,
+    borderBottomWidth: 1,
+    borderBottomColor: c.borderLight,
     backgroundColor: c.surface,
     flexGrow: 0,
   },
