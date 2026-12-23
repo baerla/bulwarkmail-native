@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppState, Modal, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
+import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import { Lock } from './icons';
 import Button from './Button';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
@@ -36,7 +36,7 @@ export function AppLockGate() {
   const initializedRef = React.useRef(false);
   const backgroundedAtRef = React.useRef<number | null>(null);
   const authenticatingRef = React.useRef(false);
-  const appStateRef = React.useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = React.useRef<string | null | undefined>(AppState.currentState);
 
   const promptUnlock = React.useCallback(async () => {
     if (authenticatingRef.current) return;

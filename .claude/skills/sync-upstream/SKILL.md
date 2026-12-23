@@ -53,3 +53,9 @@ After each sync, append the conflicting files and the rule used to the log below
 
 ### Log
 - 2026-12-11: 49 upstream commits merged. Conflicts: `locales/pt/common.json` (took upstream), `src/lib/session-recovery.ts` (took upstream's backoff retry; fork only had a loosened `AppState` type, upstream's uses `AppStateStatus`). Typecheck/tests not yet run: `npm install` was blocked by the git-dependency setting.
+- 2026-12-23: upstream 0.1.100 merged. Conflicts: `package.json`/lockfile (newer version per dependency; upstream's `@react-navigation/*` was newer; `expo-print` added at its SDK 58 version), `licences.json` (regenerated with `scripts/generate-licences.mjs`), `App.tsx`, `EmailBodyView.tsx`, `linking.ts`, `account-store.ts`, `widgets/sync.ts`, `catalog.json`, `proguard-rules.pro`, `AndroidManifest.xml` (both sides), `AccountSecuritySettings.tsx`, `settings-store.ts`, `settings-search.ts` (took app lock, left out block screenshots), `locales/rn/en.json` (took upstream), `e2e-ios.yml`/`release-ios.yml` (stay deleted).
+
+### Rules added 2026-12-23
+- "Block screenshots" (`expo-screen-capture`, `screen-privacy.ts`, `screen_privacy` keys) is removed on purpose: it crashed startup on Android 14+. Drop it again when upstream brings it back.
+- Run `npm run widgets:sync` after the merge: upstream's manifest has a literal package name in `WIDGET_CLICK`, the fork uses `${applicationId}`.
+- `android/` changes are not covered by CI: run `./gradlew :app:compileGithubDebugKotlin :app:testGithubDebugUnitTest` in `android/`.

@@ -14,7 +14,7 @@ import { componentSizes, radius, spacing, typography, type ThemePalette } from '
 // (UnifiedInboxScreen, "All mail") draw the same one (#259).
 
 interface MailSearchPillProps {
-  inputRef?: React.Ref<TextInput>;
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>;
   value: string;
   onChangeText: (value: string) => void;
   onSubmit: () => void;

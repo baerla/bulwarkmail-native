@@ -301,7 +301,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   // A 3-page windowed horizontal ScrollView in explicit LTR layout coordinates
   // so total width stays <= 3 viewports and RN VirtualizedList RTL offset math
   // is never invoked (#243).
-  const pagerRef = React.useRef<ScrollView>(null);
+  const pagerRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const isRtl = I18nManager.isRTL;
   const activeLogicalIndex = Math.max(0, emails.findIndex((e) => e.id === activeEmailId));
   const windowState = React.useMemo(

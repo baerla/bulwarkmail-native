@@ -263,14 +263,14 @@ export default function GroupDetailScreen() {
               </View>
             ))}
           </View>
-        ) : null}
+        ) : undefined}
         ListEmptyComponent={addressOnlyMembers.length === 0 ? (
           <View style={styles.empty}>
             <UsersGroup size={40} color={c.surfaceActive} />
             <Text style={styles.emptyTitle}>{t('contacts.groups.no_members', 'No members in this group')}</Text>
             <Text style={styles.emptySubtitle}>{t('contacts.groups.no_members_hint', 'Tap "Add member" to get started')}</Text>
           </View>
-        ) : null}
+        ) : undefined}
         contentContainerStyle={{ paddingBottom: spacing.xxxl }}
       />
 

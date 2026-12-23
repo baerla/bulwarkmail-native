@@ -85,7 +85,7 @@ export function QuickReplyBox({
   const draftKey = quickReplyKey(ownerLoginRef.current, jmapAccountId, email.id);
   const { text, setText, busy, run, markSending, transfer } = useQuickReplyDraft(draftKey);
   const sending = busy === 'sending';
-  const inputRef = React.useRef<TextInput>(null);
+  const inputRef = React.useRef<React.ComponentRef<typeof TextInput>>(null);
   React.useEffect(() => {
     if (!autoFocus) return;
     const id = setTimeout(() => inputRef.current?.focus(), 60);

@@ -23,7 +23,11 @@ import {
 } from '../webview-navigation';
 import { isEditorNavigationAllowed } from '../editor-html';
 // The library's own gate in front of onShouldStartLoadWithRequest.
-import { createOnShouldStartLoadWithRequest } from 'react-native-webview/src/WebViewShared';
+// Loaded through vi so tsc does not check the library's sources, which don't
+// type-check against React Native 0.88.
+const { createOnShouldStartLoadWithRequest } = await vi.importActual<{
+  createOnShouldStartLoadWithRequest: (...args: unknown[]) => (event: unknown) => void;
+}>('react-native-webview/src/WebViewShared');
 
 const tap = (url: string) => ({ url, navigationType: 'click', isTopFrame: true });
 
