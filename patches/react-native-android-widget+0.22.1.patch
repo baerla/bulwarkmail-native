@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidget.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidget.java
-index 1c12d1f..60f01e7 100644
+index 5650d1e..2e6664a 100644
 --- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidget.java
 +++ b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidget.java
 @@ -207,7 +207,7 @@ public class RNWidget {
@@ -12,7 +12,7 @@ index 1c12d1f..60f01e7 100644
              PendingIntent.FLAG_CANCEL_CURRENT
                  | PendingIntent.FLAG_MUTABLE
 diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetCollectionService.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetCollectionService.java
-index ed1af56..12c3630 100644
+index f818d97..32b6eea 100644
 --- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetCollectionService.java
 +++ b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetCollectionService.java
 @@ -162,7 +162,7 @@ class ListRemoteViewsFactory implements RemoteViewsService.RemoteViewsFactory {
@@ -24,8 +24,160 @@ index ed1af56..12c3630 100644
              intent,
              PendingIntent.FLAG_CANCEL_CURRENT
                  | PendingIntent.FLAG_MUTABLE
+diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java
+index 0f963f0..916a296 100644
+--- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java
++++ b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java
+@@ -3,6 +3,7 @@ package com.reactnativeandroidwidget;
+ import android.content.ContentProvider;
+ import android.content.ContentValues;
+ import android.content.Context;
++import android.content.SharedPreferences;
+ import android.database.Cursor;
+ import android.graphics.Bitmap;
+ import android.net.Uri;
+@@ -14,10 +15,29 @@ import java.io.File;
+ import java.io.FileNotFoundException;
+ import java.io.FileOutputStream;
+ import java.io.IOException;
+-
++import java.nio.charset.StandardCharsets;
++import java.security.GeneralSecurityException;
++import java.security.MessageDigest;
++import java.security.SecureRandom;
++import java.util.List;
++
++import javax.crypto.Mac;
++import javax.crypto.spec.SecretKeySpec;
++
++/**
++ * Serves the rendered widget images to the launcher. It has to be exported: the launcher loads the
++ * images itself, and which app that is can change at any time. The images show the user's mail and
++ * calendar and their file names are guessable (a small widget id), so every URI carries a token only
++ * this app can compute, and only a URI it handed out with a widget opens an image.
++ */
+ public class RNWidgetImageProvider extends ContentProvider {
+     public static final String AUTHORITY_SUFFIX = ".rnwidget.imageprovider";
+ 
++    private static final String PREFS_NAME = "rnwidget_image_provider";
++    private static final String PREF_KEY = "uri_key";
++    private static final int KEY_BYTES = 32;
++    private static byte[] uriKey;
++
+     @Override
+     public boolean onCreate() {
+         return true;
+@@ -29,17 +49,24 @@ public class RNWidgetImageProvider extends ContentProvider {
+             throw new FileNotFoundException("Write access denied. This provider is Read-Only.");
+         }
+ 
+-        String fileName = uri.getLastPathSegment();
+-        if (fileName == null) {
+-            throw new FileNotFoundException("Invalid URI: " + uri);
++        // content://<authority>/<token>/<file name>?cacheKey=<time>
++        List<String> segments = uri.getPathSegments();
++        if (segments.size() != 2) {
++            throw new FileNotFoundException("Invalid URI");
++        }
++
++        String fileName = segments.get(1).replaceAll("\\?.*", "");
++        // Before anything touches the disk, so a caller can't tell which widgets exist either.
++        if (!isValidToken(getUriKey(getContext()), fileName, segments.get(0))) {
++            throw new FileNotFoundException("Invalid URI");
+         }
+ 
+         File folder = getFolderWithImages(getContext());
+-        File file = new File(folder, fileName.replaceAll("\\?.*", ""));
++        File file = new File(folder, fileName);
+ 
+         // Verify the file exists and is actually inside our folder (Path Traversal check)
+         try {
+-            if (!file.getCanonicalPath().startsWith(folder.getCanonicalPath())) {
++            if (!file.getCanonicalPath().startsWith(folder.getCanonicalPath() + File.separator)) {
+                 throw new FileNotFoundException("Access denied: File is outside widget directory.");
+             }
+         } catch (Exception e) {
+@@ -114,11 +141,78 @@ public class RNWidgetImageProvider extends ContentProvider {
+         return new Uri.Builder()
+             .scheme("content")
+             .authority(authority)
++            .appendPath(tokenFor(getUriKey(context), fileName))
+             // Add cacheKey since the uri is cached and returns old images
+             .appendPath(fileName + "?cacheKey=" + System.currentTimeMillis())
+             .build();
+     }
+ 
++    /** The token of a file: an HMAC, so knowing one widget's URI doesn't give away another's. */
++    static String tokenFor(byte[] key, String fileName) {
++        try {
++            Mac mac = Mac.getInstance("HmacSHA256");
++            mac.init(new SecretKeySpec(key, "HmacSHA256"));
++            return toHex(mac.doFinal(fileName.getBytes(StandardCharsets.UTF_8)));
++        } catch (GeneralSecurityException e) {
++            throw new IllegalStateException("HmacSHA256 unavailable", e);
++        }
++    }
++
++    static boolean isValidToken(byte[] key, String fileName, String token) {
++        // MessageDigest.isEqual compares in constant time.
++        return MessageDigest.isEqual(
++            tokenFor(key, fileName).getBytes(StandardCharsets.UTF_8),
++            token.getBytes(StandardCharsets.UTF_8)
++        );
++    }
++
++    /**
++     * The key of this install. It is kept, not made anew per process: the launcher holds on to a
++     * widget's URIs and loads them again after a reboot, when this app may not have drawn yet.
++     */
++    private static synchronized byte[] getUriKey(Context context) {
++        if (uriKey != null) {
++            return uriKey;
++        }
++
++        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
++        byte[] key = fromHex(prefs.getString(PREF_KEY, null));
++        if (key == null) {
++            key = new byte[KEY_BYTES];
++            new SecureRandom().nextBytes(key);
++            // commit: a URI must not reach the launcher before its key is on disk.
++            prefs.edit().putString(PREF_KEY, toHex(key)).commit();
++        }
++        uriKey = key;
++        return key;
++    }
++
++    static String toHex(byte[] bytes) {
++        StringBuilder hex = new StringBuilder(bytes.length * 2);
++        for (byte b : bytes) {
++            hex.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
++        }
++        return hex.toString();
++    }
++
++    /** Null for anything but a whole key, which is then replaced. */
++    @Nullable
++    static byte[] fromHex(@Nullable String hex) {
++        if (hex == null || hex.length() != KEY_BYTES * 2) {
++            return null;
++        }
++        byte[] bytes = new byte[KEY_BYTES];
++        for (int i = 0; i < KEY_BYTES; i++) {
++            int high = Character.digit(hex.charAt(i * 2), 16);
++            int low = Character.digit(hex.charAt(i * 2 + 1), 16);
++            if (high < 0 || low < 0) {
++                return null;
++            }
++            bytes[i] = (byte) ((high << 4) | low);
++        }
++        return bytes;
++    }
++
+     private static File getFolderWithImages(Context context) {
+         return new File(context.getFilesDir(), "widget_images");
+     }
 diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetProvider.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetProvider.java
-index c138d81..bcd490d 100644
+index 647d8f4..f9bdd19 100644
 --- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetProvider.java
 +++ b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetProvider.java
 @@ -133,6 +133,9 @@ public class RNWidgetProvider extends AppWidgetProvider {
@@ -39,7 +191,7 @@ index c138d81..bcd490d 100644
          } catch (Exception e) {
              e.printStackTrace();
 diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetUtil.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetUtil.java
-index 2a34305..711503b 100644
+index a057c09..79d6261 100644
 --- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetUtil.java
 +++ b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetUtil.java
 @@ -15,8 +15,23 @@ import com.facebook.react.bridge.WritableArray;
