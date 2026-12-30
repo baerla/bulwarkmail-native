@@ -89,6 +89,8 @@ export function CalendarSettings() {
             options={[
               { value: 'month', label: t('calendar.views.month', 'Month') },
               { value: 'week', label: t('calendar.views.week', 'Week') },
+              // Three columns on every screen; this device only.
+              { value: '3day', label: t('calendar.views.three_days', '3 days') },
               { value: 'day', label: t('calendar.views.day', 'Day') },
               { value: 'agenda', label: t('calendar.views.agenda', 'Agenda') },
             ]}

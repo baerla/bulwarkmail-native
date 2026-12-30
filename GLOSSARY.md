@@ -4,6 +4,10 @@
 
 **Calendar view selection**: The calendars the user has toggled visible in the app's calendar screen, kept separately for each account. Governs what the calendar screen shows, and what widgets set to *Same as calendar view* show.
 
+**3-day view**: Three consecutive days side by side, on every screen size. The one you get by setting the calendar to open in *3 days*.
+
+**Multi-day view**: The calendar view picked from the view list that shows as many days as fit the screen: three, five or seven. On a narrow screen it looks the same as the *3-day view*.
+
 **Read-only event view**: The event screen as it opens for an event from an account that is not the active one: details, RSVP and join link, plus a way to switch to that account to edit. Opening it does not switch accounts.
 
 **Widget calendar selection**: The calendars whose events one placed home-screen widget shows. Each placed widget has its own. It is either *Same as calendar view* (the calendar view selection of every signed-in account, combined) or *Custom* (an explicit list of included calendars, possibly spanning several accounts). In Custom, calendars the user has never chosen stay out.

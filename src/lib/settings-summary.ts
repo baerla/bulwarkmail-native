@@ -16,7 +16,7 @@ export interface SummaryState {
   themeName: string | null;
   emailNotificationsEnabled: boolean;
   calendarNotificationsEnabled: boolean;
-  calendarDefaultView: 'month' | 'week' | 'day' | 'agenda';
+  calendarDefaultView: 'month' | 'week' | '3day' | 'day' | 'agenda';
   calendarFirstDayOfWeek: 0 | 1 | 6;
   offlineCacheEnabled: boolean;
   offlineCacheDays: number;
@@ -77,7 +77,9 @@ export function settingsSummary(tab: SettingsTabId, s: SummaryState, t: T): stri
         firstDay: s.calendarFirstDayOfWeek,
       });
       return [
-        t(`calendar.views.${view}`, view[0].toUpperCase() + view.slice(1)),
+        view === '3day'
+          ? t('calendar.views.three_days', '3 days')
+          : t(`calendar.views.${view}`, view[0].toUpperCase() + view.slice(1)),
         t('settings.summary.week_starts', 'week starts {day}', { day }),
       ].join(' · ');
     }

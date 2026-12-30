@@ -116,7 +116,7 @@ export function normalizeBottomQuickActions(value: unknown): QuickAction[] {
   return out.slice(0, 3);
 }
 export type ArchiveMode = 'single' | 'year' | 'month';
-export type CalendarView = 'month' | 'week' | 'day' | 'agenda';
+export type CalendarView = 'month' | 'week' | '3day' | 'day' | 'agenda';
 // 0 = Sunday, 1 = Monday, 6 = Saturday (same values as the webmail).
 export type FirstDayOfWeek = 0 | 1 | 6;
 export type TimeFormat = '12h' | '24h';
@@ -831,7 +831,7 @@ const VALIDATORS: Partial<Record<keyof PersistedSettings, (v: unknown) => boolea
   widgetOpacities: (v) => !!v && typeof v === 'object' && !Array.isArray(v)
     && Object.values(v as Record<string, unknown>).every((x) => (WIDGET_OPACITIES as readonly unknown[]).includes(x)),
   archiveMode: oneOf(['single', 'year', 'month']),
-  calendarDefaultView: oneOf(['month', 'week', 'day', 'agenda']),
+  calendarDefaultView: oneOf(['month', 'week', '3day', 'day', 'agenda']),
   calendarFirstDayOfWeek: oneOf([0, 1, 6]),
   calendarTimeFormat: oneOf(['12h', '24h']),
   calendarHoverPreview: oneOf(['instant', 'delay-500ms', 'delay-1s', 'delay-2s', 'off']),

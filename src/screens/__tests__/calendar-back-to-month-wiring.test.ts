@@ -14,7 +14,7 @@ describe('calendar back to month wiring', () => {
   });
 
   it('forgets it when the view is changed another way', () => {
-    expect(src).toMatch(/\(mode: ViewMode\) => \{\s+setReturnToMonth\(false\);\s+if \(mode === viewMode\) return;/);
+    expect(src).toMatch(/\(mode: ViewMode\) => \{\s+setReturnToMonth\(false\);\s+if \(mode === viewMode\b/);
     expect(src).toMatch(/setSelectedDate\(date\);\s+setReturnToMonth\(false\);/);
   });
 

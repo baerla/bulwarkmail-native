@@ -17,6 +17,7 @@ import { useBackWhileFocused } from '../lib/use-back-while-focused';
 import { chosenSharedDefault, rememberSharedDefault } from '../lib/collection-defaults';
 import { useAuthStore } from '../stores/auth-store';
 import { TASK_CHIP_ID_PREFIX, multiDayCount } from '../lib/calendar-time-grid';
+import { initialCalendarView } from '../lib/calendar-initial-view';
 import { taskChips, visibleTasks } from '../lib/calendar-tasks';
 import {
   ArrowLeft,
@@ -201,12 +202,8 @@ export default function CalendarScreen() {
   const isPhone = windowWidth < 600;
   // "Today" is the day on a clock in the calendar's time zone.
   const [selectedDate, setSelectedDate] = React.useState(displayNow);
-  const initialViewMode: ViewMode =
-    calendarDefaultView === 'week' || calendarDefaultView === 'day' || calendarDefaultView === 'agenda'
-      ? calendarDefaultView
-      : isPhone
-        ? 'agenda'
-        : 'month';
+  const viewChosen = useSettingsStore((s) => s.explicitSettings.includes('calendarDefaultView'));
+  const initialViewMode: ViewMode = initialCalendarView(calendarDefaultView, viewChosen, isPhone);
   const [viewMode, setViewMode] = React.useState<ViewMode>(initialViewMode);
 
   // Scroll window (#759, webmail calendar-app): every view shows a window of
@@ -223,12 +220,18 @@ export default function CalendarScreen() {
   // The day the scrolled view shows at its top, while it differs from the focus.
   const [visibleDate, setVisibleDate] = React.useState<Date | null>(null);
   const [windowState, setWindowState] = React.useState<ScrollWindowState>(
-    () => freshScrollWindowState(initialViewMode, displayNow()),
+    () => freshScrollWindowState(windowMode(initialViewMode), displayNow()),
   );
   // The sideways-scrolling week and day grids assume a left-to-right strip;
   // right-to-left layouts keep them paged.
-  // Wider windows show more days in the multi-day view.
-  const multiDays = multiDayCount(windowWidth);
+  // Wider windows show more days in the multi-day view. Opened through the
+  // "3 days" setting it stays at three, until the view is picked again from
+  // the drawer, which offers the width's count.
+  const [threeDays, setThreeDays] = React.useState(initialViewMode === '3day');
+  const widthDays = multiDayCount(windowWidth);
+  const multiDays = threeDays ? 3 : widthDays;
+  // Three days where the drawer's entry says five or seven: not that entry.
+  const pinnedNarrow = viewMode === '3day' && multiDays !== widthDays;
   const freeScroll =
     calendarFreeScroll
     && ((viewMode !== 'week' && viewMode !== '3day' && viewMode !== 'day') || !I18nManager.isRTL);
@@ -545,14 +548,15 @@ export default function CalendarScreen() {
   const changeViewMode = React.useCallback(
     (mode: ViewMode) => {
       setReturnToMonth(false);
-      if (mode === viewMode) return;
+      if (mode === viewMode && !(mode === '3day' && pinnedNarrow)) return;
+      if (mode === '3day') setThreeDays(false);
       const date = visibleDate ?? focus.date;
       setViewMode(mode);
       setVisibleDate(null);
       setFocus((prev) => ({ date, nonce: prev.nonce + 1 }));
       setWindowState(freshScrollWindowState(windowMode(mode), date));
     },
-    [viewMode, visibleDate, focus.date],
+    [viewMode, visibleDate, focus.date, pinnedNarrow],
   );
 
   // A `/calendar/<view>/<date>` link (webmail applyCalendarDeepLink): the
@@ -599,15 +603,15 @@ export default function CalendarScreen() {
       { key: 'day', label: t('calendar.views.day', 'Day'), Icon: Columns1 },
       {
         key: '3day',
-        label: multiDays === 3
+        label: widthDays === 3
           ? t('calendar.views.three_days', '3 days')
-          : t('calendar.views.n_days', '{count, plural, one {# day} other {# days}}', { count: multiDays }),
+          : t('calendar.views.n_days', '{count, plural, one {# day} other {# days}}', { count: widthDays }),
         Icon: Columns3,
       },
       { key: 'week', label: t('calendar.views.week', 'Week'), Icon: Columns3 },
       { key: 'month', label: t('calendar.views.month', 'Month'), Icon: LayoutGrid },
     ],
-    [t, multiDays],
+    [t, widthDays],
   );
 
   // The month that drops down under the title; the title follows the month
@@ -1450,7 +1454,7 @@ export default function CalendarScreen() {
       <CalendarSidebarDrawer
         visible={sidebarVisible}
         views={viewOptions}
-        activeView={viewMode}
+        activeView={pinnedNarrow ? '' : viewMode}
         onSelectView={(key) => {
           setSidebarVisible(false);
           setMonthPanelOpen(false);
