@@ -24,6 +24,62 @@ index f818d97..32b6eea 100644
              intent,
              PendingIntent.FLAG_CANCEL_CURRENT
                  | PendingIntent.FLAG_MUTABLE
+diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetConfigurationActivity.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetConfigurationActivity.java
+index df8ad8a..0d69863 100644
+--- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetConfigurationActivity.java
++++ b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetConfigurationActivity.java
+@@ -43,8 +43,22 @@ public class RNWidgetConfigurationActivity extends ReactActivity {
+             getMainComponentName(),
+             DefaultNewArchitectureEntryPoint.getFabricEnabled()) {
+ 
++            @Override
++            protected void loadApp(String appKey) {
++                // The activity is exported, so any app can start it with any id or none.
++                if (!isOwnWidget()) {
++                    finish();
++                    return;
++                }
++                super.loadApp(appKey);
++            }
++
+             @Override
+             protected Bundle getLaunchOptions() {
++                // Asked for before loadApp, so this has to check as well.
++                if (!isOwnWidget()) {
++                    return null;
++                }
+                 Bundle initialProps = new Bundle();
+                 initialProps.putBundle("widgetInfo", getWidgetInfo());
+                 return initialProps;
+@@ -52,6 +66,12 @@ public class RNWidgetConfigurationActivity extends ReactActivity {
+         };
+     }
+ 
++    private boolean isOwnWidget() {
++        AppWidgetProviderInfo providerInfo = AppWidgetManager.getInstance(getApplicationContext())
++            .getAppWidgetInfo(getWidgetId());
++        return providerInfo != null && providerInfo.provider.getPackageName().equals(getPackageName());
++    }
++
+     private Bundle getWidgetInfo() {
+         Bundle widgetInfo = new Bundle();
+         int widgetId = getWidgetId();
+@@ -66,14 +86,8 @@ public class RNWidgetConfigurationActivity extends ReactActivity {
+     }
+ 
+     private int getWidgetId() {
+-        int widgetId = getIntent()
++        return getIntent()
+             .getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+-
+-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+-            finish();
+-        }
+-
+-        return widgetId;
+     }
+ 
+     private String getWidgetName(int widgetId) {
 diff --git a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java b/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java
 index 0f963f0..916a296 100644
 --- a/node_modules/react-native-android-widget/android/src/main/java/com/reactnativeandroidwidget/RNWidgetImageProvider.java

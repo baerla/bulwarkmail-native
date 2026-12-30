@@ -102,6 +102,7 @@ import { addShareListener, getInitialShare, shareAttachments } from './src/lib/s
 import { OfflineCacheBanner } from './src/components/OfflineCacheBanner';
 import { SessionTimeoutGuard } from './src/components/SessionTimeoutGuard';
 import { AppLockGate } from './src/components/AppLockGate';
+import { whenUnlocked } from './src/lib/app-lock';
 import { useOfflineCacheStore } from './src/stores/offline-cache-store';
 import { useOutboxStore } from './src/stores/outbox-store';
 import { runOfflineSync } from './src/lib/offline-sync';
@@ -131,6 +132,7 @@ async function switchToAccount(accountId: string): Promise<AccountSwitchResult> 
 }
 
 async function navigateToNotificationTap(payload: NotificationTapPayload): Promise<void> {
+  await whenUnlocked();
   if (!navigationRef.isReady()) return;
 
   // The notification carries the account it was generated for. If the user
@@ -157,6 +159,7 @@ async function navigateToNotificationTap(payload: NotificationTapPayload): Promi
 // under the account it was scheduled for. The target is parked for
 // CalendarScreen, which also picks it up when it mounts after a cold start.
 async function openCalendarReminder(target: CalendarReminderTarget): Promise<void> {
+  await whenUnlocked();
   if (!(await enterLinkAccount(navigationRef, target.appAccountId, switchToAccount))) return;
   setPendingCalendarOpen(target);
   // On a cold start the navigator mounts right after the auth gate flips.
@@ -171,6 +174,7 @@ async function openCalendarReminder(target: CalendarReminderTarget): Promise<voi
 // Deep links (bulwarkmobile://, webmail https permalinks, mailto:) and
 // Android share-sheet payloads all end up here once the navigator is ready.
 async function openDeepLink(link: DeepLink): Promise<void> {
+  await whenUnlocked();
   const ready = await waitForNavigationReady(navigationRef);
   if (!ready) return;
   const opened = await handleDeepLink(link, {
@@ -768,7 +772,7 @@ export default function App() {
     const openShared = (share: Parameters<typeof shareToDeepLink>[0]) => {
       const link = shareToDeepLink(share);
       if (link.kind === 'compose' && share.uris?.length) {
-        void waitForNavigationReady(navigationRef).then((ready) => {
+        void whenUnlocked().then(() => waitForNavigationReady(navigationRef)).then((ready) => {
           if (!ready || cancelled) return;
           navigationRef.navigate('Compose', {
             prefillTo: link.to,
@@ -839,6 +843,8 @@ export default function App() {
     if (!addAccountForLink) return;
     let cancelled = false;
     void (async () => {
+      // The login screen it opens asks in a dialog, which would cover the lock.
+      await whenUnlocked();
       for (let attempt = 0; attempt < 50 && !navigationRef.isReady(); attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 100));
         if (cancelled) return;

@@ -111,6 +111,11 @@ class BulwarkAppLockModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun isEnabled(promise: Promise) {
+        promise.resolve(isAppLockEnabled(reactApplicationContext))
+    }
+
+    @ReactMethod
     fun setAppLockEnabled(enabled: Boolean, promise: Promise) {
         try {
             prefs(reactApplicationContext).edit().putBoolean(KEY_ENABLED, enabled).apply()

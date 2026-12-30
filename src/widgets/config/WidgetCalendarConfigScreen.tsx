@@ -3,10 +3,11 @@
 // React root, not inside the app, so it reads the widget snapshot and the
 // account registry directly instead of hydrating the app's stores. Nothing
 // here may import a store or App wiring.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import type { WidgetConfigurationScreenProps } from 'react-native-android-widget';
 
+import { authenticateDevice, readAppLockEnabled } from '../../lib/app-lock';
 import { refreshSnapshot, readRegistry } from '../build';
 import { openClient } from '../jmap';
 import { loadCalendars, supportsCalendars } from '../calendar-jmap';
@@ -46,7 +47,7 @@ async function refreshDirectory(known: Dir): Promise<{ directory: Dir; stale: st
   return { directory, stale };
 }
 
-export default function WidgetCalendarConfigScreen({ widgetInfo, renderWidget, setResult }: WidgetConfigurationScreenProps) {
+function CalendarChoice({ widgetInfo, renderWidget, setResult }: WidgetConfigurationScreenProps) {
   const [snapshot, setSnapshot] = useState<WidgetSnapshot | null>(null);
   const [directory, setDirectory] = useState<Dir>([]);
   const [stale, setStale] = useState<string[]>([]);
@@ -174,7 +175,72 @@ export default function WidgetCalendarConfigScreen({ widgetInfo, renderWidget, s
   );
 }
 
+// The app lock covers this screen too: it is a React root of its own, without
+// AppLockGate, and names accounts and calendars. Nothing is loaded before the
+// unlock, and every opening asks, whatever the grace time.
+export default function WidgetCalendarConfigScreen(props: WidgetConfigurationScreenProps) {
+  const [unlocked, setUnlocked] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [locale, setLocale] = useState('en');
+  const system = useColorScheme();
+  const t = useMemo(() => makeFmt(locale, false).t, [locale]);
+  const p = system === 'dark' ? DARK : LIGHT;
+
+  const unlock = useCallback(async (language: string) => {
+    const say = makeFmt(language, false).t;
+    setError(null);
+    try {
+      const ok = await authenticateDevice(
+        say('settings.security.app_lock.prompt_title', 'Unlock Bulwark'),
+        say('settings.security.app_lock.prompt_subtitle', 'Confirm your device credentials to continue.'),
+      );
+      if (ok) setUnlocked(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : say('settings.security.app_lock.failed', 'Could not verify your device credentials.'));
+    }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const [enabled, snapshot] = await Promise.all([readAppLockEnabled(), loadSnapshot()]);
+      if (!alive) return;
+      const language = snapshot?.locale ?? 'en';
+      setLocale(language);
+      if (!enabled) {
+        setUnlocked(true);
+        return;
+      }
+      setLocked(true);
+      await unlock(language);
+    })();
+    return () => { alive = false; };
+  }, [unlock]);
+
+  if (unlocked) return <CalendarChoice {...props} />;
+  return (
+    <View style={[styles.root, styles.lock, { backgroundColor: String(p.bg) }]}>
+      {locked && (
+        <>
+          <Text style={[styles.title, { color: String(p.fg) }]}>{t('settings.security.app_lock.locked_title', 'Bulwark is locked')}</Text>
+          {error ? <Text style={{ color: String(p.muted), textAlign: 'center' }}>{error}</Text> : null}
+          <View style={styles.actions}>
+            <Pressable accessibilityRole="button" onPress={() => props.setResult('cancel')} style={styles.button}>
+              <Text style={{ color: String(p.fg) }}>{t('common.cancel', 'Cancel')}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => void unlock(locale)} style={[styles.button, { backgroundColor: String(p.primary) }]}>
+              <Text style={{ color: String(p.primaryFg), fontWeight: '600' }}>{t('settings.security.app_lock.unlock', 'Unlock')}</Text>
+            </Pressable>
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  lock: { alignItems: 'center', justifyContent: 'center', gap: 16 },
   root: { flex: 1, padding: 20, paddingTop: 48 },
   title: { fontSize: 20, fontWeight: '700', marginBottom: 16 },
   segment: { flexDirection: 'row', borderRadius: 10, padding: 3, marginBottom: 16 },

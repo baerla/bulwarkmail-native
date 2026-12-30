@@ -9,6 +9,7 @@ import {
   isDeviceAuthInProgress,
   isDevicePromptOpen,
   isLeavingApp,
+  setAppLockState,
   shouldLockAfterBackground,
   syncNativeAppLockEnabled,
 } from '../lib/app-lock';
@@ -30,7 +31,13 @@ export function AppLockGate() {
   const appLockEnabled = useSettingsStore((s) => s.appLockEnabled);
   const appLockGraceSeconds = useSettingsStore((s) => s.appLockGraceSeconds);
 
-  const [locked, setLocked] = React.useState(() => getInitialAppLockEnabled());
+  const [locked, setLockedState] = React.useState(() => getInitialAppLockEnabled());
+  // Links and notification taps wait on this (whenUnlocked), so it is told at
+  // once rather than after the next render.
+  const setLocked = React.useCallback((next: boolean) => {
+    setAppLockState({ locked: next });
+    setLockedState(next);
+  }, []);
   const [privacyCover, setPrivacyCover] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [unlocking, setUnlocking] = React.useState(false);
@@ -62,10 +69,11 @@ export function AppLockGate() {
       authenticatingRef.current = false;
       setUnlocking(false);
     }
-  }, [t]);
+  }, [t, setLocked]);
 
   React.useEffect(() => {
     if (!hydrated) return;
+    setAppLockState({ enabled: appLockEnabled });
     void syncNativeAppLockEnabled(appLockEnabled);
     if (!appLockEnabled) {
       initializedRef.current = true;
@@ -80,7 +88,7 @@ export function AppLockGate() {
       setLocked(true);
       void promptUnlock();
     }
-  }, [hydrated, appLockEnabled, promptUnlock]);
+  }, [hydrated, appLockEnabled, promptUnlock, setLocked]);
 
   React.useEffect(() => {
     if (!hydrated || !appLockEnabled) return undefined;
@@ -109,7 +117,7 @@ export function AppLockGate() {
       }
     });
     return () => sub.remove();
-  }, [hydrated, appLockEnabled, appLockGraceSeconds, promptUnlock]);
+  }, [hydrated, appLockEnabled, appLockGraceSeconds, promptUnlock, setLocked]);
 
   if (!locked && !privacyCover) return null;
 
