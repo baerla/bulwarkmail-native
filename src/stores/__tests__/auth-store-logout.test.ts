@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Signing out of the active account: the app moves on to the next signed-in
 // account, and to the sign-in screen after the last one.
@@ -126,10 +126,13 @@ vi.mock('../../device-sync/app/lifecycle', async (importOriginal) => {
 });
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NativeModules } from 'react-native';
 import type { JMAPSession } from '../../api/types';
 import { AuthenticationError, NetworkError, jmapClient } from '../../api/jmap-client';
 import { forgetRefreshRotations } from '../../lib/oauth';
 import { clearAppCookies } from '../../lib/app-cookies';
+import { rescueDraft, rescuedDrafts } from '../../lib/compose-rescue';
+import { unsentWorkOf } from '../../lib/unsent-work';
 import { releaseDeviceSyncBeforeSignOut } from '../../device-sync/app/lifecycle';
 import {
   forgetActivity,
@@ -145,6 +148,8 @@ import { useAccountStore } from '../account-store';
 import { useAuthStore } from '../auth-store';
 import { useEmailStore } from '../email-store';
 import { useOutboxStore } from '../outbox-store';
+import { useOfflineCacheStore } from '../offline-cache-store';
+import { useVacationStore } from '../vacation-store';
 import { useSearchHistoryStore } from '../search-history-store';
 import { useCalendarSubscriptionsStore, type CalendarSubscription } from '../calendar-subscriptions-store';
 
@@ -393,6 +398,172 @@ describe('what a sign-out leaves behind', () => {
     expect(clearAccountSpy).toHaveBeenCalledWith(B);
     expect(useAccountStore.getState().accounts.map((a) => a.id)).toEqual([A]);
     clearAccountSpy.mockRestore();
+  });
+});
+
+describe('the out-of-office reply of an account that signs out', () => {
+  it.each(['logout', 'logoutAll'] as const)('is not shown after %s', async (signOut) => {
+    await signedIn(A);
+    useVacationStore.setState({ hasLoaded: true, isEnabled: true, subject: 'Away' });
+
+    await useAuthStore.getState()[signOut]();
+
+    expect(useVacationStore.getState()).toMatchObject({ hasLoaded: false, isEnabled: false, subject: '' });
+  });
+});
+
+describe('the mail notifications of an account that signs out', () => {
+  // What the tray holds when each account's notifications are cleared: its
+  // credentials have to be gone by then, so that no push finds new mail.
+  const cleared: string[] = [];
+  const registered: number[] = [];
+  const startedWith: string[][] = [];
+  const credentialsGone = new Set<string>();
+
+  beforeEach(() => {
+    cleared.length = 0;
+    registered.length = 0;
+    startedWith.length = 0;
+    credentialsGone.clear();
+    vi.mocked(jmapClient.clearAccountCredentials).mockImplementation(async (id) => { credentialsGone.add(id); });
+    vi.mocked(jmapClient.clearAllCredentials).mockImplementation(async (ids) => { ids?.forEach((id) => credentialsGone.add(id)); });
+    (NativeModules as Record<string, unknown>).BulwarkFcm = {
+      clearMailNotifications: async (id: string) => {
+        cleared.push(id === 'plain' || credentialsGone.has(id) ? id : `${id} too early`);
+        registered.push(useAccountStore.getState().accounts.length);
+      },
+      clearOtherMailNotifications: async (ids: string[]) => { startedWith.push(ids); },
+    };
+  });
+  afterEach(() => {
+    delete (NativeModules as Record<string, unknown>).BulwarkFcm;
+    vi.mocked(jmapClient.clearAccountCredentials).mockImplementation(async () => undefined);
+    vi.mocked(jmapClient.clearAllCredentials).mockImplementation(async () => undefined);
+  });
+
+  it('go when the active account signs out, and the next one keeps its own', async () => {
+    await signedIn(A, B);
+    await useAuthStore.getState().logout();
+    await settle();
+    expect(cleared).toEqual([A]);
+  });
+
+  it('go when another account is removed', async () => {
+    await signedIn(A, B);
+    await useAuthStore.getState().removeAccount(B);
+    expect(cleared).toEqual([B]);
+  });
+
+  it('go for every account when all sign out, with those that name none', async () => {
+    await signedIn(A, B);
+    await useAuthStore.getState().logoutAll({ keepUnsent: true });
+    expect(cleared).toEqual([A, B, 'plain']);
+    // Both before the first one leaves the registry.
+    expect(registered.slice(0, 2)).toEqual([2, 2]);
+  });
+
+  it('go at a start when they are of an account that is not registered any more', async () => {
+    await signedIn(A, B);
+    await useAuthStore.getState().restoreSession();
+    expect(startedWith).toEqual([[A, B]]);
+  });
+
+  it('stay when the sign-in of an account is refused', async () => {
+    await signedIn(A, B);
+    client.loadErrors = { [B]: new AuthenticationError('Invalid credentials') };
+    await useAuthStore.getState().switchAccount(B);
+    expect(useAccountStore.getState().getAccountById(B)?.needsSignIn).toBe(true);
+    expect(cleared).toEqual([]);
+  });
+});
+
+describe('the offline mail of an account that signs out', () => {
+  const offline = () => useOfflineCacheStore.getState();
+  const storedFor = async (id: string) =>
+    (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith('webmail:offline-cache:') && key.includes(id));
+
+  async function keepsMail(...ids: string[]): Promise<void> {
+    for (const id of ids) {
+      await offline().setAccount(id);
+      await offline().put({ id: 'm1', receivedAt: '2026-01-01T00:00:00Z' } as never, 10);
+      offline().setChoice(id, { days: 7 });
+    }
+    await offline().setAccount(client.served);
+    await settle();
+  }
+
+  it('goes when the active account signs out, and the next one keeps its own', async () => {
+    await signedIn(A, B);
+    await keepsMail(A, B);
+    expect(await storedFor(A)).toHaveLength(2);
+
+    await useAuthStore.getState().logout();
+    await settle();
+
+    expect(await storedFor(A)).toEqual([]);
+    expect(offline().choices[A]).toBeUndefined();
+    expect(await storedFor(B)).toHaveLength(2);
+    expect(offline().choices[B]).toEqual({ days: 7 });
+  });
+
+  it('goes when another account is removed', async () => {
+    await signedIn(A, B);
+    await keepsMail(A, B);
+
+    await useAuthStore.getState().removeAccount(B);
+
+    expect(await storedFor(B)).toEqual([]);
+    expect(await storedFor(A)).toHaveLength(2);
+  });
+
+  it('goes for every account when all sign out', async () => {
+    await signedIn(A, B);
+    await keepsMail(A, B);
+
+    await useAuthStore.getState().logoutAll();
+
+    expect([...await storedFor(A), ...await storedFor(B)]).toEqual([]);
+    expect(offline().choices).toEqual({});
+  });
+});
+
+describe('what was not sent yet when everyone signs out', () => {
+  const unsent = async (id: string) => {
+    await useOutboxStore.getState().setAccount(id);
+    const queued = useOutboxStore.getState().entries.length;
+    await useOutboxStore.getState().setAccount(null);
+    return { queued, drafts: (await rescuedDrafts(id)).length };
+  };
+
+  async function leaveUnsent(...ids: string[]): Promise<void> {
+    for (const id of ids) {
+      await useOutboxStore.getState().setAccount(id);
+      useOutboxStore.getState().enqueue({ kind: 'destroy', emailId: 'm1' });
+      await rescueDraft(id, { id: 'c1', savedAt: 0, outgoing: {} as never, draftsMailboxId: 'd' });
+    }
+    await useOutboxStore.getState().setAccount(client.served);
+  }
+
+  it('is dropped for every account when the user signs out', async () => {
+    await signedIn(A, B);
+    await leaveUnsent(A, B);
+    // What the sign-out dialog warns of.
+    expect(await unsentWorkOf([A, B])).toEqual({ messages: 2, changes: 2 });
+
+    await useAuthStore.getState().logoutAll();
+
+    expect(await unsent(A)).toEqual({ queued: 0, drafts: 0 });
+    expect(await unsent(B)).toEqual({ queued: 0, drafts: 0 });
+  });
+
+  it('waits for the next sign-in when a session limit signs out', async () => {
+    await signedIn(A, B);
+    await leaveUnsent(A, B);
+
+    await useAuthStore.getState().logoutAll({ keepUnsent: true });
+
+    expect(await unsent(A)).toEqual({ queued: 1, drafts: 1 });
+    expect(await unsent(B)).toEqual({ queued: 1, drafts: 1 });
   });
 });
 

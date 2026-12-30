@@ -12,7 +12,7 @@ import {
   ArrowUp, ArrowDown, ChevronUp,
   TrashX, Mail, CalendarClock,
   Stack2,
-  CursorText, Share, MoreVertical,
+  CursorText, Share, MoreVertical, Globe,
   type AppIcon,
 } from './icons';
 import { moveSharedMailAccountBy, sharedMailOrderIds, sortSharedMailAccounts } from '../lib/shared-mail-order';
@@ -41,6 +41,7 @@ import { jmapClient } from '../api/jmap-client';
 import {
   markMailboxesAsRead, emptyMailbox, moveMailboxEmailsToTrash, createMailbox, updateMailbox, deleteMailbox,
 } from '../api/email';
+import { assertSignedIn, signedInLogin } from '../api/signed-in-login';
 import { useTagCountsStore } from '../stores/tag-counts-store';
 import { sidebarTagRows } from '../lib/keyword-nesting';
 import { supportsMailboxSharing } from '../api/delegation';
@@ -52,7 +53,8 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/types';
 import type { Mailbox } from '../api/types';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
-import { confirmSignOut } from '../lib/sign-out-confirm';
+import { confirmSignOut, withUnsentWarning } from '../lib/sign-out-confirm';
+import { unsentWorkOf } from '../lib/unsent-work';
 import { SafeAreaModal } from './SafeAreaModal';
 import { VacationDrawerBanner } from './VacationDrawerBanner';
 import { DrawerPanel } from './DrawerPanel';
@@ -64,6 +66,7 @@ import {
   isAccountMuted, isMailboxMuted, mailboxOverridesForAccount, resetMailboxMutes, setAccountMuted, setMailboxMuted,
   type NotificationMutes,
 } from '../lib/notification-mutes';
+import { openUnreadFolder } from '../lib/open-unread-folder';
 import { serverSupportsEmailPush } from '../lib/push-notifications';
 import { mailboxIcon } from './mailbox-icons';
 import { useSheetBottomInset } from '../lib/sheet-bottom-inset';
@@ -72,6 +75,7 @@ import { compactSharedTree, type CompactMailboxNode } from '../lib/compact-share
 import { useNetworkStore } from '../stores/network-store';
 import { unreadRowLabel } from '../lib/unread-row-label';
 import { DOCKED_WIDTH } from '../lib/use-layout';
+import { openSidebarApp, useMobileSidebarApps } from '../lib/sidebar-apps';
 
 const CHEVRON_SLOT = 20;
 const INDENT_STEP = 12;
@@ -82,6 +86,7 @@ const STORAGE_KEYS = {
   foldersExpanded: 'sidebar:foldersExpanded',
   tagsExpanded: 'sidebar:tagsExpanded',
   collapsedTags: 'sidebar:collapsedTags',
+  appsExpanded: 'sidebar:appsExpanded',
   unifiedExpanded: 'sidebar:unifiedExpanded',
 };
 // The shared accounts' order, per login (lib/shared-mail-order.ts).
@@ -385,6 +390,8 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
 
   const [foldersExpanded, setFoldersExpanded] = React.useState(true);
   const [tagsExpanded, setTagsExpanded] = React.useState(true);
+  const [appsExpanded, setAppsExpanded] = React.useState(true);
+  const sidebarApps = useMobileSidebarApps();
   const [unifiedExpanded, setUnifiedExpanded] = React.useState(false);
   const [expandedFolders, setExpandedFolders] = React.useState<Set<string>>(() => new Set());
   // Parent tags the user folded; every other parent shows its children, as
@@ -413,12 +420,13 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
   React.useEffect(() => {
     void (async () => {
       try {
-        const [rawExp, rawFld, rawTags, rawUnified, rawCollapsedTags] = await Promise.all([
+        const [rawExp, rawFld, rawTags, rawUnified, rawCollapsedTags, rawApps] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEYS.expanded),
           AsyncStorage.getItem(STORAGE_KEYS.foldersExpanded),
           AsyncStorage.getItem(STORAGE_KEYS.tagsExpanded),
           AsyncStorage.getItem(STORAGE_KEYS.unifiedExpanded),
           AsyncStorage.getItem(STORAGE_KEYS.collapsedTags),
+          AsyncStorage.getItem(STORAGE_KEYS.appsExpanded),
         ]);
         if (rawCollapsedTags) {
           try {
@@ -444,6 +452,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
         }
         if (rawFld != null) setFoldersExpanded(rawFld === 'true');
         if (rawTags != null) setTagsExpanded(rawTags === 'true');
+        if (rawApps != null) setAppsExpanded(rawApps === 'true');
         if (rawUnified != null) setUnifiedExpanded(rawUnified === 'true');
       } catch { /* ignore */ }
     })();
@@ -533,9 +542,9 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
   // Tap the unread count → the folder filtered to unread (webmail sidebar).
   const handleSelectUnread = React.useCallback((id: string) => {
     showMailFolders();
-    void selectMailbox(id).then(() => setFilters({ isUnread: true }));
+    void openUnreadFolder(useEmailStore, id);
     onClose();
-  }, [selectMailbox, setFilters, onClose]);
+  }, [onClose]);
 
   const toggleTagExpand = React.useCallback((id: string) => {
     setCollapsedTags((prev) => {
@@ -617,9 +626,17 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
     if (!canMute) return;
     setSheet({ title: username ?? t('sidebar.folders', 'Folders'), actions: muteActionsForAccount(muteAccountOf()) });
   };
-  const runFolderAction = async (label: string, work: () => Promise<unknown>, affectsCurrent: boolean) => {
+  // `login`: the one the folder was picked in, for work confirmed in an alert
+  // that a switch of accounts leaves open.
+  const runFolderAction = async (
+    label: string,
+    work: () => Promise<unknown>,
+    affectsCurrent: boolean,
+    login = signedInLogin(),
+  ) => {
     setBusy(true);
     try {
+      assertSignedIn(login);
       await work();
     } catch (err) {
       Alert.alert(label, err instanceof Error ? err.message : String(err));
@@ -647,6 +664,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
     if (!mb) return;
     const name = localizeMailboxName(mb.role, mb.name, t);
     const ref = refFor(mb);
+    const login = signedInLogin();
     const subtree = mailboxSubtreeIds(mailboxes, mb.id);
     const actions: SheetAction[] = [
       { key: 'read', label: t('mailbox_context_menu.mark_folder_read', 'Mark folder as read'), icon: CheckCheck, onPress: () => markRead([mb.id]) },
@@ -700,6 +718,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
                 t('mailbox_context_menu.toast_error_empty', 'Failed to empty folder'),
                 () => emptyMailbox(ref.id, ref.accountId),
                 currentMailboxId === mb.id,
+                login,
               ),
             },
           ],
@@ -733,6 +752,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
                     ? moveMailboxEmailsToTrash(ref.id, trash.originalId ?? trash.id, ref.accountId)
                     : emptyMailbox(ref.id, ref.accountId)),
                   currentMailboxId === mb.id,
+                  login,
                 ),
               },
             ],
@@ -812,6 +832,7 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
                   }
                 },
                 false,
+                login,
               ),
             },
           ],
@@ -1004,11 +1025,12 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
     return email && accountDisplayName !== email ? email : '';
   }, [accountDisplayName, accountEmailFull, activeAccount, accounts, needsServerLine]);
 
-  const confirmRemoveAccount = (acc: { id: string; email: string; username: string }) => {
+  const confirmRemoveAccount = async (acc: { id: string; email: string; username: string }) => {
     const label = acc.email || acc.username;
+    const unsent = await unsentWorkOf([acc.id]);
     Alert.alert(
       t('sidebar.remove_account', 'Remove account'),
-      t('sidebar.remove_account_confirm', `Remove ${label} from this device? You can add it back later.`, { account: label }),
+      withUnsentWarning(t, t('sidebar.remove_account_confirm', `Remove ${label} from this device? You can add it back later.`, { account: label }), unsent),
       [
         { text: t('common.cancel', 'Cancel'), style: 'cancel' },
         {
@@ -1083,7 +1105,16 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
                         void requestReauth(acc.id);
                         return;
                       }
-                      if (isActive) return;
+                      if (isActive) {
+                        // While a switch is under way this is the account it
+                        // leaves: the tap calls it off. Otherwise nothing happens.
+                        if (useAuthStore.getState().isLoading) {
+                          setAccountMenuOpen(false);
+                          onClose();
+                        }
+                        void switchAccount(acc.id);
+                        return;
+                      }
                       setAccountMenuOpen(false);
                       onClose();
                       // The account's own mail, not a unified view left open.
@@ -1216,7 +1247,9 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
               ]}
               onPress={() => {
                 setAccountMenuOpen(false);
-                confirmSignOut(t, { account: accountEmailFull || undefined }, () => { onClose(); void logout(); });
+                void unsentWorkOf(activeAccountId ? [activeAccountId] : []).then((unsent) => {
+                  confirmSignOut(t, { account: accountEmailFull || undefined, unsent }, () => { onClose(); void logout(); });
+                });
               }}
             >
               <LogOut size={16} color={c.textSecondary} />
@@ -1232,7 +1265,9 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
                 ]}
                 onPress={() => {
                   setAccountMenuOpen(false);
-                  confirmSignOut(t, { all: true }, () => { onClose(); void logoutAll(); });
+                  void unsentWorkOf(accounts.map((a) => a.id)).then((unsent) => {
+                    confirmSignOut(t, { all: true, unsent }, () => { onClose(); void logoutAll(); });
+                  });
                 }}
               >
                 <LogOut size={16} color={c.error} />
@@ -1468,6 +1503,36 @@ export default function SidebarDrawer({ visible, onClose, docked = false, openAc
                   onToggleExpand={() => {}}
                 />
               )}
+            </>
+          )}
+
+          {/* Sidebar apps with "Show on mobile" */}
+          {sidebarApps.length > 0 && (
+            <>
+              <Pressable style={styles.sectionHeader} onPress={() => toggleSection('appsExpanded', setAppsExpanded)}>
+                {appsExpanded ? (
+                  <ChevronDown size={14} color={c.textMuted} />
+                ) : (
+                  <ChevronRight size={14} color={c.textMuted} />
+                )}
+                <Text style={styles.sectionHeaderText}>{t('settings.tab_groups.apps', 'Apps')}</Text>
+              </Pressable>
+              {appsExpanded && sidebarApps.map((app) => (
+                <SidebarRow
+                  key={app.id}
+                  icon={<Globe size={16} color={c.textSecondary} />}
+                  label={app.name}
+                  depth={0}
+                  isSelected={false}
+                  unread={0}
+                  total={0}
+                  showTotal={false}
+                  hasChildren={false}
+                  isExpanded={false}
+                  onPress={() => { onClose(); void openSidebarApp(app); }}
+                  onToggleExpand={() => {}}
+                />
+              ))}
             </>
           )}
         </ScrollView>

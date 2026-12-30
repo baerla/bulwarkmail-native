@@ -14,7 +14,7 @@ import {
 } from '../api/files';
 import { jmapClient } from '../api/jmap-client';
 import type { FileNode } from '../api/types';
-import { acceptedFileName } from './file-name-rules';
+import { acceptedFileName, composedName } from './file-name-rules';
 import { getUniqueName } from './filenode-name';
 
 /** The Files trash the webmail keeps (lib/files-trash): hidden like any dot folder. */
@@ -43,6 +43,20 @@ export function pickerEntries(nodes: FileNode[], parentId: string | null, folder
       const bf = fileNodeKind(b) === 'directory' ? 0 : 1;
       return af - bf || a.name.localeCompare(b.name);
     });
+}
+
+/**
+ * The size of all files a message carries, for the server's limit: the ones
+ * listed and the ones just added, which the list may not show yet.
+ */
+export function attachedFilesSize<T extends { localId: string; size: number; inline: boolean; error?: string }>(
+  listed: readonly T[],
+  added: readonly T[],
+): number {
+  const known = new Set(listed.map((a) => a.localId));
+  return [...listed, ...added.filter((a) => !known.has(a.localId))]
+    .filter((a) => !a.inline && !a.error)
+    .reduce((sum, a) => sum + a.size, 0);
 }
 
 /** The folders from My files down to `folderId`, for the picker's path. */
@@ -97,7 +111,7 @@ export async function saveAttachmentToFiles(
   const taken = new Set(
     (await getAllFileNodes())
       .filter((n) => !n.isShared && (n.parentId ?? null) === parentId)
-      .map((n) => n.name),
+      .map((n) => composedName(n.name)),
   );
   const name = getUniqueName(acceptedFileName(attachment.name || 'attachment', getFileNameRules()), taken);
   let blobId: string;

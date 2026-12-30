@@ -6,14 +6,14 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Image as ImageIcon, FishHook, UserCheck } from './icons';
 import type { Email } from '../api/types';
-import { extractCidRefs } from '../lib/email-html';
+import { cidForms, extractCidRefs } from '../lib/email-html';
 import { messageBodyNavigation, WEBVIEW_ORIGIN_WHITELIST, type WebViewNavigationDecision } from '../lib/webview-navigation';
 import { buildEmailDarkModeScript, emailDarkCanvas, emailDarkCanvasColor } from '../lib/email-dark-mode';
 import { hasTruncatedDisplayedBody, pickEmailBody, selectRenderableHtml } from '../lib/email-body';
 import { buildQuoteCollapseScript } from '../lib/quote-collapse';
 import { bodyDocument, buildBodyDocument } from '../lib/email-body-document';
 import { estimateBodyHeight, lastBodyHeight, rememberBodyHeight } from '../lib/body-heights';
-import { parseMailtoUrl } from '../lib/unsubscribe';
+import { parseMailtoUrl } from '../lib/mailto';
 import { fetchInlineImageDataUri } from '../lib/email-export';
 import { fetchInlineWithRetry, INLINE_IMAGE_CONCURRENCY, runWithConcurrency } from '../lib/inline-images';
 import { isSenderContentTrusted, isTrustedSendersSyncOn } from '../lib/trusted-senders';
@@ -678,7 +678,7 @@ export default function EmailBodyView({
       byCid.set(att.cid.replace(/^<|>$/g, ''), att);
     }
     const toFetch = refs
-      .map((ref) => ({ ref, att: byCid.get(ref) }))
+      .map((ref) => ({ ref, att: cidForms(ref).map((id) => byCid.get(id)).find(Boolean) }))
       .filter((x): x is { ref: string; att: NonNullable<ReturnType<typeof byCid.get>> } => !!x.att);
     if (toFetch.length === 0) return;
 
@@ -779,8 +779,13 @@ export default function EmailBodyView({
   const [webviewGen, setWebviewGen] = React.useState(0);
   const retriedRenderRef = React.useRef<string | null>(null);
   const renderKey = `${email.id}:${source.html.length}:${source.html.slice(0, 64)}`;
+  // iOS ends the process of a page whenever it needs the memory, so a
+  // message that had been on screen for a while is loaded again each time.
+  const loadedAtRef = React.useRef(0);
   const handleRenderProcessGone = React.useCallback(() => {
-    if (retriedRenderRef.current === renderKey) return;
+    const stoodAWhile = Platform.OS === 'ios' && loadedAtRef.current > 0 && Date.now() - loadedAtRef.current > 5000;
+    loadedAtRef.current = 0;
+    if (retriedRenderRef.current === renderKey && !stoodAWhile) return;
     retriedRenderRef.current = renderKey;
     setWebviewGen((g) => g + 1);
   }, [renderKey]);
@@ -818,9 +823,9 @@ export default function EmailBodyView({
       + (prepared.isHtml ? buildQuoteCollapseScript(quoteLabels) : '')
       + (prepared.isHtml ? IMG_FIXUP_SCRIPT : '')
       + (prepared.isHtml && reduceMotion ? buildPauseAnimatedImagesScript(pauseLabels) : '')
-      + (prepared.recolorDark ? buildEmailDarkModeScript({ remoteContentAllowed: !shouldBlock, canvas: emailDarkCanvas(darkCanvas) }) : '')
+      + (prepared.recolorDark ? buildEmailDarkModeScript({ remoteContentAllowed: !shouldBlock, canvas: emailDarkCanvas(darkCanvas), ownDarkStyles: prepared.hasNativeDark }) : '')
       + buildHeightReporterScript(baseZoom) + SWIPE_DETECTOR + PINCH_ZOOM + LINK_HOLD_SCRIPT,
-    [prepared.isHtml, prepared.recolorDark, shouldBlock, darkCanvas, quoteLabels, textFactor, reduceMotion, pauseLabels, baseZoom],
+    [prepared.isHtml, prepared.recolorDark, shouldBlock, darkCanvas, quoteLabels, textFactor, reduceMotion, pauseLabels, baseZoom, prepared.hasNativeDark],
   );
 
   React.useEffect(() => {
@@ -893,11 +898,12 @@ export default function EmailBodyView({
   // mailto: links inside the body open the app's own composer with the parsed
   // recipients/subject/body rather than the OS mail handler (webmail 1.8.1).
   const openMailto = (url: string) => {
-    const fields = parseMailtoUrl(url);
+    const fields = parseMailtoUrl(url, { forComposer: true });
     if (!fields) return;
     navigation.navigate('Compose', {
       prefillTo: fields.to.map((address) => ({ email: address })),
-      prefillCc: fields.cc?.map((address) => ({ email: address })),
+      prefillCc: fields.cc.length > 0 ? fields.cc.map((address) => ({ email: address })) : undefined,
+      prefillBcc: fields.bcc.length > 0 ? fields.bcc.map((address) => ({ email: address })) : undefined,
       prefillSubject: fields.subject,
       prefillBody: fields.body,
     });
@@ -973,6 +979,7 @@ export default function EmailBodyView({
           onMessage={onMessage}
           onLoadEnd={() => {
             perfLap('open-message', 'webview-loaded');
+            loadedAtRef.current = Date.now();
             // A (re)load resets the page's zoom state to 1 — drop any host-side
             // scroll locks so they can't go stale (e.g. cid images arriving
             // reload the source mid-zoom).
@@ -1009,6 +1016,7 @@ export default function EmailBodyView({
           mixedContentMode="never"
           overScrollMode="never"
           onRenderProcessGone={handleRenderProcessGone}
+          onContentProcessDidTerminate={handleRenderProcessGone}
           style={[styles.webview, Platform.OS === 'android' && { opacity: 0.99 }]}
           containerStyle={styles.webviewContainer}
           // A long press on a link opens the app's sheet, not iOS's preview.

@@ -22,7 +22,7 @@ import { reconcileIcsUtcTimes } from '../lib/ics-utc-times';
 import { publishRemoteFeedMirrorIds } from '../lib/calendar-feed-mirrors';
 import { readServerPrimaryAccountId } from '../lib/server-fingerprint';
 import { useAccountStore } from './account-store';
-import { CalendarAccountChangedError, calendarStoreGeneration, useCalendarStore } from './calendar-store';
+import { CalendarAccountChangedError, calendarStoreGeneration, ImportRefusedError, useCalendarStore } from './calendar-store';
 import { t } from './locale-store';
 
 export interface CalendarSubscription {
@@ -46,6 +46,11 @@ export interface CalendarSubscription {
   localAccountId?: string;
   /** Minutes between automatic refreshes (default 60). */
   refreshIntervalMinutes?: number;
+  /**
+   * The mirror still holds events of the address before the current one:
+   * until a sync has taken them out, one may remove most of the mirror.
+   */
+  urlChanged?: boolean;
   lastSyncAt: number | null;
   lastError: string | null;
 }
@@ -119,6 +124,12 @@ export function currentLocalAccountId(): string | null {
   const { username, serverUrl } = jmapClient;
   if (!jmapClient.isConnected || !username || !serverUrl) return null;
   return generateAccountId(username, serverUrl);
+}
+
+/** Whether `sub` was made in another account than the one the client serves: its mirror is there. */
+function ofAnotherAccount(sub: CalendarSubscription): boolean {
+  const current = currentLocalAccountId();
+  return !!sub.localAccountId && !!current && sub.localAccountId !== current;
 }
 
 // The mirror calendar is recognised by the name the subscription gave it.
@@ -265,20 +276,25 @@ async function fetchAndParseFeed(url: string, scope: SyncScope): Promise<Partial
  * another calendar. One made for this sync has nothing to drop or update.
  * Every request names the account the sync started in, and the sync stops
  * once the client serves another (SubscriptionAccountChangedError).
+ * `urlChanged`: the mirror holds the events of another feed, so most of them
+ * may go at once.
  * Resolves to what the sync has to say for lastError (events it kept that
- * the feed left out), else null.
+ * the feed left out, or the server refused), else null, and whether the mirror holds only this
+ * feed's events now (`pruned`).
  */
 async function syncFeedIntoCalendar(
   calendarId: string,
   url: string,
   linkedBefore: boolean,
   scope: SyncScope,
-): Promise<string | null> {
+  urlChanged = false,
+): Promise<{ warning: string | null; pruned: boolean }> {
   const { accountId } = scope;
   const parsed = await fetchAndParseFeed(url, scope);
   let toImport = parsed;
   let wrote = false;
   let warning: string | null = null;
+  let pruned = !linkedBefore;
 
   if (linkedBefore) {
     const parsedUids = new Set(parsed.map((e) => e.uid).filter(Boolean) as string[]);
@@ -294,7 +310,7 @@ async function syncFeedIntoCalendar(
       // A feed that drops most of a sizeable mirror at once is more likely
       // broken (an error page that still parses, a server's partial answer)
       // than emptied: the events stay, and the sync says so.
-      if (existing.length >= MASS_REMOVAL_MIN_EVENTS && stale.length > existing.length / 2) {
+      if (!urlChanged && existing.length >= MASS_REMOVAL_MIN_EVENTS && stale.length > existing.length / 2) {
         warning = t(
           'calendar.subscription.mass_removal',
           'The feed left out {count} of the {total} events at once. They were kept in case the feed is broken.',
@@ -319,6 +335,7 @@ async function syncFeedIntoCalendar(
         wrote = true;
         assertScope(scope);
       }
+      pruned = warning === null;
 
       const kept = existing.filter((e) =>
         e.uid && parsedUids.has(e.uid) && Object.keys(e.calendarIds || {}).length === 1);
@@ -347,9 +364,21 @@ async function syncFeedIntoCalendar(
 
   assertScope(scope);
   // importEvents shows what it brought in; deletions and changes alone need a reload.
-  if (toImport.length > 0) await useCalendarStore.getState().importEvents(toImport, calendarId);
-  else if (wrote) await useCalendarStore.getState().refresh();
-  return warning;
+  let imported = false;
+  if (toImport.length > 0) {
+    try {
+      await useCalendarStore.getState().importEvents(toImport, calendarId);
+      imported = true;
+    } catch (err) {
+      // An event the server never takes is the only new one on every later
+      // sync: the mirror is as far in step as it gets, so the sync is done.
+      // A request that failed is no such refusal: the next sync tries again.
+      if (!linkedBefore || !(err instanceof ImportRefusedError) || err.interrupted) throw err;
+      warning ??= err.message;
+    }
+  }
+  if (!imported && wrote) await useCalendarStore.getState().refresh();
+  return { warning, pruned };
 }
 
 export const useCalendarSubscriptionsStore = create<SubscriptionsState>()(
@@ -413,7 +442,7 @@ export const useCalendarSubscriptionsStore = create<SubscriptionsState>()(
 
       updateSubscription: async (id, updates) => {
         const sub = get().subscriptions.find((s) => s.id === id);
-        if (!sub) return;
+        if (!sub || ofAnotherAccount(sub)) return;
         const changes: Partial<CalendarSubscription> = {
           ...(updates.name !== undefined ? { name: updates.name.trim() } : {}),
           ...(updates.url !== undefined ? { url: updates.url.trim() } : {}),
@@ -442,12 +471,15 @@ export const useCalendarSubscriptionsStore = create<SubscriptionsState>()(
             void useCalendarStore.getState().fetchCalendars().catch(() => undefined);
           }
         }
-        set({ subscriptions: get().subscriptions.map((s) => (s.id === id ? { ...s, ...changes } : s)) });
+        // Due at once, should a sync of the old address be under way now.
+        const moved = next.url !== sub.url ? { urlChanged: true, lastSyncAt: null } : {};
+        set({ subscriptions: get().subscriptions.map((s) => (s.id === id ? { ...s, ...changes, ...moved } : s)) });
         if (next.url !== sub.url) await get().syncSubscription(id);
       },
 
       removeSubscription: async (id) => {
         const sub = get().subscriptions.find((s) => s.id === id);
+        if (sub && ofAnotherAccount(sub)) return;
         set({ subscriptions: get().subscriptions.filter((s) => s.id !== id) });
         // Only a calendar recognisably the mirror is destroyed, with its
         // events: under a replaced server the recorded id can name another.
@@ -516,11 +548,19 @@ export const useCalendarSubscriptionsStore = create<SubscriptionsState>()(
             await useCalendarStore.getState().fetchCalendars();
           }
           const linkedBefore = calendarId === sub.calendarId;
-          const warning = await syncFeedIntoCalendar(calendarId, sub.url, linkedBefore, scope);
+          const { warning, pruned } = await syncFeedIntoCalendar(calendarId, sub.url, linkedBefore, scope, sub.urlChanged);
           set({
-            subscriptions: get().subscriptions.map((s) =>
-              s.id === id ? { ...s, lastSyncAt: Date.now(), lastError: warning } : s,
-            ),
+            subscriptions: get().subscriptions.map((s) => {
+              // Given another address meanwhile, which has yet to be synced.
+              if (s.id !== id || s.url !== sub.url) return s;
+              const { urlChanged, ...rest } = s;
+              return {
+                ...rest,
+                ...(urlChanged && !pruned ? { urlChanged } : {}),
+                lastSyncAt: Date.now(),
+                lastError: warning,
+              };
+            }),
           });
           if (!linkedBefore) await useCalendarStore.getState().refresh();
         } catch (err) {

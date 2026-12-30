@@ -126,7 +126,7 @@ function upcoming(events: EventItem[], now: number): EventItem[] {
   const today = startOfDay(now);
   const day = (e: EventItem) => startOfDay(Math.max(e.start, today));
   return events
-    .filter((e) => (e.allDay ? e.start >= today : e.end > now))
+    .filter((e) => e.myStatus !== 'declined' && (e.allDay ? e.start >= today : e.end > now))
     .sort((a, b) => day(a) - day(b) || (a.allDay === b.allDay ? a.start - b.start : a.allDay ? -1 : 1));
 }
 
@@ -962,14 +962,15 @@ function countdown(f: Fmt, e: EventItem, now: number, running: boolean): Countdo
     };
   }
   const hours = Math.round(minutes / 60);
-  if (hours < 24) {
+  const days = daysUntil(e.start, now);
+  // Late the same day it rounds up to 24 hours, which is no day away yet.
+  if (hours < 24 || days < 1) {
     return {
       value: String(hours),
       unit: f.t('widgets.calendar.unit_hours', '{count, plural, one {hour} other {hours}}', { count: hours }),
       fraction: 1,
     };
   }
-  const days = daysUntil(e.start, now);
   return {
     value: String(days),
     unit: f.t('widgets.calendar.unit_days', '{count, plural, one {day} other {days}}', { count: days }),

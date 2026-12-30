@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, View, Text, StyleSheet, Pressable, Linking, ActivityIndicator, Platform } from 'react-native';
+import { endOfDay } from 'date-fns';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import {
   Key, Smartphone, Lock, Eye, EyeOff, Trash2,
@@ -22,16 +23,20 @@ import { spacing, radius, typography, type ThemePalette } from '../../theme/toke
 import { useColors } from '../../theme/colors';
 import { jmapClient } from '../../api/jmap-client';
 import {
-  clearClientCertAlias,
-  getClientCertAlias,
+  clearClientCert,
+  clientCertLabel,
+  getClientCert,
   isClientCertSupported,
-  pickClientCertAlias,
+  pickClientCert,
+  type ClientCert,
 } from '../../lib/client-cert';
 import { useLocaleStore } from '../../stores/locale-store';
 import { useAuthStore } from '../../stores/auth-store';
 import { useSettingsStore } from '../../stores/settings-store';
 import { passwordChangeOutcome } from './password-change';
 import { clientCertCopy } from './client-cert-copy';
+import { mayReplaceClientCert } from '../../lib/replace-client-cert';
+import { intlLocale } from '../../lib/intl-locale';
 import {
   AccountSecurityForbiddenError,
   isLimitedStalwartSignIn,
@@ -62,6 +67,7 @@ import {
   type PublicKeyInfo,
 } from '../../api/account-security';
 import { generateTotpEnrolment, type TotpEnrolment } from '../../lib/totp';
+import { stayInLogin } from '../../lib/login-guard';
 import { MaskedAddressesSection } from './MaskedAddressesSection';
 import { fetchMailClientConfig, type MailClientConfig, type MailSocketSecurity } from '../../lib/mail-client-config';
 import * as Clipboard from 'expo-clipboard';
@@ -74,21 +80,21 @@ function ClientCertSection() {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
-  const [certAlias, setCertAlias] = useState<string | null>(null);
+  const [cert, setCert] = useState<ClientCert | null>(null);
   const [certBusy, setCertBusy] = useState(false);
   const copy = clientCertCopy(Platform.OS, t);
 
   useEffect(() => {
-    void getClientCertAlias().then(setCertAlias);
+    void getClientCert().then(setCert);
   }, []);
 
   const onPickCert = async () => {
-    if (certBusy) return;
+    const { serverUrl } = jmapClient;
+    if (certBusy || !serverUrl || !(await mayReplaceClientCert(cert, serverUrl, t))) return;
     setCertBusy(true);
     try {
-      const host = jmapClient.serverUrl ? new URL(jmapClient.serverUrl).hostname : null;
-      const alias = await pickClientCertAlias(host);
-      setCertAlias(alias);
+      const picked = await pickClientCert(serverUrl);
+      if (picked) setCert(picked);
     } catch (err) {
       Alert.alert(t('settings.security.client_cert.pick_failed', "Pick failed"), err instanceof Error ? err.message : String(err));
     } finally {
@@ -109,8 +115,8 @@ function ClientCertSection() {
           onPress: async () => {
             setCertBusy(true);
             try {
-              await clearClientCertAlias();
-              setCertAlias(null);
+              await clearClientCert();
+              setCert(null);
             } finally {
               setCertBusy(false);
             }
@@ -126,11 +132,11 @@ function ClientCertSection() {
       description={copy.description}
     >
       <View style={styles.certRow}>
-        <Certificate size={18} color={certAlias ? c.success : c.mutedForeground} />
+        <Certificate size={18} color={cert ? c.success : c.mutedForeground} />
         <View style={{ flex: 1 }}>
           <Text style={styles.certStatus}>
-            {certAlias
-              ? t('settings.security.client_cert.active', 'Active: {alias}', { alias: certAlias })
+            {cert
+              ? t('settings.security.client_cert.active', 'Active: {alias}', { alias: clientCertLabel(cert) })
               : t('settings.security.client_cert.not_set', "Not set")}
           </Text>
           <Text style={styles.certHint}>
@@ -140,9 +146,9 @@ function ClientCertSection() {
       </View>
       <View style={styles.rowGap}>
         <Button variant="outline" size="sm" disabled={certBusy} onPress={() => { void onPickCert(); }}>
-          {certAlias ? t('settings.security.client_cert.choose_another', "Choose another") : t('settings.security.client_cert.pick', "Pick certificate")}
+          {cert ? t('settings.security.client_cert.choose_another', "Choose another") : t('settings.security.client_cert.pick', "Pick certificate")}
         </Button>
-        {certAlias && (
+        {cert && (
           <Button variant="outline" size="sm" disabled={certBusy} onPress={onClearCert}>
             {t('settings.security.client_cert.clear', "Clear")}
           </Button>
@@ -237,6 +243,16 @@ function ScreenPrivacySection() {
   );
 }
 
+/**
+ * A check before each request of the page: throws unless the client serves
+ * the account the page shows. A switch hands the client to the next account
+ * before the page follows it.
+ */
+function useStayInAccount(): () => void {
+  const accountId = useAuthStore((s) => s.activeAccountId);
+  return React.useMemo(() => stayInLogin(jmapClient, accountId), [accountId]);
+}
+
 // ── Password change ───────────────────────────────────────
 // With TOTP on, Stalwart wants the current code for the change too. A change
 // also ends the sign-in's tokens (checked on 0.16.27), so a token sign-in has
@@ -245,6 +261,7 @@ function PasswordChangeSection({ otpEnabled }: { otpEnabled: boolean }) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
+  const stay = useStayInAccount();
   const [currentPwd, setCurrentPwd] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [newPwd, setNewPwd] = useState('');
@@ -261,8 +278,10 @@ function PasswordChangeSection({ otpEnabled }: { otpEnabled: boolean }) {
     if (newPwd !== confirmPwd) { setError(t('settings.security.password.mismatch', "Passwords do not match.")); return; }
     setSaving(true);
     const tokenSignIn = jmapClient.usesBearerAuth;
+    const accountId = useAuthStore.getState().activeAccountId;
     let failure: unknown = null;
     try {
+      stay();
       await changePassword(currentPwd, newPwd, otpEnabled ? otpCode : undefined);
     } catch (err) {
       failure = err ?? new Error('Failed to change password');
@@ -285,7 +304,6 @@ function PasswordChangeSection({ otpEnabled }: { otpEnabled: boolean }) {
     // The change ended the session (see password-change): say so, then open
     // the sign-in to this account, filled in, instead of letting the next
     // request fail with a generic error.
-    const accountId = useAuthStore.getState().activeAccountId;
     Alert.alert(
       outcome.changed
         ? t('settings.security.password.changed_title', "Password changed")
@@ -358,6 +376,7 @@ function PasswordChangeSection({ otpEnabled }: { otpEnabled: boolean }) {
 function DisplayNameSection({ initial, onSaved }: { initial: string; onSaved: (name: string) => void }) {
   const c = useColors();
   const t = useLocaleStore((s) => s.t);
+  const stay = useStayInAccount();
   const [name, setName] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -367,6 +386,7 @@ function DisplayNameSection({ initial, onSaved }: { initial: string; onSaved: (n
   const save = async () => {
     setSaving(true);
     try {
+      stay();
       await updateDisplayName(name);
       onSaved(name);
       setSaved(true);
@@ -395,6 +415,9 @@ function TotpSection({ enabled, onChanged }: { enabled: boolean; onChanged: () =
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
+  const stay = useStayInAccount();
+  // As the page loaded: a switch puts the next account in the client.
+  const [username] = useState(() => jmapClient.username);
   const [enrolment, setEnrolment] = useState<TotpEnrolment | null>(null);
   const [disableOpen, setDisableOpen] = useState(false);
   const [password, setPassword] = useState('');
@@ -410,7 +433,7 @@ function TotpSection({ enabled, onChanged }: { enabled: boolean; onChanged: () =
   const handleToggle = (enable: boolean) => {
     setError(''); setPassword(''); setOtpCode('');
     if (enable) {
-      setEnrolment(generateTotpEnrolment(jmapClient.username ?? 'account'));
+      setEnrolment(generateTotpEnrolment(username ?? 'account'));
       setDisableOpen(false);
     } else {
       setEnrolment(null);
@@ -423,9 +446,27 @@ function TotpSection({ enabled, onChanged }: { enabled: boolean; onChanged: () =
     if (!password) { setError(t('settings.security.two_factor.password_required', "Enter your current password.")); return; }
     if (!otpCode.trim()) { setError(t('settings.security.two_factor.code_required', "Enter the 6-digit code from your app.")); return; }
     setSaving(true);
+    // An app password keeps working without a code, and so do tokens.
+    const passwordSession = jmapClient.signsInWith(password);
+    const accountId = useAuthStore.getState().activeAccountId;
     try {
+      stay();
       await enableTotp(password, enrolment.url, otpCode.trim());
       reset();
+      if (passwordSession) {
+        // The server takes the bare password no longer: go on to the sign-in,
+        // which asks for the code and gets tokens.
+        Alert.alert(
+          t('settings.security.two_factor.enabled_title', "Two-factor enabled"),
+          t('settings.security.two_factor.enabled_sign_in_again', "Sign in again with your password and a code from your authenticator app."),
+          [{
+            text: t('login.mobile.continue', 'Continue'),
+            onPress: () => { if (accountId) void useAuthStore.getState().requestReauth(accountId); },
+          }],
+          { cancelable: false },
+        );
+        return;
+      }
       onChanged();
       Alert.alert(t('settings.security.two_factor.enabled_title', "Two-factor enabled"), t('settings.security.two_factor.enabled_message', "You will be asked for a code at next sign-in."));
     } catch (err) {
@@ -440,6 +481,7 @@ function TotpSection({ enabled, onChanged }: { enabled: boolean; onChanged: () =
     if (!otpCode.trim()) { setError(t('settings.security.two_factor.code_required', "Enter the 6-digit code from your app.")); return; }
     setSaving(true);
     try {
+      stay();
       await disableTotp(password, otpCode.trim());
       reset();
       onChanged();
@@ -539,6 +581,7 @@ function CredentialSection({ icon: Icon, title, description, nameLabel, namePlac
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
+  const locale = useLocaleStore((s) => s.locale);
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
   const [expiry, setExpiry] = useState<Date | null>(null);
@@ -555,7 +598,7 @@ function CredentialSection({ icon: Icon, title, description, nameLabel, namePlac
     try {
       const result = await onCreate({
         description: name.trim(),
-        expiresAt: expiry ? expiry.toISOString() : null,
+        expiresAt: expiry ? endOfDay(expiry).toISOString() : null,
         allowedIps: parseIpList(allowedIpsRaw),
       });
       setCreatedSecret(result.secret);
@@ -623,7 +666,7 @@ function CredentialSection({ icon: Icon, title, description, nameLabel, namePlac
             <Text style={styles.pwLabel}>{t('settings.security.credentials.expires', "Expires (optional)")}</Text>
             <View style={styles.rowGap}>
               <Button variant="outline" size="sm" icon={<Calendar size={14} color={c.text} />} onPress={() => setShowPicker(true)}>
-                {expiry ? expiry.toLocaleDateString() : t('settings.security.credentials.no_expiry', "No expiry")}
+                {expiry ? expiry.toLocaleDateString(intlLocale(locale)) : t('settings.security.credentials.no_expiry', "No expiry")}
               </Button>
               {expiry && (
                 <Pressable style={styles.clearExpiry} onPress={() => setExpiry(null)} accessibilityRole="button" accessibilityLabel={t('settings.security.credentials.clear_expiry', "Clear expiry")}>
@@ -655,8 +698,8 @@ function CredentialSection({ icon: Icon, title, description, nameLabel, namePlac
                 <Text style={styles.credName} numberOfLines={1}>{entry.description || entry.id}</Text>
                 {entry.createdAt && (
                   <Text style={styles.credMeta}>
-                    {new Date(entry.createdAt).toLocaleDateString()}
-                    {entry.expiresAt ? ` · ${t('settings.security.credentials.expires_on', 'expires {date}', { date: new Date(entry.expiresAt).toLocaleDateString() })}` : ''}
+                    {new Date(entry.createdAt).toLocaleDateString(intlLocale(locale))}
+                    {entry.expiresAt ? ` · ${t('settings.security.credentials.expires_on', 'expires {date}', { date: new Date(entry.expiresAt).toLocaleDateString(intlLocale(locale)) })}` : ''}
                   </Text>
                 )}
                 {entry.allowedIps.length > 0 && (
@@ -799,9 +842,11 @@ function PublicKeysSection({
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
+  const locale = useLocaleStore((s) => s.locale);
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
   const [keyText, setKeyText] = useState('');
+  const stay = useStayInAccount();
   const [saving, setSaving] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
 
@@ -809,6 +854,7 @@ function PublicKeysSection({
     if (!name.trim() || !keyText.trim()) return;
     setSaving(true);
     try {
+      stay();
       await createPublicKey({ description: name.trim(), key: keyText.trim() });
       setName(''); setKeyText(''); setShowAdd(false);
       await onChanged();
@@ -834,6 +880,7 @@ function PublicKeysSection({
           onPress: async () => {
             setRemovingId(key.id);
             try {
+              stay();
               await removePublicKey(key.id);
               await onChanged();
             } catch (err) {
@@ -904,7 +951,7 @@ function PublicKeysSection({
                   {[
                     key.emailAddresses.join(', '),
                     key.expiresAt
-                      ? t('settings.security.public_keys.expires', 'expires {date}', { date: new Date(key.expiresAt).toLocaleDateString() })
+                      ? t('settings.security.public_keys.expires', 'expires {date}', { date: new Date(key.expiresAt).toLocaleDateString(intlLocale(locale)) })
                       : null,
                   ].filter(Boolean).join(' · ')}
                 </Text>
@@ -943,6 +990,7 @@ function EncryptionSection({
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const t = useLocaleStore((s) => s.t);
+  const stay = useStayInAccount();
   const [type, setType] = useState<EncryptionType>(info.type);
   const [keyId, setKeyId] = useState<string | null>(info.publicKeyId ?? keys[0]?.id ?? null);
   const [encryptOnAppend, setEncryptOnAppend] = useState(info.encryptOnAppend);
@@ -969,6 +1017,7 @@ function EncryptionSection({
   const save = async () => {
     setSaving(true);
     try {
+      stay();
       await updateEncryptionAtRest({
         type,
         publicKeyId: keyId,
@@ -1103,6 +1152,24 @@ export function AccountSecuritySettings() {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
   const certSupported = isClientCertSupported();
+  const activeAccountId = useAuthStore((s) => s.activeAccountId);
+
+  return (
+    <View style={styles.container}>
+      <ScreenPrivacySection />
+
+      {certSupported && <ClientCertSection />}
+
+      {/* Keyed per account: the page stays mounted through a switch, and
+          nothing read or typed for one account may reach another. */}
+      <AccountSecuritySection key={activeAccountId ?? 'none'} />
+    </View>
+  );
+}
+
+function AccountSecuritySection() {
+  const c = useColors();
+  const styles = React.useMemo(() => makeStyles(c), [c]);
   const isOAuth = jmapClient.usesBearerAuth;
 
   // null = still probing; false = server lacks the Stalwart extension.
@@ -1115,7 +1182,12 @@ export function AccountSecuritySettings() {
   // (1.0.3+ lists the `security` scope).
   const [signInFixes, setSignInFixes] = useState(false);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
+  // Null until the server has answered; the page loads once it is there.
+  const liveSession = useAuthStore((s) => s.session);
+  // Another account is loading: the client serves that one, or none.
+  const switching = useAuthStore((s) => s.isLoading);
   const signInAgain = useAuthStore((s) => s.signInAgain);
+  const stay = useStayInAccount();
   const [auth, setAuth] = useState<AuthInfo | null>(null);
   const t = useLocaleStore((s) => s.t);
   const [displayName, setDisplayName] = useState('');
@@ -1127,31 +1199,46 @@ export function AccountSecuritySettings() {
   // to change and TOTP theirs to turn off; that is the only way in with TOTP on.
   const [passwordSignIn, setPasswordSignIn] = useState(!isOAuth);
 
+  /** A read for this page, dropped when the client went to another account meanwhile. */
+  const read = useCallback(async <T,>(fetch: () => Promise<T>): Promise<T> => {
+    stay();
+    const result = await fetch();
+    stay();
+    return result;
+  }, [stay]);
+
   useEffect(() => {
+    if (switching) return;
     let cancelled = false;
     void signedInWithPassword().then((yes) => { if (!cancelled) setPasswordSignIn(yes); });
     return () => { cancelled = true; };
-  }, [isOAuth]);
+  }, [isOAuth, switching]);
 
   const reloadCrypto = useCallback(async () => {
-    const [info, keys] = await Promise.allSettled([fetchCryptoInfo(), fetchPublicKeys()]);
+    const [info, keys] = await Promise.allSettled([read(fetchCryptoInfo), read(fetchPublicKeys)]);
     if (info.status === 'fulfilled') setCrypto(info.value);
     if (keys.status === 'fulfilled') setPublicKeys(keys.value);
-  }, []);
+  }, [read]);
 
   const reloadAuth = useCallback(async () => {
     try {
-      setAuth(await fetchAuthInfo());
+      setAuth(await read(fetchAuthInfo));
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : t('settings.security.load_error', 'Failed to load security settings.'));
     }
-  }, [t]);
+  }, [read, t]);
 
   useEffect(() => {
+    if (switching) return;
     let cancelled = false;
-    const session = jmapClient.currentSession;
-    if (!session) { setOffline(true); setSupported(false); return; }
+    if (!jmapClient.currentSession) {
+      // A page that has loaded keeps what it shows while the session is renewed.
+      setOffline(true);
+      setSupported((known) => known ?? false);
+      return;
+    }
     setOffline(false);
+    setLoadError(null);
     if (!isStalwartSupported()) {
       // Stalwart 1.0 hides its extension from the client the app registered.
       if (isLimitedStalwartSignIn()) {
@@ -1167,13 +1254,13 @@ export function AccountSecuritySettings() {
 
     (async () => {
       try {
-        const authInfo = await fetchAuthInfo();
+        const authInfo = await read(fetchAuthInfo);
         if (cancelled) return;
         setAuth(authInfo);
         if (!isOAuth) {
           // Principal + crypto only matter for password accounts; failures are
           // non-fatal (e.g. a non-admin principal read is forbidden).
-          const [principal] = await Promise.allSettled([fetchPrincipal(), reloadCrypto()]);
+          const [principal] = await Promise.allSettled([read(fetchPrincipal), reloadCrypto()]);
           if (cancelled) return;
           if (principal.status === 'fulfilled') setDisplayName(principal.value.displayName);
         }
@@ -1188,7 +1275,7 @@ export function AccountSecuritySettings() {
     })();
 
     return () => { cancelled = true; };
-  }, [isOAuth, reloadCrypto, t]);
+  }, [isOAuth, read, reloadCrypto, t, liveSession, switching]);
 
   useEffect(() => {
     if (!restricted) { setSignInFixes(false); return; }
@@ -1198,9 +1285,7 @@ export function AccountSecuritySettings() {
   }, [restricted]);
 
   return (
-    <View style={styles.container}>
-      {certSupported && <ClientCertSection />}
-
+    <>
       {supported === null && (
         <View style={styles.loadingRow}>
           <ActivityIndicator color={c.mutedForeground} />
@@ -1266,8 +1351,8 @@ export function AccountSecuritySettings() {
               nameLabel={t('settings.security.app_passwords.name_label', "Name")}
               namePlaceholder={t('settings.security.app_passwords.name_placeholder', "e.g. Thunderbird laptop")}
               entries={auth?.appPasswords ?? []}
-              onCreate={async (input) => { const r = await createAppPassword(input); await reloadAuth(); return r; }}
-              onRemove={async (id) => { await removeAppPassword(id); await reloadAuth(); }}
+              onCreate={async (input) => { stay(); const r = await createAppPassword(input); await reloadAuth(); return r; }}
+              onRemove={async (id) => { stay(); await removeAppPassword(id); await reloadAuth(); }}
             />
 
             <CredentialSection
@@ -1277,8 +1362,8 @@ export function AccountSecuritySettings() {
               nameLabel={t('settings.security.api_keys.name_label', "Key Name")}
               namePlaceholder={t('settings.security.api_keys.name_placeholder', "e.g. Backup script, CI runner")}
               entries={auth?.apiKeys ?? []}
-              onCreate={async (input) => { const r = await createApiKey(input); await reloadAuth(); return r; }}
-              onRemove={async (id) => { await removeApiKey(id); await reloadAuth(); }}
+              onCreate={async (input) => { stay(); const r = await createApiKey(input); await reloadAuth(); return r; }}
+              onRemove={async (id) => { stay(); await removeApiKey(id); await reloadAuth(); }}
             />
 
             <MaskedAddressesSection />
@@ -1292,7 +1377,7 @@ export function AccountSecuritySettings() {
           </View>
         </SettingsSection>
       )}
-    </View>
+    </>
   );
 }
 

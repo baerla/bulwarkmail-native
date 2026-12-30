@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Attachment, Email, Mailbox } from '../../api/types';
+import type { Attachment, Email } from '../../api/types';
 import { getEmailAttachments } from '../../api/email';
 import { radius, spacing, typography, type ThemePalette } from '../../theme/tokens';
 import { useColors } from '../../theme/colors';
@@ -8,7 +8,7 @@ import { useTypography } from '../../theme/dynamic';
 import { useLocaleStore } from '../../stores/locale-store';
 import { useSettingsStore } from '../../stores/settings-store';
 import { useAuthStore } from '../../stores/auth-store';
-import { accountIdOfRow } from '../../stores/email-store';
+import { accountIdOfRow, listedAccountId, useEmailStore } from '../../stores/email-store';
 import { accountScopedId } from '../../lib/thread-utils';
 import {
   attachmentKind, realAttachments, requestListAttachments, shortAttachmentName,
@@ -17,6 +17,8 @@ import {
 import { ATTACHMENT_ICONS, attachmentIconColor } from './attachment-icons';
 import { getAttachmentDisplayName } from '../../lib/attachment-display';
 import { attachmentSaveName, downloadAttachment } from '../../lib/email-export';
+import { isPhishingMarked } from '../../lib/phishing-links';
+import { visibleFileName } from '../../lib/file-name-rules';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { useFilePreview } from './use-file-preview';
 
@@ -97,10 +99,10 @@ export const ListAttachmentChips = React.memo(function ListAttachmentChips({
             onPress={() => onOpen(email, a)}
             style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
             accessibilityRole="button"
-            accessibilityLabel={a.name}
+            accessibilityLabel={visibleFileName(a.name ?? '')}
           >
             <Icon size={12} color={attachmentIconColor(kind, c)} />
-            <Text style={[styles.name, dyn.caption]} numberOfLines={1}>{shortAttachmentName(a.name ?? '')}</Text>
+            <Text style={[styles.name, dyn.caption]} numberOfLines={1}>{shortAttachmentName(visibleFileName(a.name ?? ''))}</Text>
           </Pressable>
         );
       })}
@@ -129,6 +131,8 @@ export const ListAttachmentOpener = React.forwardRef<ListAttachmentOpenerHandle>
     const t = useLocaleStore((s) => s.t);
     const preview = useFilePreview();
     const busy = React.useRef(false);
+    // The opened message was reported as phishing: its links stay off here too.
+    const [linksOff, setLinksOff] = React.useState(false);
 
     const run = React.useCallback(async (fn: () => Promise<void>) => {
       if (busy.current) return;
@@ -152,6 +156,7 @@ export const ListAttachmentOpener = React.forwardRef<ListAttachmentOpenerHandle>
           void run(() => downloadAttachment(attachment.blobId, attachment.name, attachment.type, email, accountId));
           return;
         }
+        setLinksOff(isPhishingMarked(email));
         void run(() => openPreview({
           from: 'blob',
           blobId: attachment.blobId,
@@ -165,7 +170,7 @@ export const ListAttachmentOpener = React.forwardRef<ListAttachmentOpenerHandle>
       },
     }), [run, openPreview]);
 
-    return <AttachmentPreviewModal {...preview.modalProps} />;
+    return <AttachmentPreviewModal {...preview.modalProps} linksOff={linksOff} />;
   },
 );
 
@@ -176,10 +181,9 @@ export const ListAttachmentOpener = React.forwardRef<ListAttachmentOpenerHandle>
  * while the folder's account is, so memoized rows keep their memo. Render
  * `<ListAttachmentOpener ref={openerRef} />` once next to the list.
  */
-export function useListRowAttachments(mailboxes: readonly Mailbox[], currentMailboxId: string | null) {
+export function useListRowAttachments() {
   const localAccountId = useAuthStore((s) => s.activeAccountId);
-  const current = currentMailboxId ? mailboxes.find((m) => m.id === currentMailboxId) : undefined;
-  const jmapAccountId = current?.isShared ? current.accountId : undefined;
+  const jmapAccountId = useEmailStore((s) => listedAccountId(s));
   const openerRef = React.useRef<ListAttachmentOpenerHandle>(null);
 
   const loadAttachments = React.useCallback<LoadListAttachments>((email, onLoad) => {

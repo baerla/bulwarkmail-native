@@ -10,6 +10,7 @@ import {
 } from 'react-native-android-widget';
 import catalog from './catalog.json';
 import { action } from './clicks';
+import { calendarNow } from './derive';
 import { makeFmt } from './format';
 import { loadLocal } from './local-state';
 import { applySelection, selectionOf } from './calendar-selection';
@@ -85,6 +86,13 @@ export const EVENT_WIDGETS = new Set([
   'UpNextWidget', 'TodayHubWidget', 'MailAndNextWidget', 'CountdownWidget', 'FreeTimeWidget', 'InvitationsWidget',
 ]);
 
+// Widgets that show nothing but events and tasks, whose times are on the
+// calendar's clock. The date and birthday widgets go by the phone's.
+const ON_CALENDAR_CLOCK = new Set([
+  'AgendaWidget', 'WeekWidget', 'MonthWidget', 'TodayEventsWidget', 'NextEventWidget', 'DateNextWidget', 'UpNextWidget',
+  'InvitationsWidget', 'FreeTimeWidget', 'TasksWidget', 'TaskProgressWidget', 'CountdownWidget',
+]);
+
 function draw(
   name: string,
   snapshot: WidgetSnapshot,
@@ -144,7 +152,10 @@ function draw(
     );
   }
   try {
-    return layout({ s, p, f, now, width: info.width, height: info.height, widgetId: info.widgetId, local });
+    const calNow = calendarNow(s, now);
+    const calendarF = makeFmt(s.locale, s.calendarHour12 ?? s.hour12);
+    const clock = ON_CALENDAR_CLOCK.has(name) ? { f: calendarF, now: calNow } : { f, now };
+    return layout({ s, p, ...clock, calendarF, calendarNow: calNow, width: info.width, height: info.height, widgetId: info.widgetId, local });
   } catch (err) {
     console.warn(`[widgets] ${name} failed to draw`, err);
     return (

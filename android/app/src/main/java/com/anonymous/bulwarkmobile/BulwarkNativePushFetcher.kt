@@ -16,6 +16,7 @@ import okhttp3.FormBody
 import okhttp3.JavaNetCookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -109,40 +110,46 @@ object BulwarkNativePushFetcher {
         .followSslRedirects(false)
         .build()
 
-    /** The JMAP and the token client for a client certificate, kept per alias. */
-    @Volatile private var certClients: Triple<String, OkHttpClient, OkHttpClient>? = null
+    /** The JMAP and the token client for a client certificate, kept while it stays picked. */
+    @Volatile private var certClients: Triple<ClientCertificate, OkHttpClient, OkHttpClient>? = null
 
     /**
      * The JMAP and the token client, presenting the client certificate the
-     * user picked when there is one (#3). Without it a server behind a proxy
-     * that asks for one refuses the handshake, and every push and action fell
-     * back to the JS task.
+     * user picked to the server it was picked for (#3). Without it a server
+     * behind a proxy that asks for one refuses the handshake, and every push
+     * and action fell back to the JS task.
      */
     private fun clientsFor(context: Context): Pair<OkHttpClient, OkHttpClient> =
-        clientsFor(BulwarkClientCertModule.storedAlias(context)) { alias ->
-            BulwarkClientCertModule.sslFor(context, alias)
+        clientsFor(BulwarkClientCertModule.storedCertificate(context)) { certificate ->
+            BulwarkClientCertModule.sslFor(context, certificate)
         }
 
     internal fun clientsFor(
-        alias: String?,
-        ssl: (String) -> Pair<SSLSocketFactory, X509TrustManager>,
+        certificate: ClientCertificate?,
+        ssl: (ClientCertificate) -> Pair<SSLSocketFactory, X509TrustManager>,
     ): Pair<OkHttpClient, OkHttpClient> {
-        if (alias.isNullOrBlank()) return httpClient to tokenClient
-        certClients?.let { if (it.first == alias) return it.second to it.third }
+        if (certificate == null) return httpClient to tokenClient
+        certClients?.let { if (it.first == certificate) return it.second to it.third }
         val (factory, trust) = try {
-            ssl(alias)
+            ssl(certificate)
         } catch (_: Exception) {
             // Without it the handshake fails and the JS task takes over, as before.
             return httpClient to tokenClient
         }
         val clients = Triple(
-            alias,
-            httpClient.newBuilder().sslSocketFactory(factory, trust).build(),
-            tokenClient.newBuilder().sslSocketFactory(factory, trust).build(),
+            certificate,
+            certificateClient(httpClient, factory, trust),
+            certificateClient(tokenClient, factory, trust),
         )
         certClients = clients
         return clients.second to clients.third
     }
+
+    // HTTP/1.1 only: OkHttp sends requests for a second host over an HTTP/2
+    // connection made for the first when the server's certificate covers both,
+    // and the client certificate would apply to both.
+    private fun certificateClient(base: OkHttpClient, factory: SSLSocketFactory, trust: X509TrustManager): OkHttpClient =
+        base.newBuilder().sslSocketFactory(factory, trust).protocols(listOf(Protocol.HTTP_1_1)).build()
 
     /** Runs [request], giving up at [deadlineMs]. */
     internal inline fun <T> executeBefore(
@@ -1138,8 +1145,15 @@ object BulwarkNativePushFetcher {
      * account before, and records them once posted (see [NotifiedOnce]).
      * Every message notification goes through here, from either runtime.
      */
-    fun postOnce(context: Context, localAccountId: String, ids: List<String>, post: () -> Unit): Boolean =
-        notifiedOnce.post(notifiedIdsStore(context), localAccountId, ids, post)
+    fun postOnce(context: Context, localAccountId: String, ids: List<String>, mark: Int, post: () -> Unit): Boolean =
+        notifiedOnce.post(notifiedIdsStore(context), localAccountId, ids, mark, post)
+
+    /** What a push takes before its lookup and gives to [postOnce] (see [NotifiedOnce.mark]). */
+    fun notificationMark(localAccountId: String): Int = notifiedOnce.mark(localAccountId)
+
+    /** Runs [cancel] for an account whose notifications all go (see [NotifiedOnce.clear]). */
+    fun clearOnce(localAccountId: String, cancel: () -> Unit) =
+        notifiedOnce.clear(localAccountId, cancel)
 
     /** Runs [cancel] under the same lock as [postOnce] (see [NotifiedOnce.cancel]). */
     fun cancelOnce(localAccountId: String, cancel: () -> Unit) =
@@ -1382,6 +1396,9 @@ object BulwarkNativePushFetcher {
             val apiUrl = account.optString("apiUrl").takeIf { it.isNotBlank() } ?: return false
             val localAccountId = account.optString("accountId").takeIf { it.isNotBlank() } ?: return false
             val label = if (account.isNull("label")) null else account.optString("label").takeIf { it.isNotBlank() }
+            // Before the credentials are read: a sign-out from here on keeps
+            // what this push finds from being posted.
+            val mark = notificationMark(localAccountId)
             val credentialsKey = account.optString("credentialsKey")
                 .takeIf { it.isNotBlank() }
                 ?: credentialsKeyFor(localAccountId)
@@ -1519,6 +1536,7 @@ object BulwarkNativePushFetcher {
 
                         val shown = BulwarkFcmModule.postNotificationNatively(
                             context = context,
+                            mark = mark,
                             notificationId = "mail:${email.id}",
                             title = title,
                             body = displaySubject,
@@ -1575,7 +1593,7 @@ object BulwarkNativePushFetcher {
         if (!supportedOnThisDevice()) return false
         val deadlineMs = System.currentTimeMillis() + ACTION_BUDGET_MS
         return try {
-            val (targetJmapAccountId, account) = findPushAccount(context, jmapAccountId, accountId) ?: return false
+            val (targetJmapAccountId, account) = pushAccountIn(getPrefs(context).all, jmapAccountId, accountId) ?: return false
             val apiUrl = account.optString("apiUrl").takeIf { it.isNotBlank() } ?: return false
             val credentialsKey = account.optString("credentialsKey")
                 .takeIf { it.isNotBlank() }
@@ -1616,38 +1634,31 @@ object BulwarkNativePushFetcher {
     }
 
     /**
-     * The shared account entry for a message's JMAP account, or failing that
-     * (a shared mailbox's account has no entry of its own) the login's entry,
-     * with the JMAP account id to use.
+     * The shared account entry for a message's JMAP account of the login
+     * [accountId], or failing that (a shared mailbox's account has no entry of
+     * its own) the login's entry, with the JMAP account id to use. Never
+     * another login's: account ids repeat across servers, and the action would
+     * run on that login's mail.
      */
-    private fun findPushAccount(
-        context: Context,
+    internal fun pushAccountIn(
+        entries: Map<String, *>,
         jmapAccountId: String?,
         accountId: String,
     ): Pair<String, JSONObject>? {
-        val prefs = getPrefs(context)
-        var accountObj: JSONObject? = null
-        var resolvedJmapAccountId: String? = jmapAccountId?.takeIf { it.isNotBlank() }
-
-        if (resolvedJmapAccountId != null) {
-            val raw = prefs.getString(resolvedJmapAccountId, null)
-            if (raw != null) accountObj = JSONObject(raw)
+        if (!jmapAccountId.isNullOrBlank()) {
+            if (accountId.isNotBlank()) return loginAccountIn(entries, jmapAccountId, accountId)?.let { jmapAccountId to it }
+            // A notification from before it named its login.
+            return entryOf(entries[jmapAccountId])?.let { jmapAccountId to it }
         }
-        if (accountObj == null) {
-            for ((key, value) in prefs.all) {
-                val raw = value as? String ?: continue
-                val obj = try { JSONObject(raw) } catch (_: Exception) { continue }
-                if (obj.optString("accountId") == accountId) {
-                    accountObj = obj
-                    if (resolvedJmapAccountId == null) resolvedJmapAccountId = key
-                    break
-                }
-            }
+        for ((key, value) in entries) {
+            val obj = entryOf(value) ?: continue
+            if (obj.optString("accountId") == accountId) return key to obj
         }
-        val account = accountObj ?: return null
-        val targetJmapAccountId = resolvedJmapAccountId ?: return null
-        return targetJmapAccountId to account
+        return null
     }
+
+    private fun entryOf(value: Any?): JSONObject? =
+        (value as? String)?.let { raw -> try { JSONObject(raw) } catch (_: Exception) { null } }
 
     // ─── Stale Notification Removal (#96) ───────────────────────────────────
 
@@ -1656,18 +1667,14 @@ object BulwarkNativePushFetcher {
      * or that login's own entry (a shared mailbox's account has none), never
      * another login's: the entries are keyed by JMAP account id alone.
      */
-    private fun findLoginAccount(context: Context, jmapAccountId: String, accountId: String): JSONObject? {
-        val prefs = getPrefs(context)
-        prefs.getString(jmapAccountId, null)?.let { raw ->
-            val obj = try { JSONObject(raw) } catch (_: Exception) { null }
-            if (obj?.optString("accountId") == accountId) return obj
+    private fun findLoginAccount(context: Context, jmapAccountId: String, accountId: String): JSONObject? =
+        loginAccountIn(getPrefs(context).all, jmapAccountId, accountId)
+
+    internal fun loginAccountIn(entries: Map<String, *>, jmapAccountId: String, accountId: String): JSONObject? {
+        entryOf(entries[jmapAccountId])?.let { if (it.optString("accountId") == accountId) return it }
+        return entries.values.firstNotNullOfOrNull { value ->
+            entryOf(value)?.takeIf { it.optString("accountId") == accountId }
         }
-        for ((_, value) in prefs.all) {
-            val raw = value as? String ?: continue
-            val obj = try { JSONObject(raw) } catch (_: Exception) { continue }
-            if (obj.optString("accountId") == accountId) return obj
-        }
-        return null
     }
 
     /** A mail notification on screen, from the extras BulwarkFcmModule gives it. */

@@ -185,6 +185,10 @@
       "created_on": "Loodud {date}",
       "duplicate_failed": "Dubleerimine ebaõnnestus",
       "duplicate_no_book": "Ilma aadressiraamatuta ei saa dubleerida.",
+      "gender_animate": "Elus",
+      "gender_common": "Ühissugu",
+      "gender_inanimate": "Elutu",
+      "gender_neuter": "Kesksugu",
       "no_address_book": "Aadressiraamat puudub",
       "not_found": "Kontakti ei leitud",
       "open_dialer_failed": "Telefonirakendust ei saa avada",
@@ -486,7 +490,8 @@
         "description_synced_mobile": "Selle loendi saatjate väline sisu laaditakse alati. {count} on sünkroonitud sinu aadressiraamatu kaudu.",
         "sync_add_failed": "Aadressiraamatuga sünkroonimine ebaõnnestus",
         "sync_remove_failed": "Aadressiraamatust eemaldamine ebaõnnestus",
-        "synced_badge": "Sünkroonitud aadressiraamatu kaudu"
+        "synced_badge": "Sünkroonitud aadressiraamatu kaudu",
+        "undo_other_account": "See saatja oli teise konto aadressiraamatus. Uuesti lisamiseks lülitu tagasi sellele kontole."
       }
     },
     "filters": {
@@ -978,6 +983,7 @@
       "nothing_cached": "Vahemälus pole veel midagi",
       "queued_changes": "{count, plural, one {# muudatus ootab} other {# muudatust ootab}} sünkroonimist",
       "scanning": "Hiljutiste kirjade skannimine…",
+      "show_banner": "Näita võrguühenduseta sünkroonimise riba",
       "sync_now": "Sünkrooni kohe",
       "synced": "Sünkroonitud {when}",
       "syncing": "Sünkroonimine…",
@@ -1081,6 +1087,7 @@
         "disable_hint_code": "Kaheastmelise autentimise väljalülitamiseks sisesta oma parool ja autentimisrakenduse kood.",
         "enable_error": "Kaheastmelise autentimise lubamine ebaõnnestus.",
         "enabled_message": "Järgmisel sisselogimisel küsitakse sinult koodi.",
+        "enabled_sign_in_again": "Logi uuesti sisse oma parooli ja autentimisrakenduse koodiga.",
         "enabled_title": "Kaheastmeline autentimine lubatud",
         "enrol_hint": "Lisa see saladus oma autentimisrakendusse ja sisesta kinnitamiseks 6-kohaline kood.",
         "inactive": "Mitteaktiivne",
@@ -1271,6 +1278,7 @@
     "save_draft": "Salvesta mustand",
     "save_failed_no_drafts": "Pole kausta Mustandid, kuhu see mustand salvestada.",
     "save_failed_no_identity": "Sinu saatja identiteete ei õnnestunud laadida, seega seda mustandit ei saa salvestada. Kontrolli ühendust või kopeeri oma tekst enne sulgemist.",
+    "save_without_failed_files": "Mustand salvestatakse ilma failideta, mida ei õnnestunud üles laadida.",
     "schedule_custom": "Vali kuupäev ja kellaaeg…",
     "schedule_in_1h": "1 tunni pärast",
     "schedule_in_3h": "3 tunni pärast",
@@ -1288,6 +1296,11 @@
     "secure_missing_keys": "Saajatel {recipients} puudub võti. Impordi see menüüs Seaded → Krüpteerimine.",
     "secure_no_key": "Aadressi {email} võtit selles seadmes pole. Impordi see menüüs Seaded → Krüpteerimine.",
     "secure_offline": "Allkirjastatud või krüpteeritud kirjad ei saa kaustas Väljuvad oodata. Saada kiri, kui oled võrgus.",
+    "bcc_not_sent": "Ei saadetud neile Bcc saajatele: {recipients}",
+    "bcc_unconfirmed": "Kinnitamata neile Bcc saajatele, kellel võib kiri juba olla: {recipients}",
+    "bcc_not_cancelled": "Need Bcc saajad saavad kirja ikkagi: {recipients}",
+    "draft_encrypted_note": "Krüpteeritud mustand. Ava see Bulwarkis, kui su võti on lukust lahti.",
+    "readable_draft_left": "Selle mustandi varasem versioon on endiselt mustandite kaustas krüpteerimata. Kustuta see seal.",
     "secure_unlock_reason": "Sinu võti allkirjastab selle kirja.",
     "send_now": "Saada kohe",
     "send_timeout_body": "Kiri võib olla juba välja läinud. Enne uuesti saatmist kontrolli kausta Saadetud.",
@@ -1368,15 +1381,24 @@
       "invalid_reason": "Vigane allkiri ({kind}): {reason}",
       "locked": "Krüpteeritud ({kind}). Lugemiseks ava oma võti.",
       "no_key": "Krüpteeritud ({kind}) võtmega, mida selles seadmes pole.",
+      "not_downloaded": "Kirja ei saanud alla laadida, seega selle krüpteeringut ja allkirja ei kontrollitud.",
       "self_signed": "Sertifikaat on iseallkirjastatud, mitte tunnustatud sertifitseerija väljastatud.",
       "signed": "Kehtiv allkiri ({kind})",
       "signed_by": "Kehtiv allkiri ({kind}), allkirjastaja {signer}",
       "signer_mismatch": "Allkirjastaja ei ole väljal Saatja näidatud saatja.",
+      "too_large": "Kiri on suurem kui {size}, seega rakendus ei dekrüpteeri seda ega kontrolli selle allkirja.",
       "unknown_key": "Allkirjastatud ({kind}) võtmega, mida sa pole importinud.",
       "unsupported": "Krüpteeritud algoritmiga {algorithm}, mida rakendus ei suuda dekrüpteerida.",
       "key_offered": "Kiri sisaldab avalikku võtit aadressile {email}. Sõrmejälg: {fingerprint}",
       "save_key": "Salvesta võti aadressile {email}",
-      "save_key_failed": "Võtit ei õnnestunud salvestada"
+      "save_key_failed": "Võtit ei õnnestunud salvestada",
+      "signer_unverified": "Allkiri klapib, allkirjastaja pole kinnitatud",
+      "trust_title": "Kas usaldada seda sertifikaati?",
+      "trust_message": "Selle sertifikaadiga allkirjastatud kirjad kuvatakse kinnitatuna, kui need tulevad aadressilt {emails}. Rakendus krüpteerib sellega ka nendele aadressidele saadetavad kirjad. Võrrelge enne sõrmejälge saatjaga.\n\nSHA-256: {fingerprint}",
+      "trust": "Usalda",
+      "signer_unnamed": "Allkirjastaja võtmel või sertifikaadil pole e-posti aadressi, seega ei saa seda seostada väljal „Saatja“ kuvatud saatjaga.",
+      "partly_signed": "Ainult osa sellest kirjast on allkirjastatud; allkiri ei kehti kogu kirja kohta",
+      "cert_expired": "Sertifikaat aegus pärast kirja saabumist."
     },
     "check_description": "Käivitab selles seadmes kõik algoritmid, mida PGP ja S/MIME kasutavad.",
     "check_run": "Käivita kontroll",
@@ -1580,7 +1602,9 @@
     }
   },
   "notifications": {
-    "vacation_filters_off": "Puhkusevastaja seaded salvestati, kuid sinu filtrid on välja lülitatud. Nende uuesti sisselülitamiseks salvesta veel kord."
+    "none_in_spam": "Muutmata: ükski neist kirjadest ei ole kaustas Rämpspost.",
+    "vacation_filters_off": "Puhkusevastaja seaded salvestati, kuid sinu filtrid on välja lülitatud. Nende uuesti sisselülitamiseks salvesta veel kord.",
+    "view_moved": "Muutmata: vahepeal avati teine kaust."
   },
   "offline": {
     "banner": "Võrguühendus puudub",

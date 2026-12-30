@@ -24,6 +24,7 @@ import type { FileNode } from '../types';
 import {
   TrashUnavailableError, emptyTrash, moveToTrash, purgeFromTrash, restoreFromTrash, undoMoveToTrash,
 } from '../files-trash';
+import { failedItem, fileErrorKind } from '../../lib/file-errors';
 import { trashedItems } from '../../lib/files-trash';
 
 // A Stalwart-like FileNode store for the user's own account: destroy without
@@ -33,6 +34,8 @@ let store: Node[];
 let nextId: number;
 let calls: Array<Record<string, unknown>>;
 let refuseUpdate: Set<string>;
+/** Folders with a role: Stalwart 1.4 destroys none of them, nor what holds one. */
+let withRole: Set<string>;
 
 function serve(method: string, args: Record<string, any>) {
   if (method === 'FileNode/get') return { list: store.map((n) => ({ ...n })) };
@@ -78,6 +81,10 @@ function serve(method: string, args: Record<string, any>) {
       grew = false;
       for (const n of store) if (n.parentId && gone.has(n.parentId) && !gone.has(n.id)) { gone.add(n.id); grew = true; }
     }
+    if ([...gone].some((each) => withRole.has(each))) {
+      (out.notDestroyed ??= {})[id] = { type: 'forbidden', description: 'A Directory with a role cannot be destroyed, renamed, moved or replaced.' };
+      continue;
+    }
     store = store.filter((n) => !gone.has(n.id));
     (out.destroyed ??= []).push(id);
   }
@@ -101,6 +108,7 @@ beforeEach(() => {
   nextId = 1;
   calls = [];
   refuseUpdate = new Set();
+  withRole = new Set();
   store = [
     { id: 'docs', parentId: null, name: 'Docs', blobId: null },
     { id: 'a', parentId: 'docs', name: 'a.txt', blobId: 'ba' },
@@ -402,9 +410,21 @@ describe('undoMoveToTrash', () => {
       if (methodCalls[0][1].create) signIn('other@example.org');
       return out;
     });
-    await expect(moveToTrash(before, before.filter((n) => n.id === 'a'), 1730112000007)).rejects.toThrow('Another account');
+    await expect(moveToTrash(before, before.filter((n) => n.id === 'a'), 1730112000007)).rejects.toThrow('Account switched');
     expect(calls.some((c) => c.update)).toBe(false);
     expect(byId('a')!.parentId).toBe('docs');
+  });
+
+  it('does not offer to delete for good when the trash fails because the account changed', async () => {
+    const nodes = listed();
+    // Refused, and the drive read again is the other account's.
+    (jmapClient.request as ReturnType<typeof vi.fn>).mockImplementation(async (methodCalls: any[]) => {
+      signIn('other@example.org');
+      return { methodResponses: [methodCalls[0][0] === 'FileNode/get'
+        ? ['FileNode/get', { list: [] }, '0']
+        : ['FileNode/set', { notCreated: { 'new-dir': { type: 'forbidden' } } }, '0']] };
+    });
+    await expect(moveToTrash(nodes, nodes.filter((n) => n.id === 'a'))).rejects.toMatchObject({ name: 'TrashDriveChangedError' });
   });
 });
 
@@ -442,11 +462,41 @@ describe('purgeFromTrash and emptyTrash', () => {
     expect(store.some((n) => n.name === '1730112000007~docs')).toBe(false);
   });
 
+  it('deletes nothing when another account is signed in once the drive was read', async () => {
+    const nodes = listed();
+    await moveToTrash(nodes, nodes.filter((n) => n.id === 'docs'), 1730112000007);
+    const rows = trashedItems(listed());
+    const before = store.map((n) => n.id);
+    const request = jmapClient.request as ReturnType<typeof vi.fn>;
+    const answer = request.getMockImplementation() as (c: any[]) => Promise<unknown>;
+    request.mockImplementation(async (methodCalls: any[]) => {
+      const res = await answer(methodCalls);
+      signIn('other@example.org');
+      return res;
+    });
+    await expect(purgeFromTrash(rows)).rejects.toMatchObject({ name: 'TrashDriveChangedError' });
+    signIn('me@example.org');
+    await expect(emptyTrash()).rejects.toMatchObject({ name: 'TrashDriveChangedError' });
+    expect(store.map((n) => n.id)).toEqual(before);
+  });
+
   it('empties the trash, everything in it included', async () => {
     const nodes = listed();
     await moveToTrash(nodes, nodes.filter((n) => n.parentId === 'docs'), 1730112000007);
     await emptyTrash();
     expect(store.map((n) => n.id).sort()).toEqual(['docs', 'top']);
+  });
+
+  it('empties the trash around a folder Stalwart 1.4 keeps, and names it', async () => {
+    store.push({ id: 'r', parentId: null, name: 'Rolle', blobId: null }, { id: 'inner', parentId: 'plain', name: 'Inner', blobId: null }, { id: 'plain', parentId: null, name: 'Plain', blobId: null });
+    await moveToTrash(listed(), listed().filter((n) => ['r', 'top'].includes(n.id)), 1);
+    await moveToTrash(listed(), listed().filter((n) => ['a', 'plain'].includes(n.id)), 2);
+    withRole.add('r');
+    const failure = await emptyTrash().then(() => null, (error: unknown) => error);
+    expect(failedItem(failure)).toBe('Rolle');
+    expect(fileErrorKind(failure)).toBe('forbidden');
+    expect(store.filter((n) => ['r', 'top', 'a', 'plain', 'inner'].includes(n.id)).map((n) => n.id)).toEqual(['r']);
+    expect(trashedItems(listed(), listed().find((n) => n.name === '.Trash'))).toHaveLength(1);
   });
 
   it('empties the trash as it is now, not a folder that was the trash on screen', async () => {

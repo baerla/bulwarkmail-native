@@ -40,10 +40,15 @@ interface Props {
   targetBookName?: string;
   onChangeTarget?: () => void;
   onImported?: (count: number) => void;
+  /**
+   * The picker `onChangeTarget` opens. It belongs inside this sheet's Modal:
+   * iOS doesn't present a second one from the screen behind it.
+   */
+  children?: React.ReactNode;
 }
 
 export default function ContactImportSheet({
-  visible, onClose, targetBookId, targetBookName, onChangeTarget, onImported,
+  visible, onClose, targetBookId, targetBookName, onChangeTarget, onImported, children,
 }: Props) {
   const c = useColors();
   const styles = React.useMemo(() => makeStyles(c), [c]);
@@ -242,7 +247,7 @@ export default function ContactImportSheet({
                 </Text>
               )}
               {result.failures.length > 0 && (
-                <ScrollView style={styles.failureList} contentContainerStyle={{ gap: spacing.xs }}>
+                <ScrollView style={styles.failureList} contentContainerStyle={{ gap: spacing.xs }} keyboardShouldPersistTaps="handled">
                   {result.failures.map((f, i) => (
                     <Text key={i} style={styles.failureText}>
                       <Text style={styles.failureName}>
@@ -302,7 +307,7 @@ export default function ContactImportSheet({
                 </View>
               </View>
 
-              <ScrollView style={{ flex: 1 }}>
+              <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
                 {parsed.map((contact, idx) => {
                   const name = getContactDisplayName(contact);
                   const email = getContactPrimaryEmail(contact);
@@ -366,6 +371,7 @@ export default function ContactImportSheet({
           )}
         </SafeAreaView>
       </Animated.View>
+      {children}
     </SafeAreaModal>
   );
 }

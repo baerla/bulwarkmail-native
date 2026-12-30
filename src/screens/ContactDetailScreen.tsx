@@ -22,12 +22,12 @@ import {
 import type { RootStackParamList } from '../navigation/types';
 import { openExternalUrl } from '../lib/open-url';
 import type { ContactCard } from '../api/types';
-import { selectGroupsForContact, useContactsStore } from '../stores/contacts-store';
+import { selectGroupMembers, selectGroupsForContact, useContactsStore } from '../stores/contacts-store';
 import {
   getContactDisplayName, getContactPrimaryEmail, getContactPhotoRef,
   getPrimaryOrg, formatPartialDate, formatAddress,
   getContactKeywords, isGroup, getCompletedYears, getPhoneFeatures,
-  getActiveContexts, getPrimaryNickname,
+  getActiveContexts, getPrimaryNickname, copiedContactName,
 } from '../lib/contact-utils';
 import { inlineContactMedia, inlineContactMediaForExport } from '../lib/contact-media';
 import { contactToVCard } from '../lib/vcard';
@@ -99,6 +99,10 @@ function genderLabel(value: string, t: TranslateFn): string {
   switch (value) {
     case 'masculine': return t('contacts.detail.gender_masculine', 'Male');
     case 'feminine': return t('contacts.detail.gender_feminine', 'Female');
+    case 'neuter': return t('contacts.detail.gender_neuter', 'Neuter');
+    case 'common': return t('contacts.detail.gender_common', 'Common');
+    case 'animate': return t('contacts.detail.gender_animate', 'Animate');
+    case 'inanimate': return t('contacts.detail.gender_inanimate', 'Inanimate');
     case 'other': return t('contacts.detail.gender_other', 'Other');
     case 'none': return t('contacts.detail.gender_none', 'Not applicable');
     case 'unknown': return t('contacts.detail.gender_unknown', 'Unknown');
@@ -167,14 +171,10 @@ export default function ContactDetailScreen() {
   // Every hook runs before the not-found return: deleting the contact (or a
   // sync removing it) re-renders this screen without it, and a hook that only
   // ran with a contact crashed React with "fewer hooks than expected".
-  const members = contact?.members;
-  const memberContacts = React.useMemo(() => {
-    if (!members) return [];
-    const memberIds = Object.keys(members).filter((k) => members[k]);
-    return memberIds
-      .map((mid) => allContacts.find((c) => c.id === mid || c.uid === mid))
-      .filter(Boolean) as ContactCard[];
-  }, [members, allContacts]);
+  const memberContacts = React.useMemo(
+    () => (contact?.members ? selectGroupMembers({ contacts: allContacts }, contact.id) : []),
+    [contact, allContacts],
+  );
   const memberOfGroups = React.useMemo(
     () => (contact && !isGroup(contact) ? selectGroupsForContact({ contacts: allContacts }, contact) : []),
     [contact, allContacts],
@@ -330,11 +330,9 @@ export default function ContactDetailScreen() {
       updated: _updated,
       ...rest
     } = contact;
-    const baseName =
-      t('contacts.detail.copy_name', '{name} (Copy)', { name: rest.name?.full || name });
     const draft: Partial<ContactCard> = {
       ...rest,
-      name: rest.name ? { ...rest.name, full: baseName } : { full: baseName },
+      name: copiedContactName(rest.name, name, (original) => t('contacts.detail.copy_name', '{name} (Copy)', { name: original })),
     };
     try {
       // A blobId names the bytes embedded in the source card (Stalwart 1.0);
@@ -572,9 +570,9 @@ export default function ContactDetailScreen() {
             <Section icon={<Building size={16} color={c.textMuted} />} label={t('contacts.detail.section_work', 'Work')}>
               {orgs.map((o, i) => (
                 <DetailRow key={`org-${i}`} label={t('contacts.detail.organization_label', 'Organization')}>
-                  <Text style={styles.value}>{o.name}</Text>
+                  {!!o.name && <Text style={styles.value}>{o.name}</Text>}
                   {!!(o.units && o.units.length) && (
-                    <Text style={styles.subValue}>{o.units.map((u) => u.name).join(', ')}</Text>
+                    <Text style={o.name ? styles.subValue : styles.value}>{o.units.map((u) => u.name).join(', ')}</Text>
                   )}
                 </DetailRow>
               ))}

@@ -213,6 +213,10 @@
       "created_on": "Utworzono {date}",
       "duplicate_failed": "Nie udało się zduplikować",
       "duplicate_no_book": "Nie można zduplikować kontaktu bez książki adresowej.",
+      "gender_animate": "Żywotny",
+      "gender_common": "Wspólny",
+      "gender_inanimate": "Nieżywotny",
+      "gender_neuter": "Nijaki",
       "no_address_book": "Brak książki adresowej",
       "not_found": "Nie znaleziono kontaktu",
       "open_dialer_failed": "Nie można otworzyć aplikacji telefonu",
@@ -384,6 +388,7 @@
     "save_draft": "Zapisz szkic",
     "save_failed_no_drafts": "Brak folderu Szkice, w którym można zapisać ten szkic.",
     "save_failed_no_identity": "Nie udało się wczytać Twoich tożsamości nadawcy, więc nie można zapisać tego szkicu. Sprawdź połączenie lub skopiuj tekst przed zamknięciem.",
+    "save_without_failed_files": "Szkic zostanie zapisany bez plików, których nie udało się przesłać.",
     "schedule_custom": "Wybierz datę i godzinę…",
     "schedule_in_1h": "Za 1 godzinę",
     "schedule_in_3h": "Za 3 godziny",
@@ -426,6 +431,11 @@
     "secure_missing_keys": "Brak klucza dla: {recipients}. Zaimportuj go w Ustawienia → Szyfrowanie.",
     "secure_no_key": "Na tym urządzeniu nie ma klucza dla {email}. Zaimportuj go w Ustawienia → Szyfrowanie.",
     "secure_offline": "Podpisane lub zaszyfrowane wiadomości nie mogą czekać w Skrzynce nadawczej. Wyślij ją, gdy będziesz online.",
+    "bcc_not_sent": "Nie wysłano do tych odbiorców UDW: {recipients}",
+    "bcc_unconfirmed": "Brak potwierdzenia dla tych odbiorców UDW, którzy mogą już mieć wiadomość: {recipients}",
+    "bcc_not_cancelled": "Ci odbiorcy UDW i tak otrzymają wiadomość: {recipients}",
+    "draft_encrypted_note": "Zaszyfrowana wersja robocza. Otwórz ją w Bulwark z odblokowanym kluczem.",
+    "readable_draft_left": "Wcześniejsza wersja tej wiadomości roboczej jest nadal w Wersjach roboczych, niezaszyfrowana. Usuń ją tam.",
     "secure_unlock_reason": "Twój klucz podpisuje tę wiadomość.",
     "send_unconfirmed_body": "Serwer nie potwierdził wysłania. Sprawdź folder Wysłane, zanim wyślesz ponownie. Szkic został zachowany.",
     "send_unconfirmed_title": "Wysłanie niepotwierdzone",
@@ -1068,7 +1078,8 @@
         "description_synced_mobile": "Treści zewnętrzne zawsze ładują się dla nadawców z tej listy. Synchronizowani przez książkę adresową: {count}.",
         "sync_add_failed": "Nie udało się zsynchronizować z książką adresową",
         "sync_remove_failed": "Nie udało się usunąć z książki adresowej",
-        "synced_badge": "Synchronizowany przez książkę adresową"
+        "synced_badge": "Synchronizowany przez książkę adresową",
+        "undo_other_account": "Ten nadawca był w książce adresowej innego konta. Przełącz się na to konto, aby dodać go ponownie."
       },
       "disable_threading": {
         "description": "Pokazuj wiadomości e-mail jako pojedyncze wiadomości zamiast grupowania według konwersacji",
@@ -1280,6 +1291,7 @@
       "nothing_cached": "Nic jeszcze nie zapisano",
       "queued_changes": "{count, plural, one {# zmiana czeka} few {# zmiany czekają} many {# zmian czeka} other {# zmiany czeka}} na synchronizację",
       "scanning": "Skanowanie najnowszej poczty…",
+      "show_banner": "Pokazuj baner synchronizacji offline",
       "sync_now": "Synchronizuj teraz",
       "syncing": "Synchronizowanie…",
       "title": "Poczta offline",
@@ -1373,6 +1385,7 @@
         "disable_hint": "Wpisz hasło, aby wyłączyć uwierzytelnianie dwuskładnikowe.",
         "enable_error": "Nie udało się włączyć uwierzytelniania dwuskładnikowego.",
         "enabled_message": "Przy następnym logowaniu pojawi się prośba o kod.",
+        "enabled_sign_in_again": "Zaloguj się ponownie hasłem i kodem z aplikacji uwierzytelniającej.",
         "enabled_title": "Uwierzytelnianie dwuskładnikowe włączone",
         "enrol_hint": "Dodaj ten sekret do aplikacji uwierzytelniającej, a następnie wpisz 6-cyfrowy kod, aby potwierdzić.",
         "inactive": "Nieaktywne",
@@ -1701,15 +1714,24 @@
       "invalid_reason": "Nieprawidłowy podpis ({kind}): {reason}",
       "locked": "Zaszyfrowano ({kind}). Odblokuj klucz, aby przeczytać.",
       "no_key": "Zaszyfrowano ({kind}) kluczem, którego nie ma na tym urządzeniu.",
+      "not_downloaded": "Nie udało się pobrać wiadomości, więc jej szyfrowanie i podpis nie zostały sprawdzone.",
       "self_signed": "Certyfikat jest samopodpisany, a nie wystawiony przez znany urząd certyfikacji.",
       "signed": "Prawidłowy podpis ({kind})",
       "signed_by": "Prawidłowy podpis ({kind}) od {signer}",
       "signer_mismatch": "Podpisujący nie jest nadawcą widocznym w polu Od.",
+      "too_large": "Wiadomość przekracza {size}, więc aplikacja jej nie odszyfrowuje ani nie sprawdza jej podpisu.",
       "unknown_key": "Podpisano ({kind}) kluczem, którego nie zaimportowano.",
       "unsupported": "Zaszyfrowano algorytmem {algorithm}, którego aplikacja nie potrafi odszyfrować.",
       "key_offered": "Wiadomość zawiera klucz publiczny dla {email}. Odcisk: {fingerprint}",
       "save_key": "Zapisz klucz dla {email}",
-      "save_key_failed": "Nie udało się zapisać klucza"
+      "save_key_failed": "Nie udało się zapisać klucza",
+      "signer_unverified": "Podpis się zgadza, podpisujący niezweryfikowany",
+      "trust_title": "Zaufać temu certyfikatowi?",
+      "trust_message": "Wiadomości podpisane tym certyfikatem będą pokazywane jako zweryfikowane, gdy przyjdą z {emails}. Aplikacja szyfruje nim także wiadomości na te adresy. Najpierw porównaj odcisk palca z nadawcą.\n\nSHA-256: {fingerprint}",
+      "trust": "Ufaj",
+      "signer_unnamed": "Klucz lub certyfikat podpisującego nie zawiera adresu e-mail, więc nie można go powiązać z nadawcą widocznym w polu Od.",
+      "partly_signed": "Podpisana jest tylko część tej wiadomości; podpis nie obejmuje całej wiadomości",
+      "cert_expired": "Certyfikat wygasł już po otrzymaniu wiadomości."
     },
     "check_description": "Uruchamia na tym urządzeniu wszystkie algorytmy używane przez PGP i S/MIME.",
     "check_run": "Uruchom test",
@@ -1765,7 +1787,9 @@
     "wrong_passphrase": "To hasło jest nieprawidłowe."
   },
   "notifications": {
-    "vacation_filters_off": "Ustawienia nieobecności zapisane, ale Twoje filtry są wyłączone. Zapisz ponownie, aby je włączyć."
+    "none_in_spam": "Nie zmieniono: żadna z tych wiadomości nie znajduje się w folderze Spam.",
+    "vacation_filters_off": "Ustawienia nieobecności zapisane, ale Twoje filtry są wyłączone. Zapisz ponownie, aby je włączyć.",
+    "view_moved": "Nie zmieniono: w międzyczasie otwarto inny folder."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "Serwer nie akceptuje już zapisanego logowania dla {account}. Poczta tego konta pozostaje ukryta na tym urządzeniu, dopóki nie zalogujesz się ponownie."

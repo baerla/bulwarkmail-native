@@ -9,6 +9,7 @@ import type {
 import { CAPABILITIES } from './types';
 import { generateAccountId } from '../lib/account-utils';
 import { secureFetch, mayFollowRedirect } from '../lib/client-cert';
+import { asUtf8Login, basicAuthHeader, inOtherEncoding } from '../lib/basic-auth';
 import {
   refreshOAuthAccessToken,
   TransientRefreshError,
@@ -56,8 +57,67 @@ const LEGACY_CREDENTIALS_KEY = 'jmap_credentials';
 const CREDENTIALS_PREFIX = 'jmap_credentials__';
 
 // SecureStore keys: letters, digits, ".", "-", "_" only - no "@" or "/".
+// Ids that differ only in other characters share this key, so the key an
+// account's sign-in is under comes from storedCredentialsKey.
 export function credentialsKey(accountId: string): string {
   return CREDENTIALS_PREFIX + accountId.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+/** A key no other id has: each other character as its code point. */
+function distinctCredentialsKey(accountId: string): string {
+  const id = accountId.replace(/[^a-zA-Z0-9.-]/gu, (c) => `_${c.codePointAt(0)!.toString(16)}_`);
+  return `${CREDENTIALS_PREFIX}id-${id}`;
+}
+
+/** Whether `stored`, found under `accountId`'s credentialsKey, is the sign-in of another id with that key. */
+function isOfAnotherAccount(stored: string, accountId: string): boolean {
+  try {
+    const { username, serverUrl } = JSON.parse(stored) as Partial<StoredCredentials>;
+    if (!username || !serverUrl) return false;
+    const id = generateAccountId(username, serverUrl);
+    return id !== accountId && credentialsKey(id) === credentialsKey(accountId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The stored sign-in of an account and the key it is under, or would be
+ * stored under. That is its credentialsKey, except for an account that
+ * signed in while another one had that key: it gets a key of its own and
+ * stays there.
+ */
+async function findStoredSignIn(accountId: string): Promise<{ key: string; stored: string | null }> {
+  const usual = credentialsKey(accountId);
+  const stored = await SecureStore.getItemAsync(usual);
+  if (stored && !isOfAnotherAccount(stored, accountId)) return { key: usual, stored };
+  const distinct = distinctCredentialsKey(accountId);
+  const own = await SecureStore.getItemAsync(distinct);
+  if (own || stored) return { key: distinct, stored: own || null };
+  return { key: usual, stored: null };
+}
+
+/**
+ * The SecureStore key the sign-in of `accountId` is under. An item the device
+ * can't decrypt any more makes the read throw; that still leaves the key to
+ * write a new sign-in over it, or to delete it.
+ */
+export async function storedCredentialsKey(accountId: string): Promise<string> {
+  try {
+    return await readCredentialsKey(accountId);
+  } catch {
+    return credentialsKey(accountId);
+  }
+}
+
+/** {@link storedCredentialsKey}, but throws when the sign-in can't be read. */
+export async function readCredentialsKey(accountId: string): Promise<string> {
+  return (await findStoredSignIn(accountId)).key;
+}
+
+async function writeCredentials(accountId: string, credentials: StoredCredentials): Promise<void> {
+  const value = JSON.stringify(credentials);
+  await writeSharedSecret(await storedCredentialsKey(accountId), value);
 }
 
 // The session document from the account's last connect (URLs, account ids,
@@ -92,6 +152,19 @@ export interface StoredCredentials {
   idToken?: string;
   // The admin's own client id at the provider (OAuthTokens.adminClient).
   adminClient?: boolean;
+  // How a password sign-in with characters outside ASCII is sent
+  // (lib/basic-auth BasicLogin).
+  basicUtf8?: boolean;
+}
+
+/**
+ * The login a request belongs to. It is taken together with the request's
+ * address and gives the request its Authorization header (authHeaderFor).
+ */
+export type RequestLogin = Pick<StoredCredentials, 'serverUrl' | 'username'>;
+
+function rateLimitKey(login: RequestLogin | null): string {
+  return login ? `${login.serverUrl} ${login.username}` : '';
 }
 
 /**
@@ -203,7 +276,8 @@ export class JMAPClient {
     return this.concurrencyLimit;
   });
   private concurrencyLimit: number | undefined;
-  private rateLimitedUntil = 0;
+  /** When the rate limit of a login on its server ends (rateLimitKey). */
+  private rateLimits = new Map<string, number>();
   private authFailureListeners = new Set<(err: AuthenticationError) => void>();
   private rateLimitListeners = new Set<(retryAfterMs: number) => void>();
   private tokenRefreshListeners = new Set<() => void>();
@@ -245,6 +319,14 @@ export class JMAPClient {
   // to hide password/TOTP management, which only applies to password accounts.
   get usesBearerAuth(): boolean {
     return !!this.credentials?.accessToken;
+  }
+
+  /**
+   * Whether requests are signed in with `password` itself: not with a token,
+   * nor with an app password, which QR pairing hands out.
+   */
+  signsInWith(password: string): boolean {
+    return !!this.credentials && !this.credentials.accessToken && this.credentials.password === password;
   }
 
   // A pasted access token, as opposed to an OAuth bundle (which always names
@@ -305,16 +387,17 @@ export class JMAPClient {
     }
   }
 
-  isRateLimited(): boolean {
-    return this.rateLimitedUntil > Date.now();
+  /** Whether the server limits `login` right now; the one held now by default. */
+  isRateLimited(login: RequestLogin | null = this.login): boolean {
+    return this.rateLimitRemainingMs(login) > 0;
   }
 
-  rateLimitRemainingMs(): number {
-    return Math.max(0, this.rateLimitedUntil - Date.now());
+  rateLimitRemainingMs(login: RequestLogin | null = this.login): number {
+    return Math.max(0, (this.rateLimits.get(rateLimitKey(login)) ?? 0) - Date.now());
   }
 
-  private setRateLimited(retryAfterMs: number): void {
-    this.rateLimitedUntil = Date.now() + retryAfterMs;
+  private setRateLimited(login: RequestLogin | null, retryAfterMs: number): void {
+    this.rateLimits.set(rateLimitKey(login), Date.now() + retryAfterMs);
     for (const l of this.rateLimitListeners) {
       try { l(retryAfterMs); } catch { /* ignore */ }
     }
@@ -322,16 +405,44 @@ export class JMAPClient {
 
   // ── Authentication ────────────────────────────────────
 
+  /** The login the client holds now, for a request that starts here. */
+  get login(): RequestLogin | null {
+    if (!this.credentials) return null;
+    const { serverUrl, username } = this.credentials;
+    return { serverUrl, username };
+  }
+
+  /** Whether the client still holds `login`; renewed tokens don't change that. */
+  private holds(login: RequestLogin | null): boolean {
+    const now = this.credentials;
+    if (!login || !now) return !login && !now;
+    return now.serverUrl === login.serverUrl && now.username === login.username;
+  }
+
+  /** Throw SessionSupersededError when the client went on to another login. */
+  private assertLogin(login: RequestLogin | null): void {
+    if (!this.holds(login)) throw new SessionSupersededError();
+  }
+
+  /**
+   * The Authorization header for a request started in `login`. Throws
+   * SessionSupersededError when the client holds another login.
+   */
+  authHeaderFor(login: RequestLogin | null): string {
+    this.assertLogin(login);
+    return this.authHeader;
+  }
+
   // Public so blob upload/download helpers (which can't go through the JMAP
   // request body) can fetch the same Authorization header the rest of the
-  // client uses. The value is recomputed each access and never cached.
+  // client uses. The value is recomputed each access and never cached. For an
+  // address read from the session in the same step, otherwise authHeaderFor.
   get authHeader(): string {
     if (!this.credentials) throw new Error('No credentials');
     if (this.credentials.accessToken) {
       return `Bearer ${this.credentials.accessToken}`;
     }
-    const encoded = btoa(`${this.credentials.username}:${this.credentials.password}`);
-    return `Basic ${encoded}`;
+    return basicAuthHeader(this.credentials);
   }
 
   /**
@@ -354,11 +465,12 @@ export class JMAPClient {
     if (totp) {
       return this.connectWithTotp(baseUrl, username, password, totp, epoch, signal);
     }
-    const credentials: StoredCredentials = { serverUrl: baseUrl, username, password };
-    this.credentials = credentials;
+    this.credentials = asUtf8Login<StoredCredentials>({ serverUrl: baseUrl, username, password });
 
     const fetched = await this.fetchSession(baseUrl);
     this.assertCurrentSession(epoch);
+    // Still this sign-in's, in the encoding the server took.
+    const credentials: StoredCredentials = this.credentials!;
     const session = this.rewriteSessionUrls(fetched, baseUrl);
     this.session = session;
     this._accountId = this.resolveAccountId(session);
@@ -366,7 +478,7 @@ export class JMAPClient {
 
     const accountId = generateAccountId(username, baseUrl);
     this.sessionCacheId = accountId;
-    await writeSharedSecret(credentialsKey(accountId), JSON.stringify(credentials));
+    await writeCredentials(accountId, credentials);
 
     return session;
   }
@@ -446,7 +558,7 @@ export class JMAPClient {
 
     const accountId = generateAccountId(username, baseUrl);
     this.sessionCacheId = accountId;
-    await writeSharedSecret(credentialsKey(accountId), JSON.stringify(credentials));
+    await writeCredentials(accountId, credentials);
 
     return { session, username, accountId };
   }
@@ -495,7 +607,7 @@ export class JMAPClient {
 
     const accountId = generateAccountId(username, baseUrl);
     this.sessionCacheId = accountId;
-    await writeSharedSecret(credentialsKey(accountId), JSON.stringify(credentials));
+    await writeCredentials(accountId, credentials);
 
     return { session, username, accountId };
   }
@@ -535,7 +647,7 @@ export class JMAPClient {
       idToken: next.idToken ?? base.idToken,
     };
     if (inUse) this.credentials = updated;
-    await writeSharedSecret(credentialsKey(accountId), JSON.stringify(updated));
+    await writeCredentials(accountId, updated);
     if (!inUse) return;
     for (const l of this.tokenRefreshListeners) {
       try { l(); } catch { /* ignore */ }
@@ -623,7 +735,7 @@ export class JMAPClient {
     const { expiresAt } = initial.tokens;
     if (expiresAt == null) return;
     if (expiresAt - Date.now() > TOKEN_REFRESH_LEEWAY_MS) return;
-    const lockKey = credentialsKey(generateAccountId(initial.credentials.username, initial.credentials.serverUrl));
+    const lockKey = await storedCredentialsKey(generateAccountId(initial.credentials.username, initial.credentials.serverUrl));
     await withNativeRefreshLock(lockKey, async () => {
       // Another process may have refreshed already (the iOS notification
       // extension, the Android push handler); use its tokens rather than spend
@@ -634,7 +746,7 @@ export class JMAPClient {
       // spent. Stalwart revokes the whole sign-in when a refresh token two
       // rotations old comes back.
       const current = this.currentOAuthTokens();
-      if (!current || current.tokens.expiresAt == null) return;
+      if (!current || !this.holds(initial.credentials) || current.tokens.expiresAt == null) return;
       if (current.tokens.expiresAt - Date.now() > TOKEN_REFRESH_LEEWAY_MS) return;
       try {
         const next = await refreshOAuthAccessToken(current.tokens);
@@ -650,15 +762,19 @@ export class JMAPClient {
   // so the caller can retry the original request. A transient token-endpoint
   // failure (offline, 5xx, 429) is rethrown as a NetworkError so callers keep
   // the account instead of evicting it (webmail 1.7.6 "keep the session when
-  // the auth server is briefly unreachable").
-  async forceRefreshToken(): Promise<boolean> {
+  // the auth server is briefly unreachable"). `login` is the one the refused
+  // request was sent for: when the client holds another one, nothing is
+  // refreshed and this throws SessionSupersededError.
+  async forceRefreshToken(login: RequestLogin | null = this.login): Promise<boolean> {
+    this.assertLogin(login);
     const refused = this.currentOAuthTokens();
     if (!refused) return false;
-    const lockKey = credentialsKey(generateAccountId(refused.credentials.username, refused.credentials.serverUrl));
+    const lockKey = await storedCredentialsKey(generateAccountId(refused.credentials.username, refused.credentials.serverUrl));
     return withNativeRefreshLock(lockKey, async () => {
       // A newer token in storage (refreshed by the iOS notification extension
       // or Android native push) is worth a retry before refreshing again.
       if (await this.adoptStoredTokens()) return true;
+      this.assertLogin(login);
       const current = this.currentOAuthTokens();
       if (!current) return false;
       // Another caller took newer tokens while this one waited: retry with them.
@@ -675,6 +791,7 @@ export class JMAPClient {
         // a server that rotates them. Its tokens are about to be stored; take
         // them rather than end the session.
         await new Promise((r) => setTimeout(r, STORED_TOKENS_GRACE_MS));
+        this.assertLogin(login);
         return this.adoptStoredTokens();
       }
     });
@@ -683,16 +800,25 @@ export class JMAPClient {
   /**
    * After a successful password change the stored credential must follow,
    * otherwise the next request gets a 401 and the next launch evicts the
-   * account. No-op for bearer sessions.
+   * account. No-op for bearer sessions. `login` is the one whose password was
+   * changed; when the client holds another one, only the stored credential of
+   * `login` changes.
    */
-  async updatePassword(newPassword: string): Promise<void> {
+  async updatePassword(newPassword: string, login: RequestLogin | null = this.login): Promise<void> {
+    if (login && !this.holds(login)) {
+      const id = generateAccountId(login.username, login.serverUrl);
+      const stored = await this.getStoredCredentials(id);
+      if (!stored || stored.accessToken) return;
+      await this.setStoredCredentials(id, asUtf8Login({ ...stored, password: newPassword }));
+      return;
+    }
     if (!this.credentials || this.credentials.accessToken) return;
-    this.credentials = { ...this.credentials, password: newPassword };
+    this.credentials = asUtf8Login({ ...this.credentials, password: newPassword });
     const accountId = generateAccountId(
       this.credentials.username,
       this.credentials.serverUrl,
     );
-    await writeSharedSecret(credentialsKey(accountId), JSON.stringify(this.credentials));
+    await writeCredentials(accountId, this.credentials);
   }
 
   // Legacy single-slot restore - kept for backward-compat tests. New code
@@ -719,13 +845,13 @@ export class JMAPClient {
 
   async loadAccount(accountId: string): Promise<boolean> {
     const epoch = this.detachSession();
-    const stored = await SecureStore.getItemAsync(credentialsKey(accountId));
+    const { key, stored } = await findStoredSignIn(accountId);
     // A newer load may have put its credentials in by now.
     this.assertCurrentSession(epoch);
     if (!stored) return false;
     // iOS: credentials saved before the notification extension existed move
     // to the keychain group it can read (a no-op elsewhere and afterwards).
-    void moveToSharedGroup(credentialsKey(accountId)).catch(() => undefined);
+    void moveToSharedGroup(key).catch(() => undefined);
 
     let creds: StoredCredentials;
     try {
@@ -806,8 +932,8 @@ export class JMAPClient {
    */
   async loadAccountFromCache(accountId: string): Promise<boolean> {
     const epoch = this.detachSession();
-    const [stored, cachedRaw] = await Promise.all([
-      SecureStore.getItemAsync(credentialsKey(accountId)),
+    const [{ key, stored }, cachedRaw] = await Promise.all([
+      findStoredSignIn(accountId),
       AsyncStorage.getItem(sessionCacheKey(accountId)).catch(() => null),
     ]);
     this.assertCurrentSession(epoch);
@@ -829,7 +955,7 @@ export class JMAPClient {
     }
     // As in loadAccount: iOS credentials saved before the notification
     // extension existed move to the keychain group it can read.
-    void moveToSharedGroup(credentialsKey(accountId)).catch(() => undefined);
+    void moveToSharedGroup(key).catch(() => undefined);
     this.credentials = creds;
     this.firstTouchGate.reset();
     this.session = cached.session;
@@ -905,14 +1031,14 @@ export class JMAPClient {
   }
 
   async clearAccountCredentials(accountId: string): Promise<void> {
-    await SecureStore.deleteItemAsync(credentialsKey(accountId));
+    await SecureStore.deleteItemAsync(await storedCredentialsKey(accountId));
     await AsyncStorage.removeItem(sessionCacheKey(accountId)).catch(() => undefined);
   }
 
   async clearAllCredentials(accountIds: string[]): Promise<void> {
     await Promise.all([
       SecureStore.deleteItemAsync(LEGACY_CREDENTIALS_KEY),
-      ...accountIds.map((id) => SecureStore.deleteItemAsync(credentialsKey(id))),
+      ...accountIds.map(async (id) => SecureStore.deleteItemAsync(await storedCredentialsKey(id))),
       ...accountIds.map((id) => AsyncStorage.removeItem(sessionCacheKey(id)).catch(() => undefined)),
     ]);
   }
@@ -926,7 +1052,7 @@ export class JMAPClient {
       const creds: StoredCredentials = JSON.parse(stored);
       // Re-save under the per-account key before dropping the legacy entry
       const accountId = generateAccountId(creds.username, creds.serverUrl);
-      await writeSharedSecret(credentialsKey(accountId), stored);
+      await writeSharedSecret(await storedCredentialsKey(accountId), stored);
       await SecureStore.deleteItemAsync(LEGACY_CREDENTIALS_KEY);
       return creds;
     } catch {
@@ -977,7 +1103,7 @@ export class JMAPClient {
     this._accountId = null;
     this.sessionCacheId = null;
     this.firstTouchGate.reset();
-    this.rateLimitedUntil = 0;
+    this.rateLimits.clear();
   }
 
   async logout(): Promise<void> {
@@ -987,7 +1113,7 @@ export class JMAPClient {
     this.reset();
     await SecureStore.deleteItemAsync(LEGACY_CREDENTIALS_KEY);
     if (currentAccountId) {
-      await SecureStore.deleteItemAsync(credentialsKey(currentAccountId));
+      await SecureStore.deleteItemAsync(await storedCredentialsKey(currentAccountId));
       await AsyncStorage.removeItem(sessionCacheKey(currentAccountId)).catch(() => undefined);
     }
   }
@@ -1031,22 +1157,25 @@ export class JMAPClient {
    * reactive refresh on 401, rate-limit bookkeeping on 429. Returns the
    * response for the caller to interpret; throws `NetworkError` /
    * `RequestTimeoutError` / `RateLimitError`.
+   *
+   * `login` is the one `url` belongs to; without it, the one held now. Once
+   * the client holds another login the request ends in SessionSupersededError.
+   * An answer that is already there still reaches the caller, except a 401.
    */
   async authenticatedFetch(
     url: string,
     init?: RequestInit,
-    opts?: { timeoutMs?: number; idempotent?: boolean },
+    opts?: { timeoutMs?: number; idempotent?: boolean; login?: RequestLogin | null },
   ): Promise<Response> {
-    if (this.isRateLimited()) {
-      throw new RateLimitError(this.rateLimitRemainingMs());
+    const login = opts?.login === undefined ? this.login : opts.login;
+    this.assertLogin(login);
+    if (this.isRateLimited(login)) {
+      throw new RateLimitError(this.rateLimitRemainingMs(login));
     }
-    // The account the request was sent for: a switch while it is out
-    // replaces the credentials.
-    const creds = this.credentials;
-    const accountId = creds ? generateAccountId(creds.username, creds.serverUrl) : null;
+    const accountId = login ? generateAccountId(login.username, login.serverUrl) : null;
     let response: Response;
     try {
-      response = await this.sendAuthenticated(url, init, opts);
+      response = await this.sendAuthenticated(url, login, init, opts);
     } catch (err) {
       // A request the caller cancelled says nothing about the server, nor
       // does a download that outran its own longer timeout.
@@ -1067,6 +1196,7 @@ export class JMAPClient {
 
   private async sendAuthenticated(
     url: string,
+    login: RequestLogin | null,
     init?: RequestInit,
     opts?: { timeoutMs?: number; idempotent?: boolean },
   ): Promise<Response> {
@@ -1074,14 +1204,18 @@ export class JMAPClient {
     const idempotent = opts?.idempotent ?? true;
 
     await this.ensureFreshToken();
+    // Called outside the try blocks: a login that is gone is not a dropped
+    // connection to try again after.
     const withAuth = (): RequestInit => ({
       ...init,
-      headers: { ...(init?.headers as Record<string, string> | undefined), Authorization: this.authHeader },
+      headers: { ...(init?.headers as Record<string, string> | undefined), Authorization: this.authHeaderFor(login) },
     });
 
     let response: Response;
+    const sentAs = this.credentials;
+    const first = withAuth();
     try {
-      response = await this.timedFetch(url, withAuth(), timeoutMs);
+      response = await this.timedFetch(url, first, timeoutMs);
     } catch (error) {
       if (error instanceof RequestTimeoutError) throw error;
       if (!idempotent || (error as Error)?.name === 'AbortError') {
@@ -1089,35 +1223,73 @@ export class JMAPClient {
       }
       // Transient proxy/connection blip: one retry after a short pause.
       await new Promise((r) => setTimeout(r, TRANSIENT_RETRY_DELAY_MS));
+      const again = withAuth();
       try {
-        response = await this.timedFetch(url, withAuth(), timeoutMs);
+        response = await this.timedFetch(url, again, timeoutMs);
       } catch (retryError) {
         if (retryError instanceof RequestTimeoutError) throw retryError;
         throw toNetworkError(retryError);
       }
     }
 
-    if (response.status === 401 && (await this.forceRefreshToken())) {
+    if (response.status === 401 && (await this.forceRefreshToken(login))) {
+      const renewed = withAuth();
       try {
-        response = await this.timedFetch(url, withAuth(), timeoutMs);
+        response = await this.timedFetch(url, renewed, timeoutMs);
       } catch (error) {
         if (error instanceof RequestTimeoutError) throw error;
         throw toNetworkError(error);
       }
     }
 
+    if (response.status === 401) this.assertLogin(login);
+
+    const otherwise = response.status === 401 && sentAs && !sentAs.accessToken ? inOtherEncoding(sentAs) : null;
+    if (otherwise) {
+      const headers = { ...first.headers, Authorization: basicAuthHeader(otherwise) };
+      let answer: Response;
+      try {
+        answer = await this.timedFetch(url, { ...first, headers }, timeoutMs);
+      } catch (error) {
+        if (error instanceof RequestTimeoutError) throw error;
+        throw toNetworkError(error);
+      }
+      if (answer.status === 401) {
+        this.assertLogin(login);
+      } else {
+        response = answer;
+        // Neither a rate limit nor a failing server says the sign-in was taken.
+        if (answer.status !== 429 && answer.status < 500) this.keepEncoding(otherwise);
+      }
+    }
+
     if (response.status === 429) {
       const retryAfterMs = parseRetryAfter(response.headers.get('Retry-After'));
-      this.setRateLimited(retryAfterMs);
+      this.setRateLimited(login, retryAfterMs);
       throw new RateLimitError(retryAfterMs);
     }
 
     return response;
   }
 
+  /** Send the password as in `accepted` from now on, here and after the next start. */
+  private keepEncoding(accepted: StoredCredentials): void {
+    const { basicUtf8 } = accepted;
+    const same = (creds: StoredCredentials | null) => !!creds && !creds.accessToken
+      && creds.serverUrl === accepted.serverUrl && creds.username === accepted.username
+      && creds.password === accepted.password;
+    if (this.credentials && same(this.credentials)) this.credentials = { ...this.credentials, basicUtf8 };
+    const id = generateAccountId(accepted.username, accepted.serverUrl);
+    void this.getStoredCredentials(id)
+      // A sign-in under way stores its own.
+      .then((stored) => (stored && same(stored) ? this.setStoredCredentials(id, { ...stored, basicUtf8 }) : undefined))
+      .catch(() => undefined);
+  }
+
   // ── Session Discovery ─────────────────────────────────
 
   private async fetchSession(baseUrl: string): Promise<JMAPSession> {
+    const login = this.login;
     // Stalwart's discovery endpoint /.well-known/jmap 307-redirects to
     // /jmap/session. On iOS, NSURLSession drops the Authorization header when
     // it auto-follows that redirect, so the app receives an unauthenticated,
@@ -1134,7 +1306,7 @@ export class JMAPClient {
     const getSessionDoc = async (url: string): Promise<Response> => {
       for (let attempt = 0; ; attempt++) {
         const r = await this.requestSlots.run(() =>
-          this.authenticatedFetch(url, { headers: { Accept: 'application/json' } }));
+          this.authenticatedFetch(url, { headers: { Accept: 'application/json' } }, { login }));
         if (r.status !== 400 || attempt >= CONCURRENT_REQUEST_RETRY_DELAYS_MS.length) return r;
         // Only the status of another 400 is read below, so its body may be spent here.
         if (!isConcurrentRequestRefusal(r.status, await readBodyText(r))) return r;
@@ -1149,9 +1321,7 @@ export class JMAPClient {
     };
     let response = await fetchSessionDoc();
 
-    const statusAccountId = this.credentials
-      ? generateAccountId(this.credentials.username, this.credentials.serverUrl)
-      : null;
+    const statusAccountId = login ? generateAccountId(login.username, login.serverUrl) : null;
     try {
       // A redirect the platform followed may have dropped the Authorization
       // header (iOS NSURLSession does; OkHttp does for another scheme, host or
@@ -1190,7 +1360,7 @@ export class JMAPClient {
         } catch {
           // fall through - treat any 402 as an MFA challenge
         }
-        if (!title || title.includes('totp') || title.includes('mfa') || title.includes('factor')) {
+        if (!title || namesSecondFactor(title)) {
           throw new TotpRequiredError();
         }
       }
@@ -1232,7 +1402,11 @@ export class JMAPClient {
     } catch (err) {
       // A 200 HTML sign-in page or invalid session payload cleared serverStatus
       // inside authenticatedFetch; restore unreachable so the banner appears (#172).
-      if (!(err instanceof AuthenticationError) && !(err instanceof TotpRequiredError)) {
+      if (
+        !(err instanceof AuthenticationError)
+        && !(err instanceof TotpRequiredError)
+        && !(err instanceof SessionSupersededError)
+      ) {
         this.notifyServerStatus(statusAccountId, 'unreachable');
       }
       throw err;
@@ -1315,6 +1489,7 @@ export class JMAPClient {
     };
     const serialized = JSON.stringify(body);
     const apiUrl = this.session.apiUrl;
+    const login = this.login;
     const idempotent = !hasNonIdempotentMethod(methodCalls);
 
     for (let attempt = 0; ; attempt++) {
@@ -1330,13 +1505,14 @@ export class JMAPClient {
               headers: { 'Content-Type': 'application/json' },
               body: serialized,
             },
-            { idempotent },
+            { idempotent, login },
           );
           return { response: r, responseText: r.status === 401 ? '' : await readBodyText(r) };
         }),
       );
 
-      if (response.status === 401) {
+      if (response.status === 401 || refusesWithoutCode(response.status, responseText)) {
+        this.assertLogin(login);
         const err = new AuthenticationError('Session expired');
         this.notifyAuthFailure(err);
         throw err;
@@ -1586,7 +1762,7 @@ export class JMAPClient {
   // refreshed OAuth token back to secure storage.
 
   async getStoredCredentials(accountId: string): Promise<StoredCredentials | null> {
-    const stored = await SecureStore.getItemAsync(credentialsKey(accountId));
+    const { stored } = await findStoredSignIn(accountId);
     if (!stored) return null;
     try {
       return JSON.parse(stored) as StoredCredentials;
@@ -1596,7 +1772,7 @@ export class JMAPClient {
   }
 
   async setStoredCredentials(accountId: string, creds: StoredCredentials): Promise<void> {
-    await writeSharedSecret(credentialsKey(accountId), JSON.stringify(creds));
+    await writeCredentials(accountId, creds);
   }
 
   // ── Blob Download ─────────────────────────────────────
@@ -1641,6 +1817,27 @@ export interface ClientSnapshot {
   accountId: string | null;
   /** The local account id the session's saved document is kept under. */
   sessionCacheId?: string | null;
+}
+
+// ── Second factor ────────────────────────────────────────
+
+function namesSecondFactor(title: string): boolean {
+  return /totp|mfa|factor/i.test(title);
+}
+
+/**
+ * Stalwart's answer to a password without its code, 402 "MFA code required":
+ * the account got two-factor sign-in after this session began, here or
+ * elsewhere. Only a new sign-in, which asks for the code, helps.
+ */
+function refusesWithoutCode(status: number, body: string): boolean {
+  if (status !== 402) return false;
+  try {
+    const { title, detail } = JSON.parse(body) as { title?: string; detail?: string };
+    return namesSecondFactor(`${title ?? ''} ${detail ?? ''}`);
+  } catch {
+    return false;
+  }
 }
 
 // ── URL helpers ──────────────────────────────────────────
@@ -1729,6 +1926,9 @@ export class TotpRequiredError extends AuthenticationError {
 // A load or sign-in whose session arrived after a newer account change took
 // the client over (see JMAPClient.assertCurrentSession). Its session was not
 // installed; the caller leaves the client and the stores to the newer change.
+// Also a request whose login the client no longer holds (see authHeaderFor).
+// The server took nothing from it, so lib/network-error counts it like a lost
+// connection and what it was to change waits for its own login.
 export class SessionSupersededError extends Error {
   constructor() {
     super('Another account was opened before this one finished loading');

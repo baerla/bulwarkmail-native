@@ -9,7 +9,8 @@ const { fake } = vi.hoisted(() => ({
     stalwart: true,
     responses: [] as unknown[],
     sent: [] as unknown[][],
-    updatePassword: async (_password: string) => undefined,
+    updatePassword: vi.fn(async (_password: string, _login: unknown) => undefined),
+    login: { serverUrl: 'https://mail.example.org', username: 'u@example.org' },
     usesBearerAuth: false,
     username: 'u@example.org' as string | null,
     serverUrl: 'https://mail.example.org' as string | null,
@@ -123,6 +124,20 @@ describe('changes that need the current code with TOTP on', () => {
   it('sends no OTP field without TOTP', async () => {
     await changePassword('old', 'new-password');
     expect(singletonSent()).toEqual({ currentSecret: 'old', secret: 'new-password' });
+  });
+
+  it('stores the new password for the account it was changed for', async () => {
+    const { login, request } = fake;
+    fake.request = async function (this: typeof fake, calls: unknown[][]) {
+      fake.login = { serverUrl: 'https://mail.example.net', username: 'other' };
+      return request.call(fake, calls);
+    };
+    try {
+      await changePassword('old', 'new-password');
+    } finally {
+      Object.assign(fake, { login, request });
+    }
+    expect(fake.updatePassword).toHaveBeenLastCalledWith('new-password', login);
   });
 
   it('sends the code when turning TOTP off', async () => {
@@ -383,6 +398,25 @@ describe('createAppPassword on a restricted grant', () => {
       '@type': 'Disable',
       permissions: { admin: true, 'tenant-manage': true },
     });
+  });
+
+  it('does not retry in the account switched to meanwhile', async () => {
+    const { username } = fake;
+    fake.request = async (reqs) => {
+      fake.sent.push(...reqs);
+      fake.username = 'other@example.org';
+      return {
+        methodResponses: [['x:AppPassword/set', {
+          notCreated: { new: { type: 'forbidden', description: 'You are not authorized to grant permissions: admin' } },
+        }, '0']],
+      };
+    };
+    try {
+      await expect(createAppPassword({ description: 'Mail app' })).rejects.toThrow('The account was switched');
+      expect(fake.sent).toHaveLength(1);
+    } finally {
+      fake.username = username;
+    }
   });
 
   it('throws immediately on non-permission errors', async () => {

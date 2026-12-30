@@ -23,6 +23,7 @@ import { cardReplyActions } from '../lib/thread-card-actions';
 import { NewTagRow } from '../components/NewTagRow';
 import { QuickRuleSheet } from '../components/filters/QuickRuleSheet';
 import { isSieveSupported } from '../api/sieve';
+import { assertSignedIn, signedInLogin, type SignedInLogin } from '../api/signed-in-login';
 import { spacing, radius, typography, typography as tokenTypography, componentSizes, type ThemePalette } from '../theme/tokens';
 import { useTypography } from '../theme/dynamic';
 // The user's text size (Settings > Accessibility), as the list has it.
@@ -41,7 +42,7 @@ import { useNetworkStore } from '../stores/network-store';
 import { viewerLoadFailure } from '../lib/friendly-error';
 import { cleanPreview } from '../lib/preview-text';
 import { formatListDate } from '../lib/date-format';
-import { useEmailStore, listRowsOfAccount } from '../stores/email-store';
+import { useEmailStore, effectiveFolderScope, listedAccountId, listRowsOfAccount } from '../stores/email-store';
 import { toast } from '../stores/toast-store';
 import {
   useSettingsStore,
@@ -61,7 +62,7 @@ import {
   undoSpam as apiUndoSpam,
 } from '../api/email';
 import {
-  loadDetail, loadDetails, loadThread, patchDetail, peekDetail, peekRow, peekThread, subscribeEmailCache,
+  holdDetails, loadDetail, loadDetails, loadThread, patchDetail, peekDetail, peekRow, peekThread, subscribeEmailCache,
   EmailNotFoundError, type FlagsHint,
 } from '../lib/email-detail-cache';
 import { shareEmailEml } from '../lib/email-export';
@@ -74,13 +75,14 @@ import { layoutFor, useLayout, useMeasuredMailContentWidth } from '../lib/use-la
 import { READING_CARD_GUTTER, mailTextFactor, readingLayout } from '../lib/mail-reading';
 import { useLocaleStore } from '../stores/locale-store';
 import {
-  findArchiveMailbox, findTrashMailbox, mailboxAccountId, mailboxesOfAccount, mailboxOfEmail,
+  findArchiveMailbox, findTrashMailbox, mailboxesOfAccount, mailboxOfEmail,
 } from '../lib/mailbox-tree';
 import { deletePolicyFor, destroysOnDelete, partitionDelete } from '../lib/delete-messages';
-import { rowMessages } from '../lib/conversation-row';
+import { listFolder, rowMessages } from '../lib/conversation-row';
 import { replyComposeParams } from '../lib/reply-compose';
 import { heldReplyDraftContext, prepareReplyDrafts, resumableReplyDraftIds } from '../lib/reply-draft-resume';
-import { singleLine } from '../lib/single-line';
+import { singleLine, subjectLine } from '../lib/single-line';
+import { shownName } from '../lib/bidi';
 import { buildForwardAsAttachmentPayload } from '../lib/forward-as-attachment';
 import { replyActionToHandBack, useReplyAction } from '../lib/reply-action';
 import { PAGER_SETTLE_MS, pageAfterScroll, pagerWindow, viewerInstance, viewerPages, type ViewerInstance } from '../lib/viewer-pages';
@@ -191,12 +193,10 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   // Held for the account after the first read, even when it has none.
   React.useEffect(() => { void ensureIdentities(); }, [ensureIdentities]);
 
-  // The account whose mail the store's list holds (the open folder's). Its
-  // rows only stand for this message when that is the message's account.
-  const listAccountId = React.useMemo(
-    () => mailboxAccountId(mailboxes, currentMailboxId),
-    [mailboxes, currentMailboxId],
-  );
+  // The account whose mail the store's list holds (the open folder's, or a
+  // filtered one's). Its rows only stand for this message when that is the
+  // message's account.
+  const listAccountId = useEmailStore((s) => listedAccountId(s));
 
   // The pages the pager swipes through (see viewerPages), taken once when the
   // viewer opens: new mail or a refresh must not shift the page under the
@@ -491,7 +491,10 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   // >0 after that many milliseconds. Returns a cancel function.
   const scheduleMarkRead = React.useCallback((target: Email): (() => void) => {
     if (target.keywords?.$seen || markAsReadDelay === -1) return () => undefined;
+    // Another account opened during the delay: its ids name other messages.
+    const account = useEmailStore.getState().activeAccountId;
     const apply = () => {
+      if (useEmailStore.getState().activeAccountId !== account) return;
       // The keywords as they are now: a star or tag set during the delay stays.
       const current = peekDetail(target.id, ownerAccountId) ?? target;
       updateLocalKeywords(target.id, { ...current.keywords, $seen: true });
@@ -573,9 +576,13 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     [scopedMailboxes, email, currentMailboxId],
   );
   const isInTrash = !!(trashMailbox && sourceMailbox?.id === trashMailbox.id);
-  // Restore: back where this device saw it come from, else the Inbox (webmail e8d8486b8).
+  // Restore: back where this device saw it come from, else Drafts, Sent or
+  // the Inbox by what it is (webmail e8d8486b8, 10d6bb0c2).
   React.useEffect(() => { void loadTrashOrigins(); }, []);
-  const restoreTo = isInTrash && email && trashMailbox ? restoreTarget(email.id, trashMailbox.id, scopedMailboxes) : undefined;
+  const listLogin = useEmailStore((s) => s.activeAccountId);
+  const restoreTo = isInTrash && email && trashMailbox
+    ? restoreTarget(email, trashMailbox.id, scopedMailboxes, identities.map((i) => i.email), listLogin)
+    : undefined;
   // Without an Archive folder the store makes one (webmail #1176).
   const canArchive = archiveEnabled && (!archiveMailbox || sourceMailbox?.id !== archiveMailbox.id);
   // Not spam files back into the Inbox, so it needs one.
@@ -640,9 +647,15 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     patchDetail(patched.id, ownerAccountId, { keywords: patched.keywords });
   }, [ownerAccountId]);
 
-  const performDelete = () => {
+  // `login`: the one the delete was asked for in; a switch of accounts leaves
+  // the question open.
+  const performDelete = (login: SignedInLogin) => {
     if (!email || !sourceMailbox || !trashMailbox) return;
-    deleteEmail(email.id, trashMailbox.id, sourceMailbox.id, { email, accountId: ownerAccountId })
+    const work = async () => {
+      assertSignedIn(login);
+      await deleteEmail(email.id, trashMailbox.id, sourceMailbox.id, { email, accountId: ownerAccountId });
+    };
+    work()
       .catch((err) => toastFailure(t('notifications.error_deleting', 'Failed to delete email'), err));
     navigation.goBack();
   };
@@ -656,6 +669,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       );
       return;
     }
+    const login = signedInLogin();
     // The store destroys (instead of moving) in trash, for junk when the user
     // opted to skip the trash, and when the delete action is "permanent" -
     // none of those can be undone, so confirm first.
@@ -670,20 +684,26 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
         t('email_viewer.delete_permanently_message', 'This message will be deleted permanently and cannot be recovered.'),
         [
           { text: t('common.cancel', 'Cancel'), style: 'cancel' },
-          { text: t('common.delete', 'Delete'), style: 'destructive', onPress: performDelete },
+          { text: t('common.delete', 'Delete'), style: 'destructive', onPress: () => performDelete(login) },
         ],
       );
       return;
     }
     // "Confirm before deleting" (webmail lib/mail-removal-confirm.ts).
-    void confirmMailRemoval('delete', 1, t).then((ok) => { if (ok) performDelete(); });
+    void confirmMailRemoval('delete', 1, t).then((ok) => { if (ok) performDelete(login); });
   };
 
   const onArchive = () => {
     if (!email || !canArchive) return;
+    // A switch of accounts leaves the question open.
+    const login = signedInLogin();
     void confirmMailRemoval('archive', 1, t).then((ok) => {
       if (!ok) return;
-      archiveEmailAction(email.id, { email, accountId: ownerAccountId })
+      const work = async () => {
+        assertSignedIn(login);
+        await archiveEmailAction(email.id, { email, accountId: ownerAccountId });
+      };
+      work()
         .catch((err) => toastFailure(t('notifications.error_archiving', 'Failed to archive email'), err));
       navigation.goBack();
     });
@@ -699,12 +719,18 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
   const conversationWhere = React.useCallback(() => {
     const sentIds = new Set(scopedMailboxes.filter((m) => m.role === 'sent').map((m) => m.originalId ?? m.id));
     const draftIds = new Set(scopedMailboxes.filter((m) => m.role === 'drafts').map((m) => m.originalId ?? m.id));
+    const junkIds = new Set(scopedMailboxes.filter((m) => m.role === 'junk' || m.role === 'spam').map((m) => m.originalId ?? m.id));
+    // The list's folder counts only when the message is filed in it: opened
+    // from a notification, the Unified Inbox or a search, it can be anywhere.
+    const { searchQuery, filters } = useEmailStore.getState();
+    const shownFolder = listFolder(effectiveFolderScope(searchQuery, filters, currentMailboxRole), currentMailboxId, mailboxes);
     return {
-      folderRole: currentMailboxRole ?? sourceMailbox?.role ?? null,
+      folderRole: shownFolder && shownFolder.id === sourceMailbox?.id ? shownFolder.role : null,
       inSent: (e: Email) => Object.keys(e.mailboxIds ?? {}).some((id) => e.mailboxIds[id] && sentIds.has(id)),
       inDrafts: (e: Email) => Object.keys(e.mailboxIds ?? {}).some((id) => e.mailboxIds[id] && draftIds.has(id)),
+      inJunk: (e: Email) => Object.keys(e.mailboxIds ?? {}).some((id) => e.mailboxIds[id] && junkIds.has(id)),
     };
-  }, [scopedMailboxes, currentMailboxRole, sourceMailbox]);
+  }, [scopedMailboxes, mailboxes, currentMailboxId, currentMailboxRole, sourceMailbox]);
   const conversationMembers = React.useCallback((): Email[] => {
     if (!activeThreadId) return email ? [email] : [];
     const members: Email[] = [];
@@ -715,7 +741,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     if (members.length === 0 && email) return [email];
     return members;
   }, [activeThreadId, activeThreadIds, memberOf, email]);
-  const sayNothingTaken = React.useCallback((action: 'spam' | 'archive' | 'delete' | 'move', members: Email[]) => {
+  const sayNothingTaken = React.useCallback((action: 'spam' | 'notSpam' | 'archive' | 'delete' | 'move', members: Email[]) => {
     const where = conversationWhere();
     const onlyDrafts = members.length > 0 && members.every((e) => e.keywords?.$draft === true || where.inDrafts(e));
     if (onlyDrafts) {
@@ -724,6 +750,8 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       toast.info(t('notifications.spam_own_copies', '{count, plural, one {Not reported as spam: you sent this message.} other {Not reported as spam: you sent these messages.}}', { count: members.length }));
     } else if (action === 'archive') {
       toast.info(t('notifications.archive_own_copies', '{count, plural, one {Not archived: you sent this message, so it stays in Sent.} other {Not archived: you sent these messages, so they stay in Sent.}}', { count: members.length }));
+    } else if (action === 'notSpam') {
+      toast.info(t('notifications.none_in_spam', 'Not changed: none of these messages is in Spam.'));
     }
   }, [conversationWhere, t]);
   const refreshAfterConversationAction = () => {
@@ -744,7 +772,7 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
       const action = isInJunk ? 'notSpam' : 'spam';
       const targets = rowMessages(members, action, conversationWhere());
       if (targets.length === 0) {
-        sayNothingTaken('spam', members);
+        sayNothingTaken(action, members);
         return;
       }
       const ids = targets.map((m) => m.id);
@@ -864,7 +892,10 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
     });
     const plan = partitionDelete(targets, policy);
     const trashRawId = trashMailbox.originalId ?? trashMailbox.id;
+    // A switch of accounts leaves the question open.
+    const login = signedInLogin();
     const run = async () => {
+      assertSignedIn(login);
       if (plan.forever.length > 0) {
         await apiDestroyEmails(plan.forever.map((m) => m.id), ownerAccountId);
       }
@@ -877,7 +908,9 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
         }),
       ];
       if (toMove.length > 0) {
+        assertSignedIn(login);
         await restoreEmailMailboxes(toMove, ownerAccountId);
+        assertSignedIn(login);
         if (deleteAction === 'trash-and-read' && plan.trash.length > 0) {
           await patchKeywordsForEmails(plan.trash.map((m) => m.id), { $seen: true }, ownerAccountId).catch(() => undefined);
         }
@@ -1219,8 +1252,9 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
 
       {error && !email ? (() => {
         const activeRow = emails.find((e) => e.id === activeEmailId);
-        const cachedSubject = activeRow?.subject || route.params.subject;
+        const cachedSubject = subjectLine(activeRow?.subject || route.params.subject);
         const cachedSender = activeRow?.from?.[0];
+        const cachedName = shownName(cachedSender);
         const cachedPreview = activeRow?.preview ? cleanPreview(activeRow.preview) : '';
         return (
           <View style={styles.pagerViewport}>
@@ -1235,9 +1269,9 @@ function EmailViewer({ route, navigation, embedded = false, onActiveChange }: Pr
                     <SenderAvatar name={cachedSender.name} email={cachedSender.email} size={36} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={styles.errorSenderName} numberOfLines={1}>
-                        {cachedSender.name || cachedSender.email}
+                        {cachedName || cachedSender.email}
                       </Text>
-                      {cachedSender.name && cachedSender.email ? (
+                      {cachedName && cachedSender.email ? (
                         <Text style={styles.errorSenderEmail} numberOfLines={1}>
                           {cachedSender.email}
                         </Text>
@@ -1535,10 +1569,11 @@ function EmailPane({
   const activeAccount = accounts.find((a) => a.id === activeAccountId);
   const activeAccountName = activeAccount?.displayName || activeAccount?.email || authUsername || '';
   const activeAccountEmail = activeAccount?.email || authUsername || '';
-  const [replyDocked, setReplyDocked] = React.useState(false);
+  // The message the open quick reply answers, null while none is open.
+  const [replyStartedOn, setReplyStartedOn] = React.useState<string | null>(null);
   const [showDockedMessage, setShowDockedMessage] = React.useState(false);
   React.useEffect(() => {
-    setReplyDocked(false);
+    setReplyStartedOn(null);
     setShowDockedMessage(false);
   }, [id]);
   const layout = useLayout();
@@ -1589,12 +1624,14 @@ function EmailPane({
     setExpanded(seed);
   }, [email, threadIds, threadId, expanded, freshThreadId, memberOf, id]);
 
-  // Bodies of the open cards, in one request.
+  // Bodies of the open cards, in one request, and kept while the cards are open.
   React.useEffect(() => {
-    if (bodyEnabled && expanded && threadIds && threadIds.length > 1) {
-      ensureDetails(threadIds.filter((mid) => expanded.has(mid)));
-    }
-  }, [bodyEnabled, expanded, threadIds, ensureDetails]);
+    if (!bodyEnabled || !expanded || !threadIds || threadIds.length < 2) return;
+    const open = threadIds.filter((mid) => expanded.has(mid));
+    const release = holdDetails(open, jmapAccountId);
+    ensureDetails(open);
+    return release;
+  }, [bodyEnabled, expanded, threadIds, ensureDetails, jmapAccountId]);
 
   React.useEffect(() => () => { readTimers.forEach((cancel) => cancel()); readTimers.clear(); }, [readTimers]);
 
@@ -1725,7 +1762,7 @@ function EmailPane({
     return <EmailPaneSkeleton styles={styles} />;
   }
 
-  const subject = singleLine(protectedSubject ?? shown.subject) || t('email_viewer.no_subject', '(No Subject)');
+  const subject = subjectLine(protectedSubject ?? shown.subject) || t('email_viewer.no_subject', '(No Subject)');
   const conversation = threading && threadId && threadIds && threadIds.length > 1
     ? threadIds.map((mid) => memberOf(threadId, mid)).filter((m): m is Email => !!m)
     : null;
@@ -1740,7 +1777,10 @@ function EmailPane({
   // and WebView stay mounted when a conversation arrives around it.
   const members = conversation ?? [shown];
   const firstOpenId = conversation?.find((m) => expanded?.has(m.id) ?? m.id === id)?.id;
-  const newest = quickReplyTarget(conversation ?? (email ? [email] : []), scheduledIds);
+  const newest = quickReplyTarget(conversation ?? (email ? [email] : []), scheduledIds, replyStartedOn);
+  // Closed when its message left the conversation, so the text never goes to
+  // another one unasked.
+  const replyDocked = !!newest && newest.id === replyStartedOn;
   // The quick reply quotes the message, so it waits for the newest one's body.
   const newestLoaded = !!newest && !!peekDetail(newest.id, jmapAccountId);
   const onPaneZoom = (z: { pinching: boolean; zoomed: boolean }) => {
@@ -1765,7 +1805,7 @@ function EmailPane({
 
   const canQuickReply = quickReplyEnabled && !!newest && newestLoaded && !newest.keywords?.$draft && !!newest.from?.[0]?.email;
   const hideMessagesForDock = canQuickReply && replyDocked && !showDockedMessage;
-  const replySenderName = newest?.from?.[0]?.name || newest?.from?.[0]?.email || '';
+  const replySenderName = shownName(newest?.from?.[0]) || newest?.from?.[0]?.email || '';
   const replyExcerpt = singleLine(cleanPreview(newest?.preview)) || subject;
   const replyDate = newest?.receivedAt
     ? formatListDate(newest.receivedAt, { dateFormat, dateLocale, timeFormat, locale, t })
@@ -1883,7 +1923,7 @@ function EmailPane({
         {canQuickReply && newest && !replyDocked && (
           <Pressable
             onPress={() => {
-              setReplyDocked(true);
+              setReplyStartedOn(newest.id);
               setShowDockedMessage(false);
             }}
             style={styles.replyPromptBar}
@@ -1917,17 +1957,17 @@ function EmailPane({
               autoFocus={!showDockedMessage}
               docked
               onCancel={() => {
-                setReplyDocked(false);
+                setReplyStartedOn(null);
                 setShowDockedMessage(false);
               }}
               // The text typed so far moves into the full composer.
               onMoreOptions={(draft) => {
-                setReplyDocked(false);
+                setReplyStartedOn(null);
                 setShowDockedMessage(false);
                 onReply('reply', newest, draft);
               }}
               onSent={(sent) => {
-                setReplyDocked(false);
+                setReplyStartedOn(null);
                 setShowDockedMessage(false);
                 onEmailPatched(sent);
               }}

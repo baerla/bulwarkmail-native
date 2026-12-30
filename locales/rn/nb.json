@@ -221,6 +221,10 @@
       "created_on": "Opprettet {date}",
       "duplicate_failed": "Kunne ikke duplisere",
       "duplicate_no_book": "Kan ikke duplisere uten en adressebok.",
+      "gender_animate": "Levende",
+      "gender_common": "Felleskjønn",
+      "gender_inanimate": "Ikke-levende",
+      "gender_neuter": "Intetkjønn",
       "no_address_book": "Ingen adressebok",
       "not_found": "Fant ikke kontakten",
       "open_dialer_failed": "Kan ikke åpne telefonappen",
@@ -391,6 +395,7 @@
     "save_draft": "Lagre utkast",
     "save_failed_no_drafts": "Det finnes ingen Utkast-mappe å lagre dette utkastet i.",
     "save_failed_no_identity": "Avsenderidentitetene dine kunne ikke lastes inn, så dette utkastet kan ikke lagres. Sjekk tilkoblingen, eller kopier teksten før du lukker.",
+    "save_without_failed_files": "Utkastet lagres uten filene som ikke kunne lastes opp.",
     "schedule_custom": "Velg dato og klokkeslett…",
     "schedule_in_1h": "Om 1 time",
     "schedule_in_3h": "Om 3 timer",
@@ -433,6 +438,11 @@
     "secure_missing_keys": "Ingen nøkkel for {recipients}. Importer en under Innstillinger → Kryptering.",
     "secure_no_key": "Det finnes ingen nøkkel for {email} på denne enheten. Importer en under Innstillinger → Kryptering.",
     "secure_offline": "Signerte eller krypterte meldinger kan ikke vente i Utboks. Send meldingen når du er på nett.",
+    "bcc_not_sent": "Ikke sendt til disse blindkopimottakerne: {recipients}",
+    "bcc_unconfirmed": "Ikke bekreftet for disse blindkopimottakerne, som kanskje allerede har meldingen: {recipients}",
+    "bcc_not_cancelled": "Disse blindkopimottakerne får meldingen likevel: {recipients}",
+    "draft_encrypted_note": "Kryptert utkast. Åpne det i Bulwark med nøkkelen din låst opp.",
+    "readable_draft_left": "En tidligere versjon av dette utkastet ligger fortsatt i Utkast, ukryptert. Slett den der.",
     "secure_unlock_reason": "Nøkkelen din signerer denne meldingen.",
     "send_unconfirmed_body": "Serveren bekreftet ikke sendingen. Sjekk Sendt-mappen før du sender på nytt. Utkastet ditt er beholdt.",
     "send_unconfirmed_title": "Sendingen er ikke bekreftet",
@@ -1098,7 +1108,8 @@
         "description_synced_mobile": "Eksternt innhold lastes alltid inn for avsendere på denne listen. {count} synkronisert via adresseboken din.",
         "sync_add_failed": "Kunne ikke synkronisere til adresseboken",
         "sync_remove_failed": "Kunne ikke fjerne fra adresseboken",
-        "synced_badge": "Synkronisert via adresseboken"
+        "synced_badge": "Synkronisert via adresseboken",
+        "undo_other_account": "Denne avsenderen sto i adresseboken til en annen konto. Bytt tilbake til den kontoen for å legge til avsenderen igjen."
       },
       "disable_threading": {
         "description": "Vis e-poster som individuelle meldinger i stedet for gruppert etter samtale",
@@ -1342,6 +1353,7 @@
       "nothing_cached": "Ingenting er bufret ennå",
       "queued_changes": "{count, plural, one {# endring venter} other {# endringer venter}} på synkronisering",
       "scanning": "Går gjennom nylig e-post…",
+      "show_banner": "Vis banner for synkronisering uten nett",
       "sync_now": "Synkroniser nå",
       "syncing": "Synkroniserer…",
       "title": "E-post uten nett",
@@ -1435,6 +1447,7 @@
         "disable_hint": "Skriv inn passordet ditt for å slå av tofaktorautentisering.",
         "enable_error": "Kunne ikke aktivere tofaktorautentisering.",
         "enabled_message": "Du blir bedt om en kode neste gang du logger på.",
+        "enabled_sign_in_again": "Logg på igjen med passordet og en kode fra autentiseringsappen.",
         "enabled_title": "Tofaktorautentisering aktivert",
         "enrol_hint": "Legg til denne hemmeligheten i autentiseringsappen, og skriv deretter inn den 6-sifrede koden for å bekrefte.",
         "inactive": "Inaktiv",
@@ -1785,15 +1798,24 @@
       "invalid_reason": "Ugyldig signatur ({kind}): {reason}",
       "locked": "Kryptert ({kind}). Lås opp nøkkelen for å lese meldingen.",
       "no_key": "Kryptert ({kind}) til en nøkkel som ikke finnes på denne enheten.",
+      "not_downloaded": "Meldingen kunne ikke lastes ned, så krypteringen og signaturen er ikke sjekket.",
       "self_signed": "Sertifikatet er selvsignert og ikke utstedt av en kjent utsteder.",
       "signed": "Gyldig signatur ({kind})",
       "signed_by": "Gyldig signatur ({kind}) fra {signer}",
       "signer_mismatch": "Den som har signert, er ikke avsenderen som vises i Fra.",
+      "too_large": "Meldingen er større enn {size}, så appen dekrypterer den ikke og sjekker ikke signaturen.",
       "unknown_key": "Signert ({kind}) med en nøkkel du ikke har importert.",
       "unsupported": "Kryptert med {algorithm}, som appen ikke kan dekryptere.",
       "key_offered": "Meldingen inneholder en offentlig nøkkel for {email}. Fingeravtrykk: {fingerprint}",
       "save_key": "Lagre nøkkel for {email}",
-      "save_key_failed": "Kunne ikke lagre nøkkelen"
+      "save_key_failed": "Kunne ikke lagre nøkkelen",
+      "signer_unverified": "Signaturen stemmer, underskriver ikke bekreftet",
+      "trust_title": "Stole på dette sertifikatet?",
+      "trust_message": "Meldinger som er signert med dette sertifikatet, vises som bekreftet når de kommer fra {emails}. Appen bruker det også til å kryptere meldinger til disse adressene. Sammenlign fingeravtrykket med avsenderen først.\n\nSHA-256: {fingerprint}",
+      "trust": "Stol på",
+      "signer_unnamed": "Nøkkelen eller sertifikatet til underskriveren har ingen e-postadresse og kan derfor ikke knyttes til avsenderen som vises under Fra.",
+      "partly_signed": "Bare en del av denne meldingen er signert; signaturen dekker ikke hele meldingen",
+      "cert_expired": "Sertifikatet har utløpt etter at meldingen ble mottatt."
     },
     "check_description": "Kjører alle algoritmene PGP og S/MIME bruker, på denne enheten.",
     "check_run": "Kjør sjekk",
@@ -1849,10 +1871,12 @@
     "wrong_passphrase": "Passordfrasen er feil."
   },
   "notifications": {
+    "none_in_spam": "Ikke endret: Ingen av disse meldingene ligger i Søppelpost.",
     "vacation_filters_off": "Fraværsinnstillingene er lagret, men filtrene dine er slått av. Lagre på nytt for å slå dem på igjen.",
     "archive_own_copies": "{count, plural, one {Ikke arkivert: Du sendte denne meldingen, så den blir liggende i Sendt.} other {Ikke arkivert: Du sendte disse meldingene, så de blir liggende i Sendt.}}",
     "row_only_drafts": "{count, plural, one {Ikke endret: Dette er et utkast. Åpne Utkast for å endre det.} other {Ikke endret: Dette er utkast. Åpne Utkast for å endre dem.}}",
-    "spam_own_copies": "{count, plural, one {Ikke rapportert som søppelpost: Du sendte denne meldingen.} other {Ikke rapportert som søppelpost: Du sendte disse meldingene.}}"
+    "spam_own_copies": "{count, plural, one {Ikke rapportert som søppelpost: Du sendte denne meldingen.} other {Ikke rapportert som søppelpost: Du sendte disse meldingene.}}",
+    "view_moved": "Ikke endret: En annen mappe ble åpnet i mellomtiden."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "Serveren godtar ikke lenger den lagrede påloggingen for {account}. E-posten for kontoen forblir skjult på denne enheten til du logger på igjen."

@@ -65,8 +65,8 @@ import { replyKeywordPatch } from '../lib/reply-mark-read';
 import { markAnsweredByInReplyTo, markEarlierUnreadInThread } from '../lib/mark-answered-in-reply-to';
 import { showDraftSavedNotice } from '../lib/compose-draft-close-notice';
 import { jmapClient, RequestTimeoutError, ScheduleTooLateError } from '../api/jmap-client';
-import { pruneEmailSubmissions } from '../api/submissions';
-import { composerSendFailureMessage, partlyRefusedWarning } from '../lib/send-failure-message';
+import { isStalwartAccount, pruneEmailSubmissions } from '../api/submissions';
+import { composerSendFailureMessage, mayHaveGoneOut, partlyRefusedWarning } from '../lib/send-failure-message';
 import { buildReplyRecipients, type ReplySource } from '../lib/reply-recipients';
 import { buildReplySubject, buildForwardSubject } from '../lib/subject-prefix';
 import { computeReplyThreadingHeaders, generateMessageId, stripMessageIdBrackets } from '../lib/email-threading';
@@ -75,7 +75,9 @@ import {
   buildInitialHtml, htmlToPlainText, rewriteInlineImages, extractUserAuthoredText,
   rewriteCidImagesForEditor, replaceInlineImagePlaceholders, sniffImageMime, QUOTED_BLOCK_START,
 } from '../lib/compose-html';
-import { htmlComposeBodyToPlainText, initialPlainTextMode, plainComposeBodyToHtml } from '../lib/compose-format';
+import {
+  htmlComposeBodyToPlainText, initialPlainTextMode, picturesToFiles, plainComposeBodyToHtml, plainQuoteSeed,
+} from '../lib/compose-format';
 import { buildQuoteHeader, formatQuoteDate, quoteHeaderLabels, type QuoteHeaderLabels } from '../lib/quote-header';
 import {
   isValidEmail, splitPastedRecipients, expandRecipients, parseRecipient, outgoingAddress, type Recipient as ParsedRecipient,
@@ -83,15 +85,16 @@ import {
 import { toUnicodeEmail } from '../lib/idn';
 import { mergeRecipientSuggestions } from '../lib/recipient-suggestions';
 import {
-  findComposeIdentityId, findDraftIdentityId, resolveComposeAccountEmail, resolveReplyIdentity,
+  findComposeIdentityId, resolveComposeAccountEmail, resolveReplyIdentity,
 } from '../lib/reply-identity';
 import { shouldBlockEditorRemoteImages } from '../lib/editor-html';
 import { placeholderWordsFor, unfilledPlaceholdersInMessage } from '../lib/placeholder-check';
 import { sendTargetFor } from '../lib/compose-send-account';
+import { assertSendable, lookedUpTarget } from '../api/queued-send';
 import { findAttachmentKeyword } from '../lib/compose-send-checks';
 import { formatScheduledSendAt, schedulePresetLabel, schedulePresets as webmailSchedulePresets } from '../lib/compose-schedule';
 import { inlineImageType } from '../lib/compose-inline-type';
-import { attachmentFromFileNode } from '../lib/compose-files';
+import { attachedFilesSize, attachmentFromFileNode } from '../lib/compose-files';
 import { supportsFiles } from '../api/files';
 import { FilesPickerSheet } from '../components/compose/FilesPickerSheet';
 import { ComposerOptionsSheet, activeComposerOptionCount, type ComposerOptions } from '../components/compose/ComposerOptionsSheet';
@@ -107,8 +110,12 @@ import { addPickedRecipients } from '../lib/compose-recipient-picker';
 import type { DirectoryEntry } from '../lib/contact-directory';
 import Dialog from '../components/Dialog';
 import { UnlockKeyDialog } from '../components/crypto/UnlockKeyDialog';
-import { ownKeyFor, isUnlocked, needsPassphrase, unlock } from '../lib/crypto/keyring';
-import { prepareSecureSend, resolveRecipientKeys, SecureSendError, type SecureChoice } from '../lib/crypto/compose-secure';
+import { draftKeyFor, ownKeyFor, isUnlocked, needsPassphrase, unlock, unlockIfUnprotected } from '../lib/crypto/keyring';
+import { DraftSealer, type SealDeps } from '../lib/crypto/sealed-draft';
+import { keyringAccess } from '../components/email/use-secure-message';
+import { prepareSecureSend, resolveRecipientKeys, SecureSendError, type SecureChoice, type SecureSend } from '../lib/crypto/compose-secure';
+import { missedBccNotice } from '../lib/bcc-copy-actions';
+import { removeReadableDraft } from '../lib/readable-draft';
 import type { SecureMode } from '../lib/crypto/secure-send';
 import { useCryptoKeysStore, type CryptoKeyRecord } from '../stores/crypto-keys-store';
 import { fetchBlobBytes } from '../lib/email-export';
@@ -127,19 +134,19 @@ import { useAuthStore } from '../stores/auth-store';
 import { isAuthError, isTransientNetworkError } from '../lib/network-error';
 import { generateUUID } from '../lib/uuid';
 import {
-  DraftKeptOnDeviceError, composerClosed, composerOpened, forgetRescuedDraft, rescueDraft,
+  bccSendFinished, bccSendStarted, DraftKeptOnDeviceError, composerClosed, composerOpened, forgetRescuedDraft, onServerChange, rescueDraft, sameServerCheck,
 } from '../lib/compose-rescue';
 import { classifySendFailure, shouldQueueFailedSend } from '../lib/send-queue';
 import {
-  assertComposerLogin, ComposerLoginMovedError, loginMovedFrom, uploadBytesForLogin, uploadFileForLogin,
+  assertComposerLogin, assertServerChecked, ComposerLoginMovedError, loginMovedFrom, uploadBytesForLogin, uploadFileForLogin,
 } from '../lib/compose-login';
 import {
-  initialDraftPartBlobState, liveBlobId, rebaseDraftPartBlobs, withSnapshotBody,
+  initialDraftPartBlobState, liveBlobId, moveDraftPartBlobs, rebaseDraftPartBlobs, withSnapshotAttachment, withSnapshotBody,
 } from '../lib/draft-part-blobs';
 import {
   signatureIdentityFor, buildEmbeddedSignatureHtml, containsEmbeddedSignature, spliceSignature,
-  insertSignatureAboveQuote, getPlainTextSignature, appendPlainTextSignature,
-  plainTextBodyHasSignature, plainTextBodyWithoutSignature, SIGNATURE_RANGE_MARKER, wantsSignatureSeparator,
+  insertBeforePlainTextSignature, insertSignatureAboveQuote, getPlainTextSignature,
+  plainTextBodyHasSignature, SIGNATURE_RANGE_MARKER, swapPlainTextSignature,
 } from '../lib/signature-utils';
 import {
   embedTemplateImages, getAutoFilledPlaceholders, getPlaceholdersFromTemplate, placeholderPromptValues, substitutePlaceholders, templateBodyToHtml,
@@ -147,11 +154,12 @@ import {
 import {
   generateSubAddress, extractDomain, suggestTagsForDomain, getTagValidationError, MAX_TAG_LENGTH,
 } from '../lib/sub-addressing';
-import { activeFromOverride, composeSenderAddress } from '../lib/compose-sender';
+import { activeFromOverride, composeSenderAddress, draftSender } from '../lib/compose-sender';
 import type { Email, EmailAddress, FileNode, Identity } from '../api/types';
 import type { RootStackParamList } from '../navigation/types';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
 import { discardDraft, draftThreadOf, refreshDraftThread } from '../lib/draft-thread-refresh';
+import { visibleFileName } from '../lib/file-name-rules';
 import ToggleSwitch from '../components/ToggleSwitch';
 import { AttachmentPreviewModal } from '../components/email/AttachmentPreviewModal';
 import { useFilePreview } from '../components/email/use-file-preview';
@@ -257,10 +265,6 @@ function stripEditorMarkers(html: string): string {
   return html
     .replace(new RegExp(`\\s${SIGNATURE_RANGE_MARKER}=("[^"]*"|'[^']*')`, 'g'), '')
     .replace(/\sdata-quoted-html=("[^"]*"|'[^']*')/g, '');
-}
-
-function quoteLines(text: string): string {
-  return text.split('\n').map((l) => `> ${l}`).join('\n');
 }
 
 function AttachmentChip({
@@ -446,6 +450,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const [identityError, setIdentityError] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState(false);
   const [selectedIdentityId, setSelectedIdentityId] = React.useState<string | null>(null);
+  const senderEmailRef = React.useRef<string | undefined>(undefined);
   const [identitySheetOpen, setIdentitySheetOpen] = React.useState(false);
   const [scheduleSheetOpen, setScheduleSheetOpen] = React.useState(false);
   // Custom date/time picker stage. iOS shows one 'datetime' spinner; Android
@@ -618,22 +623,22 @@ export default function ComposeScreen({ route, navigation }: Props) {
     [],
   );
 
-  // Plain-text mode seed: the same quote as text, `> `-prefixed for replies.
-  const initialPlainBody = React.useMemo(() => {
-    if (draft) return draft.textBody ?? (draft.htmlBody ? htmlToPlainText(stripDangerousTags(draft.htmlBody)) : '');
-    if (!replyTo) return prefillBody ?? '';
-    const header = buildQuoteHeader({
+  const [plainQuoteHeader] = React.useState(() => (replyTo && !draft
+    ? buildQuoteHeader({
       mode: mode === 'compose' ? 'reply' : mode,
       email: { from: replyTo.from, to: replyTo.to, cc: replyTo.cc, subject: replyTo.subject, receivedAt: replyTo.sentAt ?? replyTo.receivedAt },
       timeFormat,
       locale,
       unknownLabel: t('common.unknown', 'Unknown'),
       labels: quoteLabels,
-    });
+    }).text
+    : ''));
+  // Plain-text mode seed: the same quote as text, `> `-prefixed for replies.
+  const initialPlainBody = React.useMemo(() => {
+    if (draft) return draft.textBody ?? (draft.htmlBody ? htmlToPlainText(stripDangerousTags(draft.htmlBody)) : '');
+    if (!replyTo) return prefillBody ?? '';
     const body = replyTo.body ?? (replyTo.htmlBody ? htmlToPlainText(stripDangerousTags(replyTo.htmlBody)) : '');
-    if (!body) return '';
-    if (mode === 'forward') return `\n\n${header.text}\n${body}`;
-    return `\n\n${header.text}${quoteLines(body)}`;
+    return plainQuoteSeed(prefillBody, plainQuoteHeader, body, mode === 'forward');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -643,20 +648,45 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // Inline images referenced from the quoted body are hydrated separately
   // and never shown as file chips.
   const seedAttachments = replyTo?.attachments ?? draft?.attachments;
-  const seedOwnerAccountId = replyTo?.jmapAccountId ?? draft?.jmapAccountId;
+  const seedOwnerAccountId = replyTo?.jmapAccountId ?? (draft?.secured ? undefined : draft?.jmapAccountId);
   const seedCidSet = React.useMemo(() => new Set(seedHtml.cids), [seedHtml.cids]);
+  // A forward that starts in plain text has no place for them in the text:
+  // there they go along as files. A reply leaves them out, as it does files.
+  const [picturesAsFiles] = React.useState(() => plainTextMode && isReplyLike && mode === 'forward');
   const isSeedInline = React.useCallback(
     (a: { cid?: string; disposition?: string }) =>
-      !!a.cid && seedCidSet.has(stripMessageIdBrackets(a.cid)),
-    [seedCidSet],
+      !picturesAsFiles && !!a.cid && seedCidSet.has(stripMessageIdBrackets(a.cid)),
+    [seedCidSet, picturesAsFiles],
   );
+  // The parts behind the pictures in the text, known before their bytes are:
+  // a save or send in the meantime carries them.
+  const [seedPictures] = React.useState<AttachmentEntry[]>(() => {
+    // A message that starts in plain text shows no pictures.
+    if (plainTextMode) return [];
+    return seedHtml.cids.flatMap((cid) => {
+      const part = seedAttachments?.find((a) => a.cid && stripMessageIdBrackets(a.cid) === cid && a.blobId);
+      if (!part) return [];
+      return [{
+        localId: `seed-cid-${cid}`,
+        name: part.name || 'image',
+        type: inlineImageType(part.type, null),
+        size: part.size ?? 0,
+        uri: '',
+        inline: true,
+        cid,
+        // One of another account has to be copied first.
+        blobId: seedOwnerAccountId ? undefined : part.blobId,
+        uploading: !!seedOwnerAccountId,
+      }];
+    });
+  });
   const initialAttachments = React.useMemo<AttachmentEntry[]>(() => {
     if (!seedAttachments?.length) return [];
-    return seedAttachments
+    const files = seedAttachments
       .filter((a) => !!a.blobId && !isSeedInline(a))
       .map((a) => ({
         localId: `seed-${a.blobId}`,
-        name: a.name || 'attachment',
+        name: visibleFileName(a.name ?? '') || 'attachment',
         type: a.type || 'application/octet-stream',
         size: a.size ?? 0,
         uri: '',
@@ -664,6 +694,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
         blobId: seedOwnerAccountId ? undefined : a.blobId,
         uploading: !!seedOwnerAccountId,
       }));
+    // Pictures being copied are listed until they are there: the message
+    // can't be saved or sent whole before that.
+    return [...seedPictures.filter((p) => p.uploading), ...files];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -702,10 +735,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const tagKeywordDefs = useAccountKeywordDefs(replyTo?.jmapAccountId);
   const tagSheetEmails = React.useMemo(() => [{ keywords: tagTokensAsKeywords(tagTokens) } as unknown as Email], [tagTokens]);
   // Sign / encrypt with OpenPGP or S/MIME (#58), per message.
-  const [secureMode, setSecureMode] = React.useState<SecureMode>('pgp');
-  const [secureSign, setSecureSign] = React.useState(false);
-  const [secureEncrypt, setSecureEncrypt] = React.useState(false);
+  const [secureMode, setSecureMode] = React.useState<SecureMode>(draft?.secured?.mode ?? 'pgp');
+  const [secureSign, setSecureSign] = React.useState(!!draft?.secured?.sign);
+  const [secureEncrypt, setSecureEncrypt] = React.useState(!!draft?.secured?.encrypt);
   const [unlockRecord, setUnlockRecord] = React.useState<CryptoKeyRecord | null>(null);
+  const [unlockReason, setUnlockReason] = React.useState<'sign' | 'read'>('sign');
   const unlockResolveRef = React.useRef<((ok: boolean) => void) | null>(null);
   const composerOptions = React.useMemo<ComposerOptions>(
     () => ({ requestReadReceipt, requestDsn, requireTls, priority, secureMode, sign: secureSign, encrypt: secureEncrypt }),
@@ -876,16 +910,25 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // the session is up.
   const online = useNetworkStore((s) => s.online);
   const sessionUp = useAuthStore((s) => !!s.session);
+  const activeLogin = useAccountStore((s) => s.activeAccountId);
   const [identitiesFresh, setIdentitiesFresh] = React.useState(false);
   React.useEffect(() => {
-    if (identitiesFresh) return;
+    // Only the login the message is written in: while another one is active,
+    // its identities would take the place of this one's.
+    if (identitiesFresh || loginMovedFrom(ownerLoginRef.current)) return;
     let cancelled = false;
-    const login = useAccountStore.getState().activeAccountId;
+    const login = ownerLoginRef.current;
     // The login's own identity first (lib/identity-order), as in the
     // settings store: Stalwart 1.x lists a group's identity ahead of it.
     const username = jmapClient.username || useAccountStore.getState().getActiveAccount()?.username || '';
+    // On a changed server the id picked can name another sender: go by the address.
+    const keepSender = (next: Identity[]) => {
+      const email = openedOnThisServer() ? undefined : senderEmailRef.current;
+      if (email) setSelectedIdentityId(next.find((i) => i.email.toLowerCase() === email)?.id ?? null);
+    };
     const recent = freshCachedIdentities(login);
     if (recent) {
+      keepSender(recent);
       setIdentities(sortIdentities(recent, username));
       setIdentityError(null);
       setIdentitiesFresh(true);
@@ -899,9 +942,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
           setIdentityError(null);
         }
       }
-      const result = await loadComposerIdentities(login, () => getIdentities());
-      if (cancelled) return;
+      const result = await loadComposerIdentities(login, async () => {
+        const loaded = await getIdentities();
+        // Nothing of another login is kept for this one.
+        assertComposerLogin(login);
+        return loaded;
+      });
+      if (cancelled || loginMovedFrom(login)) return;
       if (result.identities.length > 0 || result.fresh) {
+        keepSender(result.identities);
         setIdentities(sortIdentities(result.identities, username));
         setIdentityError(null);
         if (result.fresh) useSettingsStore.getState().setFreshIdentities(result.identities, login);
@@ -911,7 +960,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       setIdentitiesFresh(result.fresh);
     })();
     return () => { cancelled = true; };
-  }, [online, sessionUp, identitiesFresh]);
+  }, [online, sessionUp, identitiesFresh, activeLogin]);
 
   // Once the identities are known, recompute the reply recipients so every
   // own alias is dropped from a reply-all (the initial seed only knew the
@@ -952,7 +1001,14 @@ export default function ComposeScreen({ route, navigation }: Props) {
         try {
           const buf = await jmapClient.fetchBlobArrayBuffer(a.blobId, a.name, a.type, seedOwnerAccountId);
           const up = await uploadBytesForLogin(ownerLoginRef.current, new Uint8Array(buf), a.type || 'application/octet-stream');
-          if (!cancelled) updateAttachment(localId, { blobId: up.blobId, size: up.size, uploading: false });
+          if (cancelled) return;
+          // The copy is no edit. A draft saved since it was opened, though,
+          // may lack this file and is saved again.
+          baselineRef.current = withSnapshotAttachment(baselineRef.current, localId, up.blobId);
+          if (lastSavedRef.current && draft && draftIdRef.current === draft.id) {
+            lastSavedRef.current = withSnapshotAttachment(lastSavedRef.current, localId, up.blobId);
+          }
+          updateAttachment(localId, { blobId: up.blobId, size: up.size, uploading: false });
         } catch (e) {
           if (!cancelled) {
             updateAttachment(localId, {
@@ -967,39 +1023,61 @@ export default function ComposeScreen({ route, navigation }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Hydrate the quoted original's inline images: fetch each cid's blob, show
-  // it as a data URL and register the part so it is re-attached inline on
-  // send (#163/#543). Cross-account blobs are re-uploaded into our account.
+  // Hydrate the quoted original's inline images: register each part so it is
+  // re-attached inline on send (#163/#543), then fetch its blob and show it
+  // as a data URL. Cross-account blobs are re-uploaded into our account.
   React.useEffect(() => {
-    if (seedHtml.cids.length === 0 || !seedAttachments?.length) return;
+    if (seedPictures.length === 0 || !seedAttachments?.length) return;
     let cancelled = false;
+    for (const picture of seedPictures) inlineRegistryRef.current.set(picture.cid!, picture);
+    // A save in between replaces the draft the parts were opened from: they
+    // are read from the version that holds them now.
+    const readPart = async (blobId: string, name?: string | null, type?: string): Promise<Uint8Array> => {
+      for (;;) {
+        const live = liveBlobId(draftPartBlobsRef.current, blobId);
+        try {
+          const account = live === blobId ? seedOwnerAccountId : draftAccountRef.current;
+          return new Uint8Array(await jmapClient.fetchBlobArrayBuffer(live, name ?? undefined, type, account));
+        } catch (err) {
+          if (liveBlobId(draftPartBlobsRef.current, blobId) === live) throw err;
+        }
+      }
+    };
     void (async () => {
       const map = new Map<string, string>();
-      for (const cid of seedHtml.cids) {
+      for (const { cid: pictureCid, localId } of seedPictures) {
+        const cid = pictureCid!;
         const att = seedAttachments.find((a) => a.cid && stripMessageIdBrackets(a.cid) === cid && a.blobId);
         if (!att?.blobId) continue;
         try {
-          const buf = await jmapClient.fetchBlobArrayBuffer(att.blobId, att.name, att.type, seedOwnerAccountId);
-          const bytes = new Uint8Array(buf);
+          const bytes = await readPart(att.blobId, att.name, att.type);
           // Never the part's type as it came: it goes into the data URI and
           // into the part sent with the reply.
           const mime = inlineImageType(att.type, sniffImageMime(bytes));
-          map.set(cid, `data:${mime};base64,${bytesToBase64(bytes)}`);
           let blobId = att.blobId;
           if (seedOwnerAccountId) blobId = (await uploadBytesForLogin(ownerLoginRef.current, bytes, mime)).blobId;
-          inlineRegistryRef.current.set(cid, {
-            localId: `cid-${cid}`,
-            name: att.name || 'image',
-            type: mime,
-            size: att.size ?? bytes.byteLength,
-            uri: '',
-            inline: true,
-            cid,
-            blobId,
-            uploading: false,
-          });
+          const entry = inlineRegistryRef.current.get(cid);
+          // Taken out of the message meanwhile.
+          if (!entry) continue;
+          map.set(cid, `data:${mime};base64,${bytesToBase64(bytes)}`);
+          const ready = { type: mime, size: att.size ?? bytes.byteLength, blobId, uploading: false };
+          inlineRegistryRef.current.set(cid, { ...entry, ...ready });
+          // Copied: a picture in the text leaves the list, one that became a
+          // file with a switch to plain text stays.
+          if (seedOwnerAccountId && !cancelled) {
+            setAttachments((prev) => prev.flatMap((a) => {
+              if (a.localId !== localId) return [a];
+              return a.inline ? [] : [{ ...a, ...ready }];
+            }));
+          }
         } catch (err) {
           console.warn('[compose] inline image hydration failed', err);
+          if (seedOwnerAccountId && !cancelled) {
+            updateAttachment(localId, {
+              uploading: false,
+              error: err instanceof Error ? err.message : t('email_composer.upload_failed_short', 'Upload failed'),
+            });
+          }
         }
       }
       if (cancelled || map.size === 0) return;
@@ -1059,8 +1137,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
     const defaultIdentity = defaultSenderIdentity(identities, activeEmail, preferredId)!;
 
     if (draft) {
-      const matched = findDraftIdentityId(identities, draft.from?.[0]);
-      setSelectedIdentityId(matched ?? defaultIdentity.id);
+      // And the From it was saved with, a tag or a custom address included.
+      const sender = draftSender(identities, draft.from?.[0], { customFromEnabled, subAddressingEnabled, subAddressDelimiter });
+      setSelectedIdentityId(sender.identityId ?? defaultIdentity.id);
+      if (sender.subAddressTag) setSubAddressTag(sender.subAddressTag);
+      if (sender.fromOverride) setFromOverride(sender.fromOverride);
       return;
     }
     if (!replyTo) {
@@ -1098,6 +1179,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     const defaultIdentity = defaultSenderIdentity(identities, activeEmail, preferredId)!;
     return identities.find((i) => i.id === selectedIdentityId) ?? defaultIdentity;
   }, [identities, selectedIdentityId, preferredIdentityIds]);
+  senderEmailRef.current = primaryIdentity?.email.toLowerCase();
 
   // Classification label (webmail use-composer-classification.ts): the
   // labels of the identity the message goes out from; the user's pick, else
@@ -1305,6 +1387,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
   }, [chipMenu, chipMenuRecipient, t]);
 
   const hasUploadInFlight = attachments.some((a) => a.uploading);
+  // The opened draft's own parts are still being copied from its account:
+  // the autosave waits, since a save replaces the draft that holds them.
+  const copyingDraftParts = !!draft && attachments.some((a) => a.uploading && a.localId.startsWith('seed-'));
   const hasUploadError = attachments.some((a) => !!a.error);
   const allChipsValid = [...finalTo, ...finalCc, ...finalBcc].every(chipIsValid);
   const hasValidRecipients = finalTo.length > 0 && allChipsValid && invalidTyped.length === 0;
@@ -1374,8 +1459,29 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const lastSaveAtRef = React.useRef(0);
   const allowLeaveRef = React.useRef(false);
   const sendingRef = React.useRef(false);
+  /** The send under way; settles when it is through, was stopped or failed. */
+  const sendRunRef = React.useRef<Promise<void> | null>(null);
+  // Counts the sends and closes that were stopped or failed: the autosave
+  // they held back is planned again.
+  const [unsentRuns, countUnsentRun] = React.useReducer((n: number) => n + 1, 0);
   // The login this message was started in (see lib/draft-login).
   const ownerLoginRef = React.useRef(useAccountStore.getState().activeAccountId);
+  // Whether the ids the composer was opened with, and those this render reads
+  // from the stores, still name the same things (lib/server-change).
+  const [openedOnThisServer] = React.useState(() => sameServerCheck(ownerLoginRef.current));
+  const sameServer = sameServerCheck(ownerLoginRef.current);
+  const assertSameServer = () => {
+    assertServerChecked();
+    if (!sameServer()) throw new Error('The mail server changed');
+  };
+  React.useEffect(() => onServerChange((accountId) => {
+    if (accountId !== ownerLoginRef.current) return;
+    // The version saved on the old server: the text becomes a new draft.
+    draftIdRef.current = null;
+    draftAccountRef.current = undefined;
+    lastSavedRef.current = null;
+    countUnsentRun();
+  }), []);
   const discardedRef = React.useRef(false);
   const hasMultipleAccounts = useAccountStore((s) => s.accounts.length > 1);
   const loginMoved = () => loginMovedFrom(ownerLoginRef.current);
@@ -1390,7 +1496,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // ended meanwhile.
   const [composeId] = React.useState(() => `compose-${generateUUID()}`);
   const composeIdRef = React.useRef(composeId);
-  /** The last save went to the device, not the server. */
+  /** The last save didn't reach the server: it is on the device, or nowhere when that failed too. */
   const keptOnDeviceRef = React.useRef(false);
   /** Closed with the draft kept on the device: it stays for the Outbox flush. */
   const closedWithKeptDraftRef = React.useRef(false);
@@ -1411,13 +1517,34 @@ export default function ComposeScreen({ route, navigation }: Props) {
   const [savingDraft, setSavingDraft] = React.useState(false);
 
   const [, bumpBaseline] = React.useReducer((n: number) => n + 1, 0);
-  const isDirty = currentSnapshot !== baselineRef.current;
-  const needsSave = currentSnapshot !== (lastSavedRef.current ?? baselineRef.current);
+  // The From on screen, as the user picks it: the identity, a custom address
+  // or a tag. Null until the identity is chosen.
+  const fromKey = primaryIdentity && selectedIdentityId
+    ? JSON.stringify([
+      primaryIdentity.id, activeFromOverride(fromOverride, customFromEnabled), subAddressingEnabled ? subAddressTag : '',
+    ])
+    : null;
+  // The From of the saved draft; an opened one shows the From it was saved with.
+  const savedFromRef = React.useRef<string | null>(null);
+  if (draft && savedFromRef.current === null) savedFromRef.current = fromKey;
+  /** Another From than the saved draft holds. In a message never saved, picking a From is no change to keep. */
+  const fromUnsaved = () => !!draftIdRef.current && !!fromKey && !!savedFromRef.current && fromKey !== savedFromRef.current;
+  // With Encrypt on, the draft is saved encrypted to the own key, else
+  // readable (lib/crypto/sealed-draft); switching saves it again.
+  const seal: SecureMode | null = secureEncrypt ? secureMode : null;
+  const savedSealRef = React.useRef<SecureMode | null>(draft?.secured?.encrypt ? draft.secured.mode : null);
+  const sealerRef = React.useRef(new DraftSealer());
+  const latestSealRef = React.useRef(seal);
+  latestSealRef.current = seal;
+  const sealUnsaved = () => !!draftIdRef.current && savedSealRef.current !== seal;
+  const fromChanged = fromUnsaved() || sealUnsaved();
+  const isDirty = currentSnapshot !== baselineRef.current || fromChanged;
+  const needsSave = currentSnapshot !== (lastSavedRef.current ?? baselineRef.current) || fromChanged;
 
   // Latest state for callbacks that outlive a render (autosave timer,
   // beforeRemove listener, hydration).
-  const latestRef = React.useRef({ bodyHtml, plainBody, isDirty, needsSave, currentSnapshot });
-  latestRef.current = { bodyHtml, plainBody, isDirty, needsSave, currentSnapshot };
+  const latestRef = React.useRef({ bodyHtml, plainBody, isDirty, needsSave, currentSnapshot, attachments });
+  latestRef.current = { bodyHtml, plainBody, isDirty, needsSave, currentSnapshot, attachments };
 
   // ── Signature ────────────────────────────────────────────────────────
 
@@ -1429,18 +1556,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
     return `${html}${sigHtml}`;
   }, [isReplyLike, signaturePosition]);
 
-  const placeSignaturePlain = React.useCallback((body: string, identity: Identity): string => {
-    const sig = getPlainTextSignature(identity);
-    if (!sig) return body;
-    const sep = wantsSignatureSeparator(signatureSeparatorEnabled, identity) ? '\n\n-- \n' : '\n\n';
-    if (isReplyLike && signaturePosition === 'above_quote') {
-      const idx = body.indexOf('\n\n');
-      const head = idx === -1 ? body : body.slice(0, idx);
-      const tail = idx === -1 ? '' : body.slice(idx);
-      return `${head}${sep}${sig}${tail}`;
-    }
-    return appendPlainTextSignature(body, identity, { separator: signatureSeparatorEnabled });
-  }, [isReplyLike, signaturePosition, signatureSeparatorEnabled]);
+  const placeSignaturePlain = React.useCallback((body: string, previous: Identity | null, next: Identity | null): string => (
+    swapPlainTextSignature(body, previous, next, {
+      separator: signatureSeparatorEnabled,
+      aboveQuote: isReplyLike && signaturePosition === 'above_quote' ? plainQuoteHeader.split('\n')[0] : null,
+    })
+  ), [isReplyLike, signaturePosition, signatureSeparatorEnabled, plainQuoteHeader]);
 
   // A reply opens with the caret in the body, where the user's text goes
   // (webmail email-composer.tsx handleEditorReady): in front of the
@@ -1472,6 +1593,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
     : '';
   const prevSignatureKeyRef = React.useRef('');
   const plainSignatureAtEndRef = React.useRef<boolean | undefined>(draft?.signatureAtEnd);
+  // A draft saved with `X-Bulwark-Signature: none` ends with text that is no
+  // signature, also when it reads like one; until one is put in here.
+  const draftUnsignedRef = React.useRef(draft?.signatureAtEnd === false);
   const signatureEmbeddedRef = React.useRef(false);
   const prevSignatureIdentityRef = React.useRef<Identity | null>(null);
   React.useEffect(() => {
@@ -1491,13 +1615,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
         if (plainTextMode) plainSignatureAtEndRef.current = false;
         return;
       }
+      // Text typed before the identities were known stays an unsaved change.
+      const untouched = !latestRef.current.isDirty;
       if (plainTextMode) {
-        const next = placeSignaturePlain(latestRef.current.plainBody, signatureIdentity);
+        const next = placeSignaturePlain(latestRef.current.plainBody, null, signatureIdentity);
         plainSignatureAtEndRef.current = !isReplyLike || signaturePosition !== 'above_quote';
         setPlainBody(next);
-        baselineRef.current = snapshotOf({
-          to: initialTo, cc: initialCc, bcc: initialBcc, subject: initialSubject, body: next, attachments: initialAttachments,
-        });
+        if (untouched) baselineRef.current = withSnapshotBody(baselineRef.current, next);
         // After the new text has rendered.
         setTimeout(focusReplyBody, 0);
       } else {
@@ -1520,10 +1644,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
             settled = (await editorRef.current?.getHtml()) ?? settled;
           } catch { /* keep the built string */ }
           if (latestRef.current.bodyHtml === next) setBodyHtml(settled);
-          baselineRef.current = snapshotOf({
-            to: initialTo, cc: initialCc, bcc: initialBcc, subject: initialSubject,
-            body: settled, attachments: initialAttachments,
-          });
+          if (untouched) baselineRef.current = withSnapshotBody(baselineRef.current, settled);
           // The baseline is a ref: re-render so "edited" is worked out again.
           bumpBaseline();
           focusReplyBody();
@@ -1544,23 +1665,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
     prevSignatureIdentityRef.current = signatureIdentity;
     prevSignatureKeyRef.current = signatureKey;
     if (plainTextMode) {
-      const priorAtEnd = plainSignatureAtEndRef.current;
+      const replaced = draftUnsignedRef.current ? null : prev;
+      if (signatureIdentity) draftUnsignedRef.current = false;
       plainSignatureAtEndRef.current = signatureIdentity
         ? (!isReplyLike || signaturePosition !== 'above_quote')
         : false;
-      setPlainBody((body) => {
-        let stripped = body;
-        // Only strip a trailing match when the draft didn't explicitly mark
-        // its end as non-signature (`X-Bulwark-Signature: none`).
-        if (priorAtEnd !== false && prev && plainTextBodyHasSignature(body, prev)) {
-          stripped = plainTextBodyWithoutSignature(body, prev);
-        } else if (priorAtEnd !== false && prev) {
-          const old = getPlainTextSignature(prev);
-          const marker = `${wantsSignatureSeparator(signatureSeparatorEnabled, prev) ? '\n\n-- \n' : '\n\n'}${old}`;
-          if (old && body.includes(marker)) stripped = body.replace(marker, '');
-        }
-        return signatureIdentity ? placeSignaturePlain(stripped, signatureIdentity) : stripped;
-      });
+      setPlainBody((body) => placeSignaturePlain(body, replaced, signatureIdentity));
       return;
     }
     const sigHtml = signatureIdentity
@@ -1732,8 +1842,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
   }, [optionsSheetOpen, secureEncrypt, secureMode, finalTo, finalCc, finalBcc, cryptoKeys, t]);
 
   // Unlock the own key for a signed send; resolves false when cancelled.
-  const askUnlock = (record: CryptoKeyRecord): Promise<boolean> => new Promise((resolve) => {
+  const askUnlock = (record: CryptoKeyRecord, reason: 'sign' | 'read' = 'sign'): Promise<boolean> => new Promise((resolve) => {
     unlockResolveRef.current = resolve;
+    setUnlockReason(reason);
     setUnlockRecord(record);
   });
   const finishUnlock = (ok: boolean) => {
@@ -1743,11 +1854,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
   };
 
   /**
-   * Build, sign/encrypt and upload the raw message for a secure send
-   * (#58); the blob id for sendEmail, or null when the user was told why
-   * it can't go out.
+   * Build, sign/encrypt and upload the raw messages for a secure send
+   * (#58), for sendEmail, or null when the user was told why it can't go
+   * out.
    */
-  const prepareSecureBlob = async (choice: SecureChoice, outgoing: OutgoingEmail, accountId: string | undefined): Promise<string | null> => {
+  const prepareSecureBlob = async (choice: SecureChoice, outgoing: OutgoingEmail, accountId: string | undefined): Promise<SecureSend | null> => {
     const title = t('email_composer.secure_failed_title', 'Cannot sign or encrypt');
     const own = ownKeyFor(choice.mode, outgoing.from[0]?.email ?? '');
     if (!own) {
@@ -1766,6 +1877,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         contacts: useContactsStore.getState().contacts,
         fetchBlob: (blobId, name, type) => fetchBlobBytes(blobId, name, type),
         upload: async (bytes) => (await uploadBytesForLogin(ownerLoginRef.current, bytes, 'message/rfc822', accountId)).blobId,
+        removesBcc: isStalwartAccount(accountId ?? jmapClient.accountId),
       });
     } catch (e) {
       if (e instanceof SecureSendError) {
@@ -1776,6 +1888,49 @@ export default function ComposeScreen({ route, navigation }: Props) {
       }
       throw e;
     }
+  };
+
+  // The key drafts are encrypted to while Encrypt is on. Without one nothing
+  // is saved, rather than a readable draft nobody asked for.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const sealKey = React.useMemo(() => (seal ? draftKeyFor(seal, secureFromEmail) : undefined), [seal, secureFromEmail, cryptoKeys]);
+  const noSealKey = !!seal && !!primaryIdentity && !sealKey
+    ? t('email_composer.secure_no_key', 'There is no key for {email} on this device. Import one under Settings → Encryption.', { email: secureFromEmail })
+    : null;
+  React.useEffect(() => {
+    if (noSealKey) toast.error(t('email_composer.save_failed', 'Failed to save'), { message: noSealKey, duration: 10_000 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noSealKey]);
+  const sealDeps: SealDeps = {
+    fetchBlob: async (blobId, name, type, accountId) => {
+      try {
+        return await fetchBlobBytes(blobId, name, type, accountId);
+      } catch (err) {
+        // A part of the readable version saved before, in a group's account.
+        if (accountId || !draftAccountRef.current) throw err;
+        return fetchBlobBytes(blobId, name, type, draftAccountRef.current);
+      }
+    },
+    upload: (bytes, type, accountId) => uploadBytesForLogin(ownerLoginRef.current, bytes, type, accountId),
+  };
+  const askedToReadRef = React.useRef(false);
+  /**
+   * No saved draft keeps the files of an encrypted one readable: upload those
+   * again that the server is about to forget. `ask`: for the passphrase, when
+   * only the encrypted copy is left.
+   */
+  const keepFiles = async (outgoing: OutgoingEmail, ask: boolean): Promise<OutgoingEmail> => {
+    const moved = await sealerRef.current.keepUploads(outgoing, sealDeps, async (sealedWith) => {
+      const record = ask ? draftKeyFor(sealedWith, secureFromEmail) : undefined;
+      if (record && !(await unlockIfUnprotected(record))) {
+        askedToReadRef.current = true;
+        await askUnlock(record, 'read');
+      }
+      return keyringAccess();
+    });
+    if (moved.size === 0) return outgoing;
+    draftPartBlobsRef.current = moveDraftPartBlobs(draftPartBlobsRef.current, moved);
+    return { ...outgoing, attachments: outgoing.attachments?.map((a) => ({ ...a, blobId: moved.get(a.blobId) ?? a.blobId })) };
   };
 
   // Save one draft version (create, then destroy the previous one - #849).
@@ -1797,13 +1952,25 @@ export default function ComposeScreen({ route, navigation }: Props) {
       to: finalTo, cc: finalCc, bcc: finalBcc, subject,
       body: plainTextMode ? plainBody : html, attachments, priority, tags: tagTokens, label: labelChoice,
     });
-    if (snapshot === lastSavedRef.current) return draftIdRef.current;
+    if (snapshot === lastSavedRef.current && !fromUnsaved() && !sealUnsaved()) return draftIdRef.current;
     if (snapshot === baselineRef.current && !draftIdRef.current) return null;
+    // A part of the opened draft that couldn't be copied exists nowhere else:
+    // that draft stays, and this one is saved next to it.
+    if (draft && draftIdRef.current === draft.id && attachments.some((a) => !a.blobId && a.localId.startsWith('seed-'))) {
+      draftIdRef.current = null;
+    }
+    if (noSealKey) {
+      setDraftStatus('failed');
+      throw new Error(noSealKey);
+    }
     setDraftStatus('saving');
     let outgoing: OutgoingEmail | null = null;
     let saveIn: { accountId: string | undefined; draftsMailboxId: string } = { accountId: undefined, draftsMailboxId: draftsMailbox.id };
     try {
       outgoing = buildOutgoing(identity, html, { forDraft: true });
+      // A picture in the text that is still uploading isn't in this version.
+      const lacksPicture = !plainTextMode
+        && Array.from(inlineRegistryRef.current.values()).some((e) => e.uploading && !!e.cid && html.includes(e.cid));
       // A draft From a group identity is saved in the group's Drafts, like
       // its Sent copy (#1090); one without a Drafts folder there in the own.
       const target = await sendTargetFor(identity, outgoing.from[0]?.email ?? identity.email, mailboxes);
@@ -1814,22 +1981,64 @@ export default function ComposeScreen({ route, navigation }: Props) {
       if (target.accountId && target.draftsMailboxId) {
         saveIn = { accountId: target.accountId, draftsMailboxId: target.draftsMailboxId };
       }
+      assertSameServer();
+      let version = outgoing;
+      if (seal && sealKey) {
+        const files = await keepFiles(outgoing, false).catch(() => outgoing!);
+        const { sealed, moved } = await sealerRef.current.seal(files, {
+          key: sealKey,
+          accountId: saveIn.accountId,
+          note: t('email_composer.draft_encrypted_note', 'Encrypted draft. Open it in Bulwark with your key unlocked.'),
+          replacesPlain: !!draftIdRef.current && !savedSealRef.current,
+        }, sealDeps);
+        draftPartBlobsRef.current = moveDraftPartBlobs(draftPartBlobsRef.current, moved);
+        version = sealed;
+        // Encrypting the files gave a switch time to land.
+        if (loginMoved()) {
+          setDraftStatus('idle');
+          return draftIdRef.current;
+        }
+      } else {
+        // An autosave asks for the passphrase once, not with every change.
+        const ask = !askedToReadRef.current;
+        outgoing = await keepFiles(outgoing, ask);
+        version = outgoing;
+      }
+      // Encrypt was switched meanwhile: this version is not what was asked for.
+      if (latestSealRef.current !== seal) {
+        sealerRef.current.failed();
+        return await saveDraftOnceRef.current(opts);
+      }
+      assertSameServer();
       const saved = await saveDraftVersion(
-        outgoing,
+        version,
         saveIn.draftsMailboxId,
         draftIdRef.current ?? undefined,
         saveIn.accountId,
         draftIdRef.current ? draftAccount() : undefined,
       );
+      // Answered by the server before: it is saved again on this one.
+      if (!sameServer()) throw new Error('The mail server changed');
       const id = saved.id;
+      if (seal && !savedSealRef.current && !loginMoved()) {
+        void removeReadableDraft(saved, draftIdRef.current ?? undefined, draftAccountRef.current);
+      }
       draftIdRef.current = id;
       draftAccountRef.current = saveIn.accountId;
       // The previous version and its part blobs are gone: point every
       // attachment at the parts of the version just created.
-      draftPartBlobsRef.current = rebaseDraftPartBlobs(
-        draftPartBlobsRef.current, outgoing.attachments ?? [], saved.attachments,
-      );
-      lastSavedRef.current = snapshot;
+      if (seal) sealerRef.current.saved(saved.attachments);
+      else {
+        sealerRef.current.clear();
+        draftPartBlobsRef.current = rebaseDraftPartBlobs(
+          draftPartBlobsRef.current, outgoing.attachments ?? [], saved.attachments,
+        );
+      }
+      savedSealRef.current = seal;
+      // Not the state on screen while a picture is missing: it is saved again
+      // once its upload is through.
+      lastSavedRef.current = lacksPicture ? `${snapshot}\0incomplete` : snapshot;
+      savedFromRef.current = fromKey;
       lastSaveAtRef.current = Date.now();
       setDraftStatus('saved');
       // The reader and the list show the draft in its conversation now, not
@@ -1843,25 +2052,38 @@ export default function ComposeScreen({ route, navigation }: Props) {
       return id;
     } catch (err) {
       setDraftStatus('failed');
+      sealerRef.current.failed();
       // The server can't be reached or no longer takes the sign-in: keep
       // the draft on the device instead (lib/compose-rescue).
       if (outgoing && ownerLoginRef.current && !loginMoved() && (isAuthError(err) || isTransientNetworkError(err))) {
         keptOnDeviceRef.current = true;
-        await rescueDraft(ownerLoginRef.current, {
-          id: composeIdRef.current,
-          savedAt: Date.now(),
-          outgoing,
-          draftsMailboxId: saveIn.draftsMailboxId,
-          jmapAccountId: saveIn.accountId,
-          previousDraftId: draftIdRef.current ?? undefined,
-          // Undefined is the login's own account (the getter throws without a session).
-          previousDraftAccountId: draftIdRef.current ? draftAccountRef.current : undefined,
-        });
+        try {
+          await rescueDraft(ownerLoginRef.current, {
+            id: composeIdRef.current,
+            savedAt: Date.now(),
+            outgoing,
+            // As it is marked now: the save may have started before.
+            ...(latestSealRef.current ? { encrypt: latestSealRef.current } : {}),
+            draftsMailboxId: sameServer() ? saveIn.draftsMailboxId : undefined,
+            jmapAccountId: sameServer() ? saveIn.accountId : undefined,
+            previousDraftId: draftIdRef.current ?? undefined,
+            // Undefined is the login's own account (the getter throws without a session).
+            previousDraftAccountId: draftIdRef.current ? draftAccountRef.current : undefined,
+          });
+        } catch (keepErr) {
+          // Kept nowhere: a save that failed, so the text stays on screen.
+          // The ref stays set: the save runs again once the session is back.
+          console.warn('[compose] keeping the draft on the device failed', keepErr);
+          throw err;
+        }
         throw new DraftKeptOnDeviceError(err);
       }
       throw err;
     }
   };
+
+  const saveDraftOnceRef = React.useRef(saveDraftOnce);
+  saveDraftOnceRef.current = saveDraftOnce;
 
   // Serialize saves: a save that starts while another is in flight waits
   // for it, so two versions can never race (#303).
@@ -1893,7 +2115,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (!isDirty || !needsSave || !draftsMailbox || !primaryIdentity) return;
+    if (!isDirty || !needsSave || copyingDraftParts || !draftsMailbox || !primaryIdentity) return;
+    if (noSealKey) {
+      setDraftStatus('failed');
+      return;
+    }
     const sinceLast = Date.now() - lastSaveAtRef.current;
     const wait = Math.max(2000, autoSaveDraftInterval - sinceLast);
     saveTimerRef.current = setTimeout(() => {
@@ -1907,17 +2133,30 @@ export default function ComposeScreen({ route, navigation }: Props) {
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
+    // The end of an upload is one more reason: a picture in the text changes
+    // nothing in the snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSnapshot, draftsMailbox?.id, primaryIdentity?.id]);
+  }, [currentSnapshot, draftsMailbox?.id, primaryIdentity?.id, hasUploadInFlight, copyingDraftParts, fromKey, fromChanged, unsentRuns, seal, noSealKey]);
 
-  // A draft kept on the device while the composer stayed open goes to the
-  // server once the session (or the connection) is back.
+  // A draft that couldn't reach the server while the composer stayed open
+  // goes there once the session (or the connection) is back.
   React.useEffect(() => {
     if (!sessionUp || !online || !keptOnDeviceRef.current || sendingRef.current) return;
     saveDraftRef.current({ live: true }).catch((err) => {
       console.warn('[compose] saving the kept draft failed', err);
     });
   }, [sessionUp, online]);
+
+  // The change a failed save was for is taken back: what the last save holds
+  // is on screen again, and a copy kept on the device is out of date.
+  React.useEffect(() => {
+    if (needsSave || draftStatus !== 'failed') return;
+    setDraftStatus(lastSavedRef.current ? 'saved' : 'idle');
+    if (keptOnDeviceRef.current && ownerLoginRef.current) {
+      keptOnDeviceRef.current = false;
+      void forgetRescuedDraft(ownerLoginRef.current, composeIdRef.current);
+    }
+  }, [needsSave, draftStatus]);
 
   // ── Close guard ──────────────────────────────────────────────────────
 
@@ -1927,9 +2166,58 @@ export default function ComposeScreen({ route, navigation }: Props) {
     ? t('email_composer.save_failed_no_identity', 'Your sender identities could not be loaded, so this draft cannot be saved. Check your connection, or copy your text before closing.')
     : !draftsMailbox
       ? t('email_composer.save_failed_no_drafts', 'There is no Drafts folder to save this draft to.')
-      : null;
+      : noSealKey;
 
+  // Settles once no attachment is uploading any more: uploaded, failed or
+  // removed.
+  const uploadWaitersRef = React.useRef<Array<() => void>>([]);
+  React.useEffect(() => {
+    if (hasUploadInFlight) return;
+    for (const settled of uploadWaitersRef.current.splice(0)) settled();
+  }, [hasUploadInFlight]);
+  const uploadsSettled = (): Promise<void> => (
+    latestRef.current.attachments.some((a) => a.uploading)
+      ? new Promise((resolve) => { uploadWaitersRef.current.push(resolve); })
+      : Promise.resolve()
+  );
+
+  // A file whose upload failed can't go into the draft: the user decides.
+  const savesWithoutFailedFiles = (): Promise<boolean> => {
+    const failed = latestRef.current.attachments.filter((a) => !!a.error);
+    if (failed.length === 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      Alert.alert(
+        t('email_composer.upload_failed', 'Failed to upload {filename}', { filename: failed.map((a) => a.name).join(', ') }),
+        t('email_composer.save_without_failed_files', 'The draft is saved without the files that could not be uploaded.'),
+        [
+          { text: t('email_composer.cancel', 'Cancel'), style: 'cancel', onPress: () => resolve(false) },
+          { text: t('email_composer.save_draft', 'Save draft'), onPress: () => resolve(true) },
+        ],
+        { cancelable: true, onDismiss: () => resolve(false) },
+      );
+    });
+  };
+
+  // Another login is active: saving writes nothing (saveDraftOnce), so
+  // closing now would drop the text as if it had been saved.
+  const refuseSaveAfterSwitch = (): boolean => {
+    if (!loginMoved()) return false;
+    Alert.alert(
+      t('email_composer.login_switched_title', 'Account switched'),
+      t(
+        'email_composer.login_switched_save_body',
+        'You started this message in {account}. Switch back to that account to save it.',
+        { account: ownerAccountLabel() },
+      ),
+    );
+    return true;
+  };
+
+  /** Save draft was picked and is still at it (it waits for uploads and a send). */
+  const closingRef = React.useRef(false);
   const saveAndClose = async (proceed: () => void) => {
+    // Already closing, or the message went out while the question was open.
+    if (closingRef.current || allowLeaveRef.current) return;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -1940,26 +2228,26 @@ export default function ComposeScreen({ route, navigation }: Props) {
       Alert.alert(t('email_composer.save_failed', 'Failed to save'), draftUnsavableReason);
       return;
     }
-    // Another login is active: saving writes nothing (saveDraftOnce), so
-    // closing now would drop the text as if it had been saved.
-    if (loginMoved()) {
-      Alert.alert(
-        t('email_composer.login_switched_title', 'Account switched'),
-        t(
-          'email_composer.login_switched_save_body',
-          'You started this message in {account}. Switch back to that account to save it.',
-          { account: ownerAccountLabel() },
-        ),
-      );
-      return;
-    }
+    if (refuseSaveAfterSwitch()) return;
+    closingRef.current = true;
     setSavingDraft(true);
     try {
-      await saveDraft({ live: true });
+      // A send on its way closes the composer itself once it is through. One
+      // that was stopped or failed leaves the text to save.
+      await sendRunRef.current;
+      if (allowLeaveRef.current) return;
+      // A file still on its way is part of the draft.
+      await uploadsSettled();
+      if (discardedRef.current || !(await savesWithoutFailedFiles())) return;
+      if (discardedRef.current || refuseSaveAfterSwitch()) return;
+      await saveDraftRef.current({ live: true });
+      // Back and Discard during the save closed the composer already.
+      if (discardedRef.current) return;
       allowLeaveRef.current = true;
       announceKeptDraft();
       proceed();
     } catch (err) {
+      if (discardedRef.current) return;
       if (err instanceof DraftKeptOnDeviceError) {
         // Kept on the device: it goes to Drafts once the session is back.
         closedWithKeptDraftRef.current = true;
@@ -1978,7 +2266,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
         err instanceof Error ? err.message : String(err),
       );
     } finally {
+      closingRef.current = false;
       setSavingDraft(false);
+      if (!allowLeaveRef.current) countUnsentRun();
     }
   };
 
@@ -1987,21 +2277,26 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // brings the draft back in a composer, as a draft opened from the list.
   const announceKeptDraft = () => {
     const id = draftIdRef.current;
-    if (!id || loginMoved()) return;
+    // Not while the message is being sent: it is no draft any more then.
+    if (!id || loginMoved() || sendingRef.current) return;
     const account = draftAccountRef.current;
+    // The notice outlives the composer: on a changed server the id names another message.
     showDraftSavedNotice({
+      loginMoved,
       open: () => {
-        getFullEmail(id, account)
+        Promise.resolve().then(assertSameServer).then(() => getFullEmail(id, account))
           .then((full) => navigation.navigate('Compose', { draft: draftContextFromEmail(full, account) }))
           .catch(() => toast.error(t('email_list.open_draft_failed', 'Could not open the draft.')));
       },
       discard: () => {
-        discardDraft(id, account, draftThreadOf({ replyTo, draft })).catch((err) => console.warn('[compose] discard failed', err));
+        Promise.resolve().then(assertSameServer).then(() => discardDraft(id, account, draftThreadOf({ replyTo, draft }))).catch((err) => console.warn('[compose] discard failed', err));
       },
     }, t);
   };
 
   const discardAndClose = (proceed: () => void) => {
+    // The message went out while the question was open.
+    if (allowLeaveRef.current) return;
     discardedRef.current = true;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -2018,11 +2313,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
       void (async () => {
         try { await inflightSaveRef.current; } catch { /* ignore */ }
         const id = draftIdRef.current ?? autosaved;
+        assertSameServer();
         // Out of its conversation too: the reader and the list's count
         // kept the discarded draft until the conversation was read again.
-        discardDraft(id, draftAccountRef.current, draftThreadOf({ replyTo, draft }))
-          .catch((err) => console.warn('[compose] discard failed', err));
-      })();
+        await discardDraft(id, draftAccountRef.current, draftThreadOf({ replyTo, draft }));
+      })().catch((err) => console.warn('[compose] discard failed', err));
     }
     allowLeaveRef.current = true;
     proceed();
@@ -2055,7 +2350,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // nothing (webmail handleClose savedAlready). Read from the editor itself,
   // whose change messages can lag the last keystrokes.
   const savedAlready = async (): Promise<boolean> => {
-    if (!draftIdRef.current || !lastSavedRef.current || draftStatus === 'failed') return false;
+    if (!draftIdRef.current || !lastSavedRef.current || draftStatus === 'failed' || sendingRef.current) return false;
+    if (fromUnsaved() || sealUnsaved()) return false;
+    // The saved draft lacks a file that is still uploading or failed to.
+    if (latestRef.current.attachments.some((a) => a.uploading || !!a.error)) return false;
     let html = latestRef.current.bodyHtml;
     if (!plainTextMode) {
       try {
@@ -2158,6 +2456,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
   };
 
+  // Files added since the list last rendered: several picked at once are
+  // checked in one go, before the list shows the first of them.
+  const justAddedRef = React.useRef<AttachmentEntry[]>([]);
+  React.useEffect(() => { justAddedRef.current = []; }, [attachments]);
+
   // Server limits: refuse files the upload endpoint would reject and keep
   // the per-message attachment total under the mail capability's ceiling.
   const checkAttachmentSize = (size: number, inline: boolean): boolean => {
@@ -2173,8 +2476,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
     }
     const maxTotal = jmapClient.getMaxSizeAttachmentsPerEmail();
     if (!inline && maxTotal) {
-      const total = attachments.filter((a) => !a.inline && !a.error).reduce((n, a) => n + a.size, 0) + size;
-      if (total > maxTotal) {
+      if (attachedFilesSize(latestRef.current.attachments, justAddedRef.current) + size > maxTotal) {
         Alert.alert(
           t('email_composer.attach', 'Attach'),
           t('email_composer.attachments_too_large_total', 'The attachments would exceed the {max} this server allows per message.', {
@@ -2208,6 +2510,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       abort: new AbortController(),
     };
     setAttachments((prev) => [...prev, entry]);
+    justAddedRef.current.push(entry);
     if (asset.inline && asset.cid) inlineRegistryRef.current.set(asset.cid, entry);
     return entry;
   };
@@ -2249,6 +2552,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
         ? t('email_composer.upload_login_switched', 'Not uploaded: the account was switched')
         : e instanceof Error ? e.message : t('email_composer.upload_failed_short', 'Upload failed');
       updateAttachment(entry.localId, { uploading: false, progress: undefined, error: message });
+      // Save draft is waiting for this upload and asks about it itself.
+      if (closingRef.current) return;
       Alert.alert(
         t('email_composer.upload_failed', 'Failed to upload {filename}', { filename: entry.name }),
         message,
@@ -2380,6 +2685,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
         uploading: true,
       };
       setAttachments((prev) => [...prev, entry]);
+      justAddedRef.current.push(entry);
       void (async () => {
         try {
           assertComposerLogin(ownerLoginRef.current);
@@ -2446,7 +2752,11 @@ export default function ComposeScreen({ route, navigation }: Props) {
       if (entry.uri) {
         await filePreview.open({ from: 'local', uri: entry.uri, name: entry.name, type: entry.type, size: entry.size });
       } else if (entry.blobId) {
-        await filePreview.open({ from: 'blob', blobId: entry.blobId, name: entry.name, type: entry.type, size: entry.size });
+        // After a save the file is a part of the draft version just made, in
+        // the account that one was saved in.
+        const live = liveBlobId(draftPartBlobsRef.current, entry.blobId);
+        const accountId = live === entry.blobId ? undefined : draftAccountRef.current;
+        await filePreview.open({ from: 'blob', blobId: live, accountId, name: entry.name, type: entry.type, size: entry.size });
       }
     } catch (err) {
       Alert.alert(t('email_composer.attach', 'Attach'), err instanceof Error ? err.message : String(err));
@@ -2458,8 +2768,8 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // Switch this one message between rich and plain text (#1022). The body is
   // converted in place and the embedded signature survives in the target
   // format (lib/compose-format). Formatting is dropped going to plain text
-  // and doesn't come back on a second switch; images the user inserted stay
-  // on as ordinary attachments rather than silently not being sent.
+  // and doesn't come back on a second switch; images in the text stay on as
+  // ordinary attachments rather than silently not being sent.
   const togglePlainTextMode = async () => {
     const separator = signatureSeparatorEnabled;
     if (plainTextMode) {
@@ -2474,7 +2784,12 @@ export default function ComposeScreen({ route, navigation }: Props) {
       html = (await editorRef.current?.getHtml()) ?? html;
     } catch { /* the last change message is the best we have */ }
     setPlainBody(htmlComposeBodyToPlainText(html, signatureIdentity, { separator }));
-    setAttachments((prev) => (prev.some((a) => a.inline) ? prev.map((a) => (a.inline ? { ...a, inline: false } : a)) : prev));
+    const inText = rewriteInlineImages(html).usedCids
+      .map((cid) => inlineRegistryRef.current.get(cid))
+      .filter((e): e is AttachmentEntry => !!e);
+    // Not the pictures a reply quotes: a plain-text reply leaves them out.
+    const quoted = isReplyLike && mode !== 'forward' ? seedCidSet : new Set<string>();
+    setAttachments((prev) => picturesToFiles(prev, inText, quoted));
     setPlainTextMode(true);
   };
 
@@ -2559,10 +2874,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
   } | null>(null);
 
   const insertPlainText = (text: string) => {
-    const sel = plainSelectionRef.current;
+    // The field reports a caret only once it had the focus. Before that the
+    // text goes where writing starts: above the quote or the signature.
+    const sel = plainSelectionRef.current ?? (isReplyLike ? { start: 0, end: 0 } : null);
     setPlainBody((prev) => {
-      const start = sel ? Math.min(sel.start, prev.length) : prev.length;
-      const end = sel ? Math.min(sel.end, prev.length) : prev.length;
+      if (!sel) return insertBeforePlainTextSignature(prev, text, signatureIdentity);
+      const start = Math.min(sel.start, prev.length);
+      const end = Math.min(sel.end, prev.length);
       return prev.slice(0, start) + text + prev.slice(end);
     });
   };
@@ -2916,13 +3234,16 @@ export default function ComposeScreen({ route, navigation }: Props) {
   // twice. The same flag pauses the autosave while a send is in flight.
   const performSend = async (holdForSeconds?: number, scheduledAt?: Date) => {
     if (!canSend || !primaryIdentity || !sentMailbox) return;
-    if (sendingRef.current) return;
+    // Nor while Save draft is closing the composer.
+    if (sendingRef.current || closingRef.current) return;
     sendingRef.current = true;
-    try {
-      await performSendInner(holdForSeconds, scheduledAt);
-    } finally {
+    const run = performSendInner(holdForSeconds, scheduledAt).finally(() => {
       sendingRef.current = false;
-    }
+      sendRunRef.current = null;
+      if (!allowLeaveRef.current) countUnsentRun();
+    });
+    sendRunRef.current = run.catch(() => undefined);
+    await run;
   };
 
   const performSendInner = async (holdForSeconds?: number, scheduledAt?: Date) => {
@@ -3046,14 +3367,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
         identity: primaryIdentity,
         fromEmail: outgoing.from[0]?.email ?? primaryIdentity.email,
         sentMailboxId: sentMailbox.id,
-        draftsMailboxId: draftsMailbox?.id,
+        draftsMailboxId: sameServer() ? draftsMailbox?.id : undefined,
         draftId: draftIdRef.current ?? undefined,
         draftAccountId: draftIdRef.current ? draftAccount() : undefined,
         requestDsn,
         requireTls,
         labelId: sendLabel?.id,
         scheduledAt: scheduledAt?.toISOString(),
-        original: replyTo?.originalEmailId
+        lookUpIds: openedOnThisServer() ? undefined : true,
+        original: replyTo?.originalEmailId && openedOnThisServer()
           ? { emailId: replyTo.originalEmailId, accountId: replyTo.jmapAccountId, keyword: mode === 'forward' ? '$forwarded' : '$answered' }
           : undefined,
       }, { maybeSent });
@@ -3070,6 +3392,10 @@ export default function ComposeScreen({ route, navigation }: Props) {
     };
 
     setSending(true);
+    // The signed or encrypted messages, once the send request is on its way.
+    let submitted: SecureSend | undefined;
+    // The login whose Bcc copies are on their way.
+    let bccSentFor: string | null = null;
     try {
       const outgoing = buildOutgoing(primaryIdentity, liveBodyHtml, { forDraft: false });
       const secureChoice: SecureChoice | null = secureSign || secureEncrypt
@@ -3094,6 +3420,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
       // A group or shared identity sends from its own account, and its Sent
       // copy goes there (#1090).
       const target = await sendTargetFor(primaryIdentity, outgoing.from[0]?.email ?? primaryIdentity.email, mailboxes);
+      if (!openedOnThisServer()) {
+        const fromEmail = outgoing.from[0]?.email ?? primaryIdentity.email;
+        Object.assign(target, await lookedUpTarget({ identity: primaryIdentity, fromEmail }));
+        assertSendable(target, fromEmail);
+      }
+      if (discardedRef.current || refuseSendAfterSwitch()) return;
+      outgoing.attachments = (await keepFiles(outgoing, true)).attachments;
       if (discardedRef.current || refuseSendAfterSwitch()) return;
       // Warn before replying from another account than the message arrived in (#1666).
       if (replyTo?.originalEmailId && mode !== 'forward') {
@@ -3121,22 +3454,27 @@ export default function ComposeScreen({ route, navigation }: Props) {
         }
       }
       const submissionAccountId = target.accountId ?? jmapClient.connectedAccountId ?? undefined;
-      let rawBlobId: string | undefined;
+      let secureSend: SecureSend | undefined;
       if (secureChoice) {
-        const blobId = await prepareSecureBlob(secureChoice, outgoing, target.accountId);
-        if (!blobId) return;
+        const prepared = await prepareSecureBlob(secureChoice, outgoing, target.accountId);
+        if (!prepared) return;
         if (discardedRef.current || refuseSendAfterSwitch()) return;
-        rawBlobId = blobId;
+        secureSend = prepared;
       }
-      if (sendLabel?.requireEncryption && !rawBlobId) {
+      if (sendLabel?.requireEncryption && !secureSend) {
         toast.error(t('classification.encryption_required', 'This label requires encryption. Enable S/MIME or OpenPGP encryption in the composer.'));
         return;
       }
+      submitted = secureSend;
+      assertSameServer();
+      // The server counts a hold from now: the questions above took time.
+      const holdFor = scheduledAt ? resolveHoldForScheduledAt(scheduledAt) : holdForSeconds;
+      if (holdFor === null) return;
       const result = await sendEmail(
         outgoing,
         target.identityId,
         target.sentMailboxId ?? sentMailbox.id,
-        holdForSeconds,
+        holdFor,
         {
           draftsMailboxId: target.accountId ? target.draftsMailboxId : draftsMailbox?.id,
           draftId: draftIdRef.current ?? undefined,
@@ -3146,7 +3484,15 @@ export default function ComposeScreen({ route, navigation }: Props) {
           // hides the toggles the account's submission extensions lack).
           requestDsn: requestDsn && supportsSubmissionExtension('DSN', target.accountId),
           requireTls: requireTls && supportsSubmissionExtension('REQUIRETLS', target.accountId),
-          rawBlobId,
+          ...secureSend,
+          beforeBccCopies: async () => {
+            const login = ownerLoginRef.current;
+            if (!login || !secureSend?.bccCopies) return;
+            bccSentFor = login;
+            await bccSendStarted(login, {
+              id: composeIdRef.current, subject: outgoing.subject, recipients: secureSend.bccCopies.map((c) => c.recipient),
+            });
+          },
         },
       );
       draftIdRef.current = null;
@@ -3163,13 +3509,19 @@ export default function ComposeScreen({ route, navigation }: Props) {
         const { title, message } = partlyRefusedWarning(refused, t);
         toast.warning(title, { message, duration: 10_000 });
       }
+      // The message is out, but not for these: nothing sends it to them again.
+      const missedBcc = result.missedBcc ?? [];
+      if (missedBcc.length > 0) {
+        const { title, message } = missedBccNotice(missedBcc, t);
+        Alert.alert(title, message);
+      }
       // A switch during the send: the original's id and the trusted senders
       // book below are the other login's now.
       const sameLogin = !loginMoved();
       // Flag the original so the list shows the reply/forward arrow (and mark
       // it and earlier unread thread messages read when enabled); best effort.
       const markReadOnReply = useSettingsStore.getState().markReadOnReply !== false;
-      if (replyTo?.originalEmailId && sameLogin) {
+      if (replyTo?.originalEmailId && sameLogin && openedOnThisServer()) {
         const keyword: '$answered' | '$forwarded' = mode === 'forward' ? '$forwarded' : '$answered';
         void patchKeywordsForEmails(
           [replyTo.originalEmailId],
@@ -3216,8 +3568,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
           login: ownerLoginRef.current,
           from: outgoing.from,
           to: [...outgoing.to, ...(outgoing.cc ?? []), ...(outgoing.bcc ?? [])],
+          draftsMailboxId: target.accountId ? target.draftsMailboxId : draftsMailbox?.id,
         });
-      } else if (refused.length === 0) {
+      } else if (refused.length === 0 && missedBcc.length === 0) {
         // Held sends get the undo bar instead (webmail b03a0c1d), and refused
         // recipients the warning above.
         toast.success(t('notifications.email_sent', 'Email sent successfully'));
@@ -3231,7 +3584,13 @@ export default function ComposeScreen({ route, navigation }: Props) {
         && queueForLater(queuedOutgoing, true)) {
         return;
       }
-      if (e instanceof RequestTimeoutError) {
+      // The Bcc recipients' own messages wait for the server's answer, so
+      // whatever became of this one, they didn't get theirs.
+      const bccNotSent = submitted?.bccCopies?.length
+        ? `\n\n${missedBccNotice(submitted.bccCopies, t).message}`
+        : '';
+      const answerLost = secureEncrypt && !!submitted && mayHaveGoneOut(e, true);
+      if (e instanceof RequestTimeoutError || answerLost) {
         // The request may have reached the server; a blind retry would send
         // the message twice (#702).
         Alert.alert(
@@ -3239,7 +3598,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
           t(
             'email_composer.send_timeout_body',
             'The message may already have gone out. Check your Sent folder before sending it again.',
-          ),
+          ) + bccNotSent,
         );
         return;
       }
@@ -3251,7 +3610,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
           t(
             'email_composer.send_unconfirmed_body',
             'The server did not confirm the send. Check your Sent folder before sending again. Your draft has been kept.',
-          ),
+          ) + bccNotSent,
         );
         return;
       }
@@ -3266,6 +3625,7 @@ export default function ComposeScreen({ route, navigation }: Props) {
       }
       Alert.alert(t('email_composer.send_failed', 'Send failed'), composerSendFailureMessage(e, t));
     } finally {
+      if (bccSentFor) void bccSendFinished(bccSentFor, composeIdRef.current);
       setSending(false);
     }
   };
@@ -4323,7 +4683,9 @@ export default function ComposeScreen({ route, navigation }: Props) {
 
       <UnlockKeyDialog
         record={unlockRecord}
-        reason={t('email_composer.secure_unlock_reason', 'Your key signs this message.')}
+        reason={unlockReason === 'sign'
+          ? t('email_composer.secure_unlock_reason', 'Your key signs this message.')
+          : t('encryption.unlock_read_reason', 'The message is encrypted to this key.')}
         onUnlocked={() => finishUnlock(true)}
         onCancel={() => finishUnlock(false)}
       />

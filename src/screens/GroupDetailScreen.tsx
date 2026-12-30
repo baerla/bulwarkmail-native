@@ -20,6 +20,7 @@ import {
   getContactDisplayName,
   getContactPrimaryEmail,
 } from '../lib/contact-utils';
+import { cardsForMemberKey } from '../lib/contact-related';
 import type { EmailAddress } from '../api/types';
 import ContactListRow from '../components/contacts/ContactListRow';
 import ContactPickerSheet from '../components/contacts/ContactPickerSheet';
@@ -114,13 +115,9 @@ export default function GroupDetailScreen() {
 
   const removeMember = async (member: ContactCard) => {
     const existing = group.members ? { ...group.members } : {};
-    // Remove by direct id and by uid
+    // Every key the member list shows this card for.
     for (const key of Object.keys(existing)) {
-      const bare = key.startsWith('urn:uuid:') ? key.slice(9) : key;
-      const bareUid = member.uid?.startsWith('urn:uuid:') ? member.uid.slice(9) : member.uid;
-      if (key === member.id || bare === member.id || key === member.uid || bare === bareUid) {
-        delete existing[key];
-      }
+      if (cardsForMemberKey(key, group, allContacts).some((m) => m.id === member.id)) delete existing[key];
     }
     try {
       await updateContact(group.id, { members: existing });

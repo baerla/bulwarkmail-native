@@ -213,6 +213,10 @@
       "created_on": "作成日：{date}",
       "duplicate_failed": "複製に失敗しました",
       "duplicate_no_book": "アドレス帳がないため複製できません。",
+      "gender_animate": "有生",
+      "gender_common": "通性",
+      "gender_inanimate": "無生",
+      "gender_neuter": "中性",
       "no_address_book": "アドレス帳なし",
       "not_found": "連絡先が見つかりません",
       "open_dialer_failed": "電話アプリを開けません",
@@ -384,6 +388,7 @@
     "save_draft": "下書きを保存",
     "save_failed_no_drafts": "この下書きを保存する下書きフォルダーがありません。",
     "save_failed_no_identity": "送信者情報を読み込めなかったため、この下書きを保存できません。接続を確認するか、閉じる前にテキストをコピーしてください。",
+    "save_without_failed_files": "アップロードできなかったファイルを除いて下書きを保存します。",
     "schedule_custom": "日時を選択…",
     "schedule_in_1h": "1時間後",
     "schedule_in_3h": "3時間後",
@@ -426,6 +431,11 @@
     "secure_missing_keys": "{recipients} の鍵がありません。「設定 → 暗号化」でインポートしてください。",
     "secure_no_key": "このデバイスには {email} の鍵がありません。「設定 → 暗号化」でインポートしてください。",
     "secure_offline": "署名または暗号化したメッセージは送信トレイで待機できません。オンラインのときに送信してください。",
+    "bcc_not_sent": "次の Bcc の宛先には送信されていません: {recipients}",
+    "bcc_unconfirmed": "次の Bcc の宛先への送信は確認できていません。すでに届いている可能性があります: {recipients}",
+    "bcc_not_cancelled": "次の Bcc の宛先にはそのままメッセージが届きます: {recipients}",
+    "draft_encrypted_note": "暗号化された下書きです。鍵のロックを解除して Bulwark で開いてください。",
+    "readable_draft_left": "この下書きの以前のバージョンが、暗号化されずに下書きフォルダーに残っています。そこで削除してください。",
     "secure_unlock_reason": "このメッセージにはあなたの鍵で署名します。",
     "send_unconfirmed_body": "サーバーから送信の確認がありませんでした。再送信する前に送信済みフォルダーを確認してください。下書きは保存してあります。",
     "send_unconfirmed_title": "送信を確認できません",
@@ -1068,7 +1078,8 @@
         "description_synced_mobile": "このリストの送信者からのメールでは、外部コンテンツが常に読み込まれます。うち{count}件はアドレス帳から同期されています。",
         "sync_add_failed": "アドレス帳と同期できませんでした",
         "sync_remove_failed": "アドレス帳から削除できませんでした",
-        "synced_badge": "アドレス帳で同期済み"
+        "synced_badge": "アドレス帳で同期済み",
+        "undo_other_account": "この送信者は別のアカウントのアドレス帳にありました。もう一度追加するには、そのアカウントに戻してください。"
       },
       "disable_threading": {
         "description": "メールを会話ごとにグループ化せず、個別のメッセージとして表示します",
@@ -1280,6 +1291,7 @@
       "nothing_cached": "まだ何もキャッシュされていません",
       "queued_changes": "{count, plural, other {#件の変更}}が同期待ちです",
       "scanning": "最近のメールをスキャンしています…",
+      "show_banner": "オフライン同期のバナーを表示",
       "sync_now": "今すぐ同期",
       "syncing": "同期中…",
       "title": "オフラインメール",
@@ -1373,6 +1385,7 @@
         "disable_hint": "二要素認証をオフにするには、パスワードを入力してください。",
         "enable_error": "二要素認証を有効にできませんでした。",
         "enabled_message": "次回のサインイン時にコードの入力を求められます。",
+        "enabled_sign_in_again": "パスワードと認証アプリのコードでもう一度サインインしてください。",
         "enabled_title": "二要素認証が有効になりました",
         "enrol_hint": "このシークレットを認証アプリに追加し、6桁のコードを入力して確認してください。",
         "inactive": "無効",
@@ -1701,15 +1714,24 @@
       "invalid_reason": "無効な署名（{kind}）：{reason}",
       "locked": "暗号化されています（{kind}）。読むには鍵のロックを解除してください。",
       "no_key": "このデバイスにない鍵で暗号化されています（{kind}）。",
+      "not_downloaded": "メッセージをダウンロードできなかったため、暗号化と署名は確認されていません。",
       "self_signed": "この証明書は自己署名で、既知の認証局から発行されたものではありません。",
       "signed": "有効な署名（{kind}）",
       "signed_by": "{signer} による有効な署名（{kind}）",
       "signer_mismatch": "署名者が差出人欄の送信者と一致しません。",
+      "too_large": "メッセージが {size} を超えているため、このアプリでは復号も署名の確認も行いません。",
       "unknown_key": "インポートしていない鍵で署名されています（{kind}）。",
       "unsupported": "{algorithm} で暗号化されています。このアプリでは復号できません。",
       "key_offered": "このメッセージには {email} の公開鍵が含まれています。フィンガープリント: {fingerprint}",
       "save_key": "{email} の鍵を保存",
-      "save_key_failed": "鍵を保存できませんでした"
+      "save_key_failed": "鍵を保存できませんでした",
+      "signer_unverified": "署名は一致しますが、署名者は未検証です",
+      "trust_title": "この証明書を信頼しますか?",
+      "trust_message": "この証明書で署名されたメッセージは、{emails} から届いた場合に検証済みとして表示されます。アプリは、これらのアドレス宛てのメールの暗号化にもこの証明書を使用します。先に送信者とフィンガープリントを照合してください。\n\nSHA-256: {fingerprint}",
+      "trust": "信頼する",
+      "signer_unnamed": "署名者の鍵または証明書にメールアドレスがないため、「差出人」に表示されている送信者と照合できません。",
+      "partly_signed": "このメッセージは一部だけが署名されています。署名はメッセージ全体を対象としていません",
+      "cert_expired": "証明書は、メッセージの受信後に有効期限が切れました。"
     },
     "check_description": "PGP と S/MIME が使用するすべてのアルゴリズムをこのデバイスで実行します。",
     "check_run": "チェックを実行",
@@ -1765,7 +1787,9 @@
     "wrong_passphrase": "パスフレーズが正しくありません。"
   },
   "notifications": {
-    "vacation_filters_off": "不在の設定を保存しましたが、フィルターがオフになっています。オンに戻すには、もう一度保存してください。"
+    "none_in_spam": "変更されませんでした: 迷惑メールに入っているメッセージはありません。",
+    "vacation_filters_off": "不在の設定を保存しましたが、フィルターがオフになっています。オンに戻すには、もう一度保存してください。",
+    "view_moved": "変更されませんでした: その間に別のフォルダーが開かれました。"
   },
   "offlineWipe": {
     "hidden_until_sign_in": "サーバーは {account} の保存されたサインイン情報を受け付けなくなりました。もう一度サインインするまで、このアカウントのメールはこのデバイスで非表示になります。"

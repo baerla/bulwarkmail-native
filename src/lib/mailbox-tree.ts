@@ -20,16 +20,24 @@ export function ownMailboxes(mailboxes: Mailbox[]): Mailbox[] {
   return mailboxes.filter((m) => !m.isShared);
 }
 
+/** The account in a shared folder's id (`<accountId>:<raw id>`), undefined for an own folder's. */
+export function sharedAccountOf(mailboxId: string | null): string | undefined {
+  const cut = mailboxId ? mailboxId.indexOf(':') : -1;
+  return cut > 0 ? mailboxId!.slice(0, cut) : undefined;
+}
+
 /**
  * Folders belonging to the same account as `mailboxId`. Role lookups (trash,
  * archive, junk…) must run inside one account: moving a message out of a
  * shared folder into the user's own Trash isn't a thing JMAP can express.
- * Falls back to the user's own folders when the id isn't known.
+ * Falls back to the user's own folders when the id isn't known, unless it is
+ * the id of a shared folder: the share was withdrawn while it was open.
  */
 export function mailboxesForSiblingOf(mailboxes: Mailbox[], mailboxId: string | null): Mailbox[] {
   const current = mailboxId ? mailboxes.find((m) => m.id === mailboxId) : undefined;
-  if (!current?.isShared) return ownMailboxes(mailboxes);
-  return mailboxes.filter((m) => m.isShared && m.accountId === current.accountId);
+  const accountId = current ? (current.isShared ? current.accountId : undefined) : sharedAccountOf(mailboxId);
+  if (!accountId) return ownMailboxes(mailboxes);
+  return mailboxes.filter((m) => m.isShared && m.accountId === accountId);
 }
 
 /** The JMAP account a folder lives in: its owner when shared, undefined for the user's own. */
@@ -79,14 +87,15 @@ const ROLE_PRIORITY: Record<string, number> = {
 };
 
 // Drop root-level folders whose name collides with an existing role mailbox
-// (e.g. a plain "Sent" folder when a role=sent mailbox already exists).
+// beside them (e.g. a plain "Sent" folder when a role=sent mailbox already
+// exists); one inside another folder may share its name.
 // Mirrors the webmail's `deduplicateMailboxes`; kept minimal (single account
 // only). Only an *exact* (trimmed, case-insensitive) name collision counts:
 // substring matching silently hid legitimate user folders whose name merely
 // contained a role folder's name — "Old Inbox", "2025 Archive",
 // "Sent to Accounting" (GitHub #771).
 function deduplicate(mailboxes: Mailbox[]): Mailbox[] {
-  const roles = mailboxes.filter((m) => m.role);
+  const roles = mailboxes.filter((m) => m.role && !m.parentId);
   const referencedParentIds = new Set<string>();
   for (const m of mailboxes) {
     if (m.parentId) referencedParentIds.add(m.parentId);
@@ -265,11 +274,9 @@ export function findTrashMailbox(mailboxes: Mailbox[]): Mailbox | undefined {
   const roleMatch = mailboxes.find((m) => m.role === 'trash');
   if (roleMatch) return roleMatch;
 
-  const names = ['trash', 'bin', 'deleted', 'deleted items', 'corbeille', 'messages supprimés', 'éléments supprimés', 'supprimé', 'supprimés'];
-  return mailboxes.find((m) => {
-    const lower = m.name.toLowerCase();
-    return names.includes(lower) || names.some((n) => lower.includes(n));
-  });
+  // Whole names only: "Robin" and "Cabinet" contain "bin".
+  const names = ['trash', 'bin', 'recycle bin', 'deleted', 'deleted items', 'deleted messages', 'corbeille', 'messages supprimés', 'éléments supprimés', 'supprimé', 'supprimés'];
+  return mailboxes.find((m) => names.includes(m.name.trim().toLowerCase()));
 }
 
 /**
@@ -288,9 +295,6 @@ export function findJunkMailbox(mailboxes: Mailbox[]): Mailbox | undefined {
   const roleMatch = mailboxes.find((m) => m.role === 'junk' || m.role === 'spam');
   if (roleMatch) return roleMatch;
 
-  const names = ['junk', 'spam', 'indésirables', 'indésirable', 'courrier indésirable'];
-  return mailboxes.find((m) => {
-    const lower = m.name.toLowerCase();
-    return names.includes(lower) || names.some((n) => lower.includes(n));
-  });
+  const names = ['junk', 'junk mail', 'junk email', 'junk e-mail', 'spam', 'indésirables', 'indésirable', 'courrier indésirable'];
+  return mailboxes.find((m) => names.includes(m.name.trim().toLowerCase()));
 }

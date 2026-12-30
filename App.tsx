@@ -1155,7 +1155,7 @@ export default function App() {
             <Stack.Screen name="EmailSource" getComponent={() => require('./src/screens/EmailSourceScreen').default} />
             <Stack.Screen
               name="Compose"
-              getComponent={() => require('./src/screens/ComposeScreen').default}
+              getComponent={() => require('./src/screens/ComposeRoute').default}
               // A tablet shows the composer as a panel over the screen it came
               // from, so that screen stays drawn behind the dimmed backdrop.
               options={isSplit

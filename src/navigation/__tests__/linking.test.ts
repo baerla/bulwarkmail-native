@@ -43,6 +43,9 @@ describe('parseDeepLink', () => {
       body: undefined,
     });
     expect(parseDeepLink('mailto:nope')).toBeNull();
+    expect(parseDeepLink('mailto:?subject=Title&body=https%3A%2F%2Fexample.org')).toMatchObject({
+      kind: 'compose', to: [], subject: 'Title', body: 'https://example.org',
+    });
   });
 
   it('reads the link MainActivity builds from a SENDTO mailto: intent and its extras', () => {
@@ -79,6 +82,15 @@ describe('parseDeepLink', () => {
       cc: [],
       subject: 'Hello World',
       body: '1+1',
+    });
+  });
+
+  it('keeps the Cc and Bcc recipients of an app compose link, with or without a To', () => {
+    expect(parseDeepLink('bulwarkmobile://compose?cc=a%40example.org&subject=Hi')).toEqual({
+      kind: 'compose', to: [], cc: [{ email: 'a@example.org' }], subject: 'Hi', body: undefined,
+    });
+    expect(parseDeepLink('bulwarkmobile://compose?to=a%40example.org&bcc=b%2Bx%40example.org')).toMatchObject({
+      to: [{ email: 'a@example.org' }], bcc: [{ email: 'b+x@example.org' }],
     });
   });
 

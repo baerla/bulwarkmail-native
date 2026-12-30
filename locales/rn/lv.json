@@ -213,6 +213,10 @@
       "created_on": "Izveidots {date}",
       "duplicate_failed": "Neizdevās dublēt",
       "duplicate_no_book": "Bez adrešu grāmatas nevar dublēt.",
+      "gender_animate": "Dzīvs",
+      "gender_common": "Kopdzimte",
+      "gender_inanimate": "Nedzīvs",
+      "gender_neuter": "Nekatrā dzimte",
       "no_address_book": "Nav adrešu grāmatas",
       "not_found": "Kontakts nav atrasts",
       "open_dialer_failed": "Nevar atvērt zvanītāju",
@@ -383,6 +387,7 @@
     "save_draft": "Saglabāt melnrakstu",
     "save_failed_no_drafts": "Nav mapes Melnraksti, kurā saglabāt šo melnrakstu.",
     "save_failed_no_identity": "Neizdevās ielādēt jūsu sūtītāja identitātes, tāpēc šo melnrakstu nevar saglabāt. Pārbaudiet savienojumu vai pirms aizvēršanas nokopējiet tekstu.",
+    "save_without_failed_files": "Melnraksts tiek saglabāts bez failiem, kurus neizdevās augšupielādēt.",
     "schedule_custom": "Izvēlēties datumu un laiku…",
     "schedule_in_1h": "Pēc 1 stundas",
     "schedule_in_3h": "Pēc 3 stundām",
@@ -425,6 +430,11 @@
     "secure_missing_keys": "Nav atslēgas: {recipients}. Importējiet to sadaļā Iestatījumi → Šifrēšana.",
     "secure_no_key": "Šajā ierīcē nav atslēgas adresei {email}. Importējiet to sadaļā Iestatījumi → Šifrēšana.",
     "secure_offline": "Parakstītas vai šifrētas vēstules nevar gaidīt mapē Izsūtne. Nosūtiet vēstuli, kad būsiet tiešsaistē.",
+    "bcc_not_sent": "Nav nosūtīts šiem slepenās kopijas saņēmējiem: {recipients}",
+    "bcc_unconfirmed": "Nav apstiprināts šiem slepenās kopijas saņēmējiem, kuriem ziņojums, iespējams, jau ir: {recipients}",
+    "bcc_not_cancelled": "Šie slepenās kopijas saņēmēji ziņojumu tik un tā saņems: {recipients}",
+    "draft_encrypted_note": "Šifrēts melnraksts. Atveriet to Bulwark ar atbloķētu atslēgu.",
+    "readable_draft_left": "Šī melnraksta iepriekšējā versija joprojām ir Melnrakstos, nešifrēta. Izdzēsiet to tur.",
     "secure_unlock_reason": "Jūsu atslēga paraksta šo vēstuli.",
     "send_unconfirmed_body": "Serveris neapstiprināja nosūtīšanu. Pirms sūtāt vēlreiz, pārbaudiet mapi Nosūtītie. Jūsu melnraksts ir saglabāts.",
     "send_unconfirmed_title": "Nosūtīšana nav apstiprināta",
@@ -1067,7 +1077,8 @@
         "description_synced_mobile": "Šī saraksta sūtītājiem ārējais saturs vienmēr tiek ielādēts. Sinhronizēti ar adrešu grāmatu: {count}.",
         "sync_add_failed": "Neizdevās sinhronizēt ar adrešu grāmatu",
         "sync_remove_failed": "Neizdevās noņemt no adrešu grāmatas",
-        "synced_badge": "Sinhronizēts ar adrešu grāmatu"
+        "synced_badge": "Sinhronizēts ar adrešu grāmatu",
+        "undo_other_account": "Šis sūtītājs bija cita konta adrešu grāmatā. Lai to atkal pievienotu, pārslēdzieties atpakaļ uz to kontu."
       },
       "disable_threading": {
         "description": "Rādīt vēstules kā atsevišķus ziņojumus, nevis sērijveidā",
@@ -1279,6 +1290,7 @@
       "nothing_cached": "Kešatmiņā vēl nekā nav",
       "queued_changes": "{count, plural, zero {# izmaiņas gaida} one {# izmaiņa gaida} other {# izmaiņas gaida}} sinhronizāciju",
       "scanning": "Skenē jaunāko pastu…",
+      "show_banner": "Rādīt bezsaistes sinhronizācijas joslu",
       "sync_now": "Sinhronizēt tagad",
       "syncing": "Sinhronizē…",
       "title": "Bezsaistes pasts",
@@ -1372,6 +1384,7 @@
         "disable_hint": "Ievadiet paroli, lai izslēgtu divfaktoru autentifikāciju.",
         "enable_error": "Neizdevās iespējot divfaktoru autentifikāciju.",
         "enabled_message": "Nākamajā pierakstīšanās reizē jums tiks prasīts kods.",
+        "enabled_sign_in_again": "Pierakstieties vēlreiz ar paroli un kodu no autentifikācijas lietotnes.",
         "enabled_title": "Divfaktoru autentifikācija iespējota",
         "enrol_hint": "Pievienojiet šo noslēpumu autentifikācijas lietotnei, pēc tam ievadiet 6 ciparu kodu, lai apstiprinātu.",
         "inactive": "Neaktīva",
@@ -1700,15 +1713,24 @@
       "invalid_reason": "Nederīgs paraksts ({kind}): {reason}",
       "locked": "Šifrēts ({kind}). Atbloķējiet savu atslēgu, lai to izlasītu.",
       "no_key": "Šifrēts ({kind}) ar atslēgu, kuras šajā ierīcē nav.",
+      "not_downloaded": "Ziņojumu neizdevās lejupielādēt, tāpēc tā šifrēšana un paraksts nav pārbaudīti.",
       "self_signed": "Sertifikāts ir pašparakstīts, to nav izdevusi zināma sertificēšanas iestāde.",
       "signed": "Derīgs paraksts ({kind})",
       "signed_by": "Derīgs paraksts ({kind}), parakstītājs: {signer}",
       "signer_mismatch": "Parakstītājs nav laukā No norādītais sūtītājs.",
+      "too_large": "Ziņojums ir lielāks par {size}, tāpēc lietotne to neatšifrē un nepārbauda tā parakstu.",
       "unknown_key": "Parakstīts ({kind}) ar atslēgu, kuru neesat importējis.",
       "unsupported": "Šifrēts ar {algorithm}, ko lietotne nevar atšifrēt.",
       "key_offered": "Ziņojumā ir publiskā atslēga adresei {email}. Pirkstu nospiedums: {fingerprint}",
       "save_key": "Saglabāt atslēgu adresei {email}",
-      "save_key_failed": "Atslēgu neizdevās saglabāt"
+      "save_key_failed": "Atslēgu neizdevās saglabāt",
+      "signer_unverified": "Paraksts atbilst, parakstītājs nav pārbaudīts",
+      "trust_title": "Uzticēties šim sertifikātam?",
+      "trust_message": "Ar šo sertifikātu parakstīti ziņojumi tiks rādīti kā pārbaudīti, ja tie nāk no {emails}. Lietotne ar to arī šifrē ziņojumus uz šīm adresēm. Vispirms salīdziniet nospiedumu ar sūtītāju.\n\nSHA-256: {fingerprint}",
+      "trust": "Uzticēties",
+      "signer_unnamed": "Parakstītāja atslēgā vai sertifikātā nav e-pasta adreses, tāpēc to nevar saistīt ar laukā “No” norādīto sūtītāju.",
+      "partly_signed": "Parakstīta ir tikai daļa šī ziņojuma; paraksts neattiecas uz visu ziņojumu",
+      "cert_expired": "Sertifikāta derīguma termiņš beidzās pēc ziņojuma saņemšanas."
     },
     "check_description": "Šajā ierīcē palaiž visus algoritmus, ko izmanto PGP un S/MIME.",
     "check_run": "Palaist pārbaudi",
@@ -1764,7 +1786,9 @@
     "wrong_passphrase": "Parole nav pareiza."
   },
   "notifications": {
-    "vacation_filters_off": "Prombūtnes iestatījumi saglabāti, taču jūsu filtri ir izslēgti. Saglabājiet vēlreiz, lai tos atkal ieslēgtu."
+    "none_in_spam": "Nav mainīts: neviens no šiem ziņojumiem nav mapē Mēstules.",
+    "vacation_filters_off": "Prombūtnes iestatījumi saglabāti, taču jūsu filtri ir izslēgti. Saglabājiet vēlreiz, lai tos atkal ieslēgtu.",
+    "view_moved": "Nav mainīts: pa to laiku tika atvērta cita mape."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "Serveris vairs nepieņem saglabāto pierakstīšanos kontam {account}. Tā pasts šajā ierīcē paliek paslēpts, līdz pierakstīsieties vēlreiz."

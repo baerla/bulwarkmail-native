@@ -211,6 +211,10 @@
       "created_on": "Tạo lúc {date}",
       "duplicate_failed": "Không thể nhân bản",
       "duplicate_no_book": "Không thể nhân bản khi không có sổ địa chỉ.",
+      "gender_animate": "Hữu sinh",
+      "gender_common": "Giống chung",
+      "gender_inanimate": "Vô sinh",
+      "gender_neuter": "Giống trung",
       "no_address_book": "Không có sổ địa chỉ",
       "not_found": "Không tìm thấy liên hệ",
       "open_dialer_failed": "Không thể mở trình quay số",
@@ -374,6 +378,7 @@
     "save_draft": "Lưu bản nháp",
     "save_failed_no_drafts": "Không có thư mục Bản nháp để lưu bản nháp này.",
     "save_failed_no_identity": "Không tải được danh tính gửi thư của bạn nên không thể lưu bản nháp này. Hãy kiểm tra kết nối, hoặc sao chép văn bản trước khi đóng.",
+    "save_without_failed_files": "Bản nháp được lưu mà không có các tệp không tải lên được.",
     "schedule_custom": "Chọn ngày và giờ…",
     "schedule_in_1h": "Sau 1 giờ",
     "schedule_in_3h": "Sau 3 giờ",
@@ -391,6 +396,11 @@
     "secure_missing_keys": "Không có khóa cho {recipients}. Hãy nhập khóa trong Cài đặt → Mã hóa.",
     "secure_no_key": "Không có khóa cho {email} trên thiết bị này. Hãy nhập khóa trong Cài đặt → Mã hóa.",
     "secure_offline": "Thư đã ký hoặc mã hóa không thể chờ trong Hộp thư đi. Hãy gửi khi bạn trực tuyến.",
+    "bcc_not_sent": "Chưa gửi đến những người nhận Bcc này: {recipients}",
+    "bcc_unconfirmed": "Chưa xác nhận với những người nhận Bcc này, có thể họ đã nhận được thư: {recipients}",
+    "bcc_not_cancelled": "Những người nhận Bcc này vẫn nhận được thư: {recipients}",
+    "draft_encrypted_note": "Thư nháp được mã hóa. Hãy mở trong Bulwark khi khóa của bạn đã được mở.",
+    "readable_draft_left": "Một phiên bản trước của thư nháp này vẫn còn trong Thư nháp, chưa được mã hóa. Hãy xóa ở đó.",
     "secure_unlock_reason": "Khóa của bạn ký thư này.",
     "send_now": "Gửi ngay",
     "send_timeout_body": "Thư có thể đã được gửi đi. Hãy kiểm tra thư mục Đã gửi trước khi gửi lại.",
@@ -549,6 +559,7 @@
   "encryption": {
     "armored_key": "Khóa dạng văn bản (armored)",
     "banner": {
+      "cert_expired": "Chứng chỉ đã hết hạn sau khi thư được nhận.",
       "checking": "Đang kiểm tra mã hóa và chữ ký…",
       "decrypted": "Đã giải mã ({kind})",
       "failed": "Không thể giải mã: {reason}",
@@ -557,12 +568,20 @@
       "key_offered": "Thư có chứa khóa công khai cho {email}. Dấu vân tay: {fingerprint}",
       "locked": "Đã mã hóa ({kind}). Hãy mở khóa của bạn để đọc.",
       "no_key": "Đã mã hóa ({kind}) bằng một khóa không có trên thiết bị này.",
+      "not_downloaded": "Không thể tải thư xuống nên chưa kiểm tra mã hóa và chữ ký của thư.",
+      "partly_signed": "Chỉ một phần của thư này được ký; chữ ký không bao gồm toàn bộ thư",
       "save_key": "Lưu khóa cho {email}",
       "save_key_failed": "Không thể lưu khóa",
       "self_signed": "Chứng chỉ tự ký, không do tổ chức cấp chứng chỉ đã biết phát hành.",
       "signed": "Chữ ký hợp lệ ({kind})",
       "signed_by": "Chữ ký hợp lệ ({kind}) của {signer}",
       "signer_mismatch": "Người ký không phải là người gửi hiển thị ở mục Từ.",
+      "signer_unnamed": "Khóa hoặc chứng chỉ của người ký không có địa chỉ email nên không thể đối chiếu với người gửi hiển thị ở mục “Từ”.",
+      "signer_unverified": "Chữ ký khớp, người ký chưa được xác minh",
+      "too_large": "Thư lớn hơn {size} nên ứng dụng không giải mã và không kiểm tra chữ ký của thư.",
+      "trust": "Tin cậy",
+      "trust_message": "Thư được ký bằng chứng chỉ này sẽ hiển thị là đã xác minh khi đến từ {emails}. Ứng dụng cũng dùng chứng chỉ này để mã hóa thư gửi đến các địa chỉ này. Hãy so sánh dấu vân tay với người gửi trước.\n\nSHA-256: {fingerprint}",
+      "trust_title": "Tin cậy chứng chỉ này?",
       "unknown_key": "Đã ký ({kind}) bằng một khóa bạn chưa nhập.",
       "unsupported": "Được mã hóa bằng {algorithm}, ứng dụng không thể giải mã."
     },
@@ -824,7 +843,9 @@
     }
   },
   "notifications": {
-    "vacation_filters_off": "Đã lưu cài đặt vắng mặt, nhưng bộ lọc của bạn đang tắt. Hãy lưu lại để bật lại bộ lọc."
+    "none_in_spam": "Không thay đổi: không có thư nào trong số này nằm trong Thư rác.",
+    "vacation_filters_off": "Đã lưu cài đặt vắng mặt, nhưng bộ lọc của bạn đang tắt. Hãy lưu lại để bật lại bộ lọc.",
+    "view_moved": "Không thay đổi: trong lúc đó một thư mục khác đã được mở."
   },
   "offline": {
     "banner": "Bạn đang ngoại tuyến",
@@ -1211,7 +1232,8 @@
         "description_synced_mobile": "Nội dung bên ngoài luôn được tải cho người gửi trong danh sách này. {count} được đồng bộ qua sổ địa chỉ của bạn.",
         "sync_add_failed": "Không thể đồng bộ vào sổ địa chỉ",
         "sync_remove_failed": "Không thể gỡ khỏi sổ địa chỉ",
-        "synced_badge": "Đồng bộ qua sổ địa chỉ"
+        "synced_badge": "Đồng bộ qua sổ địa chỉ",
+        "undo_other_account": "Người gửi này nằm trong sổ địa chỉ của một tài khoản khác. Hãy chuyển lại tài khoản đó để thêm lại."
       }
     },
     "experimental": {
@@ -1424,6 +1446,7 @@
       "nothing_cached": "Chưa lưu đệm gì",
       "queued_changes": "{count, plural, other {# thay đổi}} đang chờ đồng bộ",
       "scanning": "Đang quét thư gần đây…",
+      "show_banner": "Hiện biểu ngữ đồng bộ ngoại tuyến",
       "sync_now": "Đồng bộ ngay",
       "synced": "Đã đồng bộ {when}",
       "syncing": "Đang đồng bộ…",
@@ -1529,6 +1552,7 @@
         "disable_hint_code": "Nhập mật khẩu và một mã từ ứng dụng xác thực để tắt xác thực hai yếu tố.",
         "enable_error": "Không thể bật xác thực hai yếu tố.",
         "enabled_message": "Bạn sẽ được hỏi mã ở lần đăng nhập tiếp theo.",
+        "enabled_sign_in_again": "Hãy đăng nhập lại bằng mật khẩu và một mã từ ứng dụng xác thực.",
         "enabled_title": "Đã bật xác thực hai yếu tố",
         "enrol_hint": "Thêm mã bí mật này vào ứng dụng xác thực, rồi nhập mã 6 chữ số để xác nhận.",
         "inactive": "Đang tắt",

@@ -213,6 +213,10 @@
       "created_on": "Creado el {date}",
       "duplicate_failed": "No se pudo duplicar",
       "duplicate_no_book": "No se puede duplicar sin una libreta de direcciones.",
+      "gender_animate": "Animado",
+      "gender_common": "Común",
+      "gender_inanimate": "Inanimado",
+      "gender_neuter": "Neutro",
       "no_address_book": "No hay libreta de direcciones",
       "not_found": "Contacto no encontrado",
       "open_dialer_failed": "No se puede abrir el marcador",
@@ -390,6 +394,7 @@
     "save_draft": "Guardar borrador",
     "save_failed_no_drafts": "No hay ninguna carpeta Borradores donde guardar este borrador.",
     "save_failed_no_identity": "No se pudieron cargar tus identidades de remitente, así que este borrador no se puede guardar. Comprueba tu conexión o copia tu texto antes de cerrar.",
+    "save_without_failed_files": "El borrador se guarda sin los archivos que no se pudieron subir.",
     "schedule_custom": "Elegir fecha y hora…",
     "schedule_in_1h": "En 1 hora",
     "schedule_in_3h": "En 3 horas",
@@ -432,6 +437,11 @@
     "secure_missing_keys": "No hay clave para {recipients}. Importa una en Configuración → Cifrado.",
     "secure_no_key": "No hay ninguna clave para {email} en este dispositivo. Importa una en Configuración → Cifrado.",
     "secure_offline": "Los mensajes firmados o cifrados no pueden esperar en la Bandeja de salida. Envíalo cuando tengas conexión.",
+    "bcc_not_sent": "No enviado a estos destinatarios en CCO: {recipients}",
+    "bcc_unconfirmed": "Sin confirmar para estos destinatarios en CCO, que quizá ya tengan el mensaje: {recipients}",
+    "bcc_not_cancelled": "Estos destinatarios en CCO reciben el mensaje de todos modos: {recipients}",
+    "draft_encrypted_note": "Borrador cifrado. Ábrelo en Bulwark con tu clave desbloqueada.",
+    "readable_draft_left": "Una versión anterior de este borrador sigue en Borradores, sin cifrar. Elimínala allí.",
     "secure_unlock_reason": "Tu clave firma este mensaje.",
     "send_unconfirmed_body": "El servidor no confirmó el envío. Revisa tu carpeta Enviados antes de volver a enviarlo. Tu borrador se ha conservado.",
     "send_unconfirmed_title": "Envío no confirmado",
@@ -1074,7 +1084,8 @@
         "description_synced_mobile": "El contenido externo siempre se carga para los remitentes de esta lista. {count, plural, one {# sincronizado} other {# sincronizados}} mediante tu libreta de direcciones.",
         "sync_add_failed": "No se pudo sincronizar con la libreta de direcciones",
         "sync_remove_failed": "No se pudo quitar de la libreta de direcciones",
-        "synced_badge": "Sincronizado mediante la libreta de direcciones"
+        "synced_badge": "Sincronizado mediante la libreta de direcciones",
+        "undo_other_account": "Este remitente estaba en la libreta de direcciones de otra cuenta. Vuelve a esa cuenta para añadirlo de nuevo."
       },
       "disable_threading": {
         "description": "Mostrar correos como mensajes individuales en lugar de agruparlos por conversación",
@@ -1286,6 +1297,7 @@
       "nothing_cached": "Aún no hay nada en caché",
       "queued_changes": "{count, plural, one {# cambio pendiente} other {# cambios pendientes}} de sincronizar",
       "scanning": "Analizando el correo reciente…",
+      "show_banner": "Mostrar el aviso de sincronización sin conexión",
       "sync_now": "Sincronizar ahora",
       "syncing": "Sincronizando…",
       "title": "Correo sin conexión",
@@ -1379,6 +1391,7 @@
         "disable_hint": "Introduce tu contraseña para desactivar la autenticación de dos factores.",
         "enable_error": "No se pudo activar la autenticación de dos factores.",
         "enabled_message": "Se te pedirá un código la próxima vez que inicies sesión.",
+        "enabled_sign_in_again": "Vuelve a iniciar sesión con tu contraseña y un código de tu aplicación de autenticación.",
         "enabled_title": "Autenticación de dos factores activada",
         "enrol_hint": "Añade este secreto a tu aplicación de autenticación y luego introduce el código de 6 dígitos para confirmar.",
         "inactive": "Inactiva",
@@ -1707,15 +1720,24 @@
       "invalid_reason": "Firma no válida ({kind}): {reason}",
       "locked": "Cifrado ({kind}). Desbloquea tu clave para leerlo.",
       "no_key": "Cifrado ({kind}) para una clave que no está en este dispositivo.",
+      "not_downloaded": "No se pudo descargar el mensaje, por lo que no se comprobaron su cifrado ni su firma.",
       "self_signed": "El certificado es autofirmado; no lo emitió una autoridad conocida.",
       "signed": "Firma válida ({kind})",
       "signed_by": "Firma válida ({kind}) de {signer}",
       "signer_mismatch": "El firmante no es el remitente que aparece en De.",
+      "too_large": "El mensaje supera los {size}, por lo que la app no lo descifra ni comprueba su firma.",
       "unknown_key": "Firmado ({kind}) con una clave que no has importado.",
       "unsupported": "Cifrado con {algorithm}, que la app no puede descifrar.",
       "key_offered": "El mensaje contiene una clave pública para {email}. Huella: {fingerprint}",
       "save_key": "Guardar la clave para {email}",
-      "save_key_failed": "No se pudo guardar la clave"
+      "save_key_failed": "No se pudo guardar la clave",
+      "signer_unverified": "La firma coincide, firmante no verificado",
+      "trust_title": "¿Confiar en este certificado?",
+      "trust_message": "Los mensajes firmados con este certificado se mostrarán como verificados cuando vengan de {emails}. La aplicación también lo usa para cifrar los mensajes a estas direcciones. Compara antes la huella digital con el remitente.\n\nSHA-256: {fingerprint}",
+      "trust": "Confiar",
+      "signer_unnamed": "La clave o el certificado del firmante no tiene dirección de correo electrónico, por lo que no se puede asociar al remitente que aparece en «De».",
+      "partly_signed": "Solo una parte de este mensaje está firmada; la firma no cubre todo el mensaje",
+      "cert_expired": "El certificado ha caducado después de la llegada del mensaje."
     },
     "check_description": "Ejecuta en este dispositivo todos los algoritmos que usan PGP y S/MIME.",
     "check_run": "Ejecutar comprobación",
@@ -1771,7 +1793,9 @@
     "wrong_passphrase": "Esa contraseña no es correcta."
   },
   "notifications": {
-    "vacation_filters_off": "Configuración de ausencia guardada, pero tus filtros están desactivados. Vuelve a guardar para activarlos de nuevo."
+    "none_in_spam": "Sin cambios: ninguno de estos mensajes está en Spam.",
+    "vacation_filters_off": "Configuración de ausencia guardada, pero tus filtros están desactivados. Vuelve a guardar para activarlos de nuevo.",
+    "view_moved": "Sin cambios: mientras tanto se abrió otra carpeta."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "El servidor ya no acepta el inicio de sesión guardado de {account}. Su correo sigue oculto en este dispositivo hasta que vuelvas a iniciar sesión."

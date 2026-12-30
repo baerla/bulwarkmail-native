@@ -32,7 +32,7 @@ import {
 import { CALENDAR_AUTHORITY, CONTACTS_AUTHORITY, type Authority } from '../device-sync/types';
 import * as Clipboard from 'expo-clipboard';
 import * as Notifications from 'expo-notifications';
-import { credentialsKey } from '../api/jmap-client';
+import { storedCredentialsKey } from '../api/jmap-client';
 import { apnsEnvironment, removeIosPushAccount, writeIosPushAccount } from './ios-push-shared';
 import { readArchiveEnabledFor } from './archive-gate';
 import { policySubjectFromSession, pushRuleEmails, pushWithoutContent, sanitizePolicy } from './org-policy';
@@ -200,9 +200,10 @@ const ACCOUNT_REGISTRY_KEY = 'account-registry';
  *    or never answered by its webmail): off.
  *  - A policy cache that can't be read or parsed: on, unless the login
  *    signed in to the mail server directly.
- *  - An answer that doesn't say what the rule is (the public subset for no
- *    token or a refused one, or anything else) keeps the rule a full policy
- *    turned on (CachedPolicy.pushWithoutContent).
+ *  - The public subset (no token, such as a password login, or a refused
+ *    one) says what the rule for everyone is, on webmails that tell.
+ *  - An answer that doesn't say what the rule is keeps the one known before
+ *    (CachedPolicy.pushWithoutContent).
  */
 export async function pushWithoutContentFor(
   accountId: string,
@@ -233,7 +234,7 @@ export async function pushWithoutContentFor(
   const cached = entry as { policy?: unknown; webmailUrl?: unknown; pushWithoutContent?: unknown };
   // Only a policy from the webmail the login signs in through (policy-store activate).
   if (typeof account?.webmailUrl === 'string' && cached.webmailUrl !== account.webmailUrl) return false;
-  if (cached.pushWithoutContent === true) return true;
+  if (cached.pushWithoutContent === true || cached.pushWithoutContent === 'everyone') return true;
   const policy = sanitizePolicy(cached.policy);
   if (!policy) return true;
   if (!sessionAccounts) return pushWithoutContent(policy, null);
@@ -247,10 +248,23 @@ export async function pushWithoutContentFor(
   return emails.some((email) => pushWithoutContent(policy, policySubjectFromSession(email, sessionAccounts)));
 }
 
+// Kept for this run of the app once push ends for an account: its
+// notifications still in the tray name it by this id (lib/mail-notifications).
+const formerPushJmapAccountIds = new Map<string, string>();
+
+/** The JMAP account id the account has, or last had, push for. */
+export async function knownPushJmapAccountId(accountId: string): Promise<string | undefined> {
+  return (await readPushJmapAccountIds())[accountId] ?? formerPushJmapAccountIds.get(accountId);
+}
+
 async function writePushJmapAccountId(accountId: string, jmapAccountId: string | null): Promise<void> {
   const map = await readPushJmapAccountIds();
-  if (jmapAccountId) map[accountId] = jmapAccountId;
-  else delete map[accountId];
+  if (jmapAccountId) {
+    map[accountId] = jmapAccountId;
+  } else {
+    if (map[accountId]) formerPushJmapAccountIds.set(accountId, map[accountId]);
+    delete map[accountId];
+  }
   if (Object.keys(map).length === 0) {
     await AsyncStorage.removeItem(PUSH_JMAP_ACCOUNT_IDS_KEY);
   } else {
@@ -861,6 +875,7 @@ function isRefusedPushUrl(err: unknown): boolean {
 // refusals a user can do something about read as plain text; anything else
 // keeps the error's own message.
 function subscriptionError(err: unknown, relayBaseUrl: string): PushSetupError {
+  if (err instanceof PushSetupError) return err;
   if (isRefusedPushUrl(err)) {
     return new PushSetupError(
       'jmap',
@@ -1226,6 +1241,9 @@ async function registerWithRelayApns(params: {
  * the entry says so and the extension fetches nothing; the policy store runs
  * this again when a new policy for the login is cached.
  *
+ * Without `apiUrl` the entry takes the live client's, while that client
+ * serves the account.
+ *
  * On Android the entry goes to the native lookup (BulwarkNativePushFetcher),
  * which fetches and shows sender and subject and can't read the policy. While
  * the rule is on, the account has no entry there: the lookup declines its
@@ -1234,7 +1252,7 @@ async function registerWithRelayApns(params: {
 export async function shareAccountWithExtension(
   accountId: string,
   jmapAccountId: string | null,
-  apiUrl: string | undefined = jmapClient.currentSession?.apiUrl,
+  apiUrl: string | undefined = servedAccountId() === accountId ? jmapClient.currentSession?.apiUrl : undefined,
   username: string | null | undefined = jmapClient.username,
   session: Pick<JMAPSession, 'accounts' | 'username'> | null | undefined = jmapClient.currentSession,
 ): Promise<void> {
@@ -1250,7 +1268,7 @@ export async function shareAccountWithExtension(
     if (!apiUrl) return;
     const withoutContent = await pushWithoutContentFor(accountId, session?.accounts, jmapAccountId, session?.username);
     await writeIosPushAccount(jmapAccountId, {
-      credentialsKey: credentialsKey(accountId),
+      credentialsKey: await storedCredentialsKey(accountId),
       apiUrl,
       ...(username ? { label: username } : {}),
       ...(withoutContent ? { withoutContent: true } : {}),
@@ -1278,7 +1296,7 @@ export async function shareAccountWithExtension(
     native.savePushAccount(
       jmapAccountId,
       JSON.stringify({
-        credentialsKey: credentialsKey(accountId),
+        credentialsKey: await storedCredentialsKey(accountId),
         accountId,
         apiUrl,
         ...(username ? { label: username } : {}),
@@ -1658,7 +1676,12 @@ async function setupPushNotificationsInner(
   // subscription", it would drop the key of a working registration.
   logPhase('jmap');
   // From here on the server is asked through the client (see servedAccountId).
-  if (servedAccountId() !== accountId) throw accountChangedError();
+  // An account switch doesn't wait for the setup, and subscription ids repeat
+  // across accounts, so this goes before every write.
+  const assertServed = () => {
+    if (servedAccountId() !== accountId) throw accountChangedError();
+  };
+  assertServed();
   let existingSubs: PushSubscription[];
   try {
     existingSubs = await listPushSubscriptions();
@@ -1685,6 +1708,7 @@ async function setupPushNotificationsInner(
   const subKey = subscriptionIdKey(accountId);
   const storedServerId = await AsyncStorage.getItem(subKey);
   const types = await pushTypesFor(accountId, jmapClient.currentSession);
+  assertServed();
   let jmapAccountId: string | null = null;
   try {
     jmapAccountId = jmapClient.accountId;
@@ -1709,7 +1733,7 @@ async function setupPushNotificationsInner(
       if (!params.forceRecreate && !emptyTypesUntried) {
         let refreshed: Awaited<ReturnType<typeof refreshSubscriptionExpires>>;
         try {
-          refreshed = await refreshSubscriptionExpires(match, emailPush, types);
+          refreshed = await refreshSubscriptionExpires(match, emailPush, types, assertServed);
         } catch (err) {
           // Nothing the server said about the subscription (a failed request,
           // rate limiting, a refused method call): it keeps delivering, and
@@ -1725,7 +1749,7 @@ async function setupPushNotificationsInner(
           await rememberRefusedEmailPushAccounts(accountId, refusedBefore, emailPush, refreshed.emailPush);
           await addPushAccountId(accountId);
           await writePushJmapAccountId(accountId, jmapAccountId);
-          await shareAccountWithExtension(accountId, jmapAccountId);
+          if (servedAccountId() === accountId) await shareAccountWithExtension(accountId, jmapAccountId);
           await AsyncStorage.removeItem(optedOutKey(accountId));
           logPhase('done', 'reused existing subscription');
           return { subscriptionId: storedServerId, verified: true };
@@ -1763,10 +1787,12 @@ async function setupPushNotificationsInner(
   for (const s of existingSubs) {
     if (s.id === match?.id) continue;
     if (s.deviceClientId === deviceClientId) {
+      assertServed();
       await destroyPushSubscription(s.id).catch(() => undefined);
       continue;
     }
     if (await relayReportsDead(relayBaseUrl, s.deviceClientId)) {
+      assertServed();
       await destroyPushSubscription(s.id).catch(() => undefined);
     }
   }
@@ -1780,15 +1806,16 @@ async function setupPushNotificationsInner(
     emailPush !== null && filter === emailPush && refusedBefore.length === 0;
   if (emailPush !== null) await AsyncStorage.setItem(emptyTypesTriedKey(accountId), '1');
   const create = () => writeWithPushTypes(types, (wanted) =>
-    writeWithEmailPush(emailPush, (filter) =>
-      createPushSubscription({
+    writeWithEmailPush(emailPush, async (filter) => {
+      assertServed();
+      return createPushSubscription({
         deviceClientId,
         url: buildRelayUrl(relayBaseUrl, `/api/push/jmap/${encodeURIComponent(deviceClientId)}`),
         types: coversEveryAccount(filter) ? [] : [...wanted],
         expires: expiresFromNow(SUBSCRIPTION_EXPIRES_DAYS),
         ...(filter ? { emailPush: filter } : {}),
-      }),
-    ),
+      });
+    }),
   );
   try {
     let created: Awaited<ReturnType<typeof create>>;
@@ -1805,6 +1832,7 @@ async function setupPushNotificationsInner(
       const relayChanged = previousRelayBaseUrl !== relayBaseUrl;
       if (!params.forceRecreate || !replacedServerId || relayChanged || !isJMAPSetError(err) || err.type !== 'overQuota') throw err;
       logPhase('jmap', 'subscription limit reached, replacing the old record first');
+      assertServed();
       await destroyPushSubscription(replacedServerId);
       await AsyncStorage.removeItem(subKey);
       replacedServerId = null;
@@ -1820,8 +1848,16 @@ async function setupPushNotificationsInner(
 
   logPhase('verify');
   const verificationCode = await pollVerificationCode(relayBaseUrl, deviceClientId);
+  // The code can take over a minute. Should the app serve another account by
+  // now, the setup is finished through a client of the account's own.
+  const accountClient = async () => {
+    const client = await clientServing(accountId);
+    if (!client) throw accountChangedError();
+    return client;
+  };
+  const verifier = await accountClient();
   try {
-    await verifyPushSubscription(serverAssignedId, verificationCode);
+    await verifyPushSubscription(serverAssignedId, verificationCode, verifier);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new PushSetupError(
@@ -1830,16 +1866,20 @@ async function setupPushNotificationsInner(
     );
   }
   rollback.relayMove = undefined;
-  if (createdWithEmptyTypes) await settleCreatedTypes(serverAssignedId, types);
+  if (createdWithEmptyTypes) await settleCreatedTypes(serverAssignedId, types, accountClient);
 
   await AsyncStorage.setItem(subKey, serverAssignedId);
   if (serverExpires) await AsyncStorage.setItem(subscriptionExpiresKey(accountId), serverExpires);
   if (replacedServerId) {
-    await destroyPushSubscription(replacedServerId).catch(() => undefined);
+    const replaced = replacedServerId;
+    await accountClient().then((client) => destroyPushSubscription(replaced, client)).catch(() => undefined);
   }
   await addPushAccountId(accountId);
   await writePushJmapAccountId(accountId, jmapAccountId);
-  await shareAccountWithExtension(accountId, jmapAccountId);
+  const sharer = await accountClient().catch(() => null);
+  if (sharer) {
+    await shareAccountWithExtension(accountId, jmapAccountId, sharer.currentSession?.apiUrl, sharer.username, sharer.currentSession);
+  }
   await AsyncStorage.removeItem(optedOutKey(accountId));
   logPhase('done', 'subscription verified');
 
@@ -1874,6 +1914,8 @@ async function refreshSubscriptionExpires(
   // null when the server has no emailPush support - leave the property alone.
   desiredEmailPush: Record<string, EmailPushConfig> | null,
   types: readonly string[],
+  // Throws once the client serves another account.
+  assertServed: () => void,
 ): Promise<false | { emailPush: Record<string, EmailPushConfig> | null; updated: boolean }> {
   const typesFor = (wanted: readonly string[]) => subscriptionTypes(sub.types, wanted, desiredEmailPush !== null);
   const typesNeedUpdate = !sameTypes(sub.types, typesFor(types));
@@ -1895,7 +1937,10 @@ async function refreshSubscriptionExpires(
       if (!sameTypes(sub.types, typesFor(wanted))) patch.types = typesFor(wanted);
       const { emailPush } = await writeWithEmailPush(
         emailPushNeedsUpdate ? desiredEmailPush : null,
-        (filter) => updatePushSubscription(sub.id, filter ? { ...patch, emailPush: filter } : patch),
+        async (filter) => {
+          assertServed();
+          await updatePushSubscription(sub.id, filter ? { ...patch, emailPush: filter } : patch);
+        },
       );
       return { emailPush, updated: true };
     });
@@ -1912,13 +1957,19 @@ async function refreshSubscriptionExpires(
  * empty, and device sync's types are added. Should that fail, the next
  * refresh does it.
  */
-async function settleCreatedTypes(subscriptionId: string, types: readonly string[]): Promise<void> {
+async function settleCreatedTypes(
+  subscriptionId: string,
+  types: readonly string[],
+  accountClient: () => Promise<JMAPClient>,
+): Promise<void> {
   try {
-    const stored = (await listPushSubscriptions()).find((s) => s.id === subscriptionId);
+    const stored = (await listPushSubscriptions(await accountClient())).find((s) => s.id === subscriptionId);
     if (!stored || !Array.isArray(stored.types)) return;
     await writeWithPushTypes(types, async (wanted) => {
       const settled = subscriptionTypes(stored.types, wanted, true);
-      if (!sameTypes(stored.types, settled)) await updatePushSubscription(subscriptionId, { types: settled });
+      if (!sameTypes(stored.types, settled)) {
+        await updatePushSubscription(subscriptionId, { types: settled }, await accountClient());
+      }
     });
   } catch {
     // Left for the next refresh.
@@ -1981,7 +2032,7 @@ async function clearAccountPushKeys(accountId: string): Promise<void> {
  * being handled at that moment cannot write the old ids back after them.
  * Without that module (iOS) nothing posts through it, and they go here.
  */
-async function forgetNotifiedIds(accountId: string): Promise<void> {
+export async function forgetNotifiedIds(accountId: string): Promise<void> {
   const native = (NativeModules as Record<string, unknown>).BulwarkFcm as {
     forgetNotifiedIds?: (id: string) => Promise<void>;
   } | undefined;
@@ -2417,29 +2468,62 @@ export async function readPushAccountStates(accountIds: string[]): Promise<Recor
   return out;
 }
 
+// How long signing out of all accounts waits for their mail servers.
+const TEARDOWN_ALL_WAIT_MS = 5_000;
+
+/**
+ * Destroy the subscriptions the accounts' servers hold for this device, each
+ * account's through a client that serves it. By the device client id, since
+ * the ids repeat across accounts. Best effort: after TEARDOWN_ALL_WAIT_MS
+ * nothing more is asked, and what is left expires on the server (Stalwart
+ * keeps a subscription for at most seven days without a refresh).
+ */
+async function destroyDeviceSubscriptions(accountIds: string[]): Promise<void> {
+  let waiting = true;
+  const ownClients: JMAPClient[] = [];
+  const destroyFor = async (accountId: string) => {
+    const storedSubId = await AsyncStorage.getItem(subscriptionIdKey(accountId));
+    const storedDcid = await AsyncStorage.getItem(deviceClientIdKey(accountId));
+    if (!storedSubId && !storedDcid) return;
+    let client = jmapClient;
+    if (servedAccountId() !== accountId) {
+      client = new JMAPClient();
+      ownClients.push(client);
+      if (!(await client.loadAccount(accountId))) return;
+    }
+    for (const s of await listPushSubscriptions(client)) {
+      if (s.deviceClientId ? s.deviceClientId !== storedDcid : s.id !== storedSubId) continue;
+      if (!waiting || (client === jmapClient && servedAccountId() !== accountId)) return;
+      await destroyPushSubscription(s.id, client).catch(() => undefined);
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(accountIds.map((accountId) => destroyFor(accountId).catch(() => undefined))),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, TEARDOWN_ALL_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  waiting = false;
+  // A token refresh still under way keeps nothing once its client is empty.
+  for (const client of ownClients) client.reset();
+}
+
 /**
  * Tear down push for ALL accounts on this device. Used by the logout-all
- * flow; best-effort because we typically aren't authenticated to every
- * account's JMAP server at the moment we need to call destroy on it. The
- * FCM token is always deleted so no push gets through regardless.
+ * flow; best-effort, as a server may not answer. The FCM token is always
+ * deleted so no push gets through regardless.
  */
 export async function teardownPushNotifications(): Promise<void> {
   await migrateLegacyPushKeys();
 
   const accountIds = await readPushAccountIds();
   const relayBaseUrl = await getStoredRelayBaseUrl();
+  await destroyDeviceSubscriptions(accountIds);
 
   for (const accountId of accountIds) {
-    const storedSubId = await AsyncStorage.getItem(subscriptionIdKey(accountId));
     const storedDcid = await AsyncStorage.getItem(deviceClientIdKey(accountId));
-
-    if (storedSubId) {
-      // Will only succeed if the jmapClient happens to be authenticated to
-      // this account right now. We don't switch the client to attempt each
-      // one; the subscription expires server-side instead (Stalwart keeps
-      // one for at most seven days without a refresh).
-      await destroyPushSubscription(storedSubId).catch(() => undefined);
-    }
     if (relayBaseUrl && storedDcid) {
       await deregisterFromRelay(relayBaseUrl, storedDcid);
     }

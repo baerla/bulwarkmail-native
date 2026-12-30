@@ -23,11 +23,15 @@ import {
 import { describeLoginError, type LoginErrorCopy } from '../lib/login-errors';
 import { describeHandoffRedeemError } from './login/handoff-errors';
 import {
-  clearClientCertAlias,
-  getClientCertAlias,
+  clearClientCert,
+  clientCertAliasFor,
+  clientCertLabel,
+  getClientCert,
   isClientCertSupported,
-  pickClientCertAlias,
+  pickClientCert,
+  type ClientCert,
 } from '../lib/client-cert';
+import { mayReplaceClientCert } from '../lib/replace-client-cert';
 import LoginShell from './login/LoginShell';
 import ChooseStep from './login/ChooseStep';
 import EmailStep from './login/EmailStep';
@@ -75,6 +79,11 @@ function signInLinkConfirmation(
   };
 }
 
+/** What a second factor is asked for: an address at a server. */
+function totpAccount(server: string, address: string): string {
+  return `${address.trim()} ${server}`;
+}
+
 /**
  * Sign-in, one question per screen, cheapest question first.
  *
@@ -120,9 +129,15 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
   const [serverDiscovered, setServerDiscovered] = React.useState(false);
   const [password, setPassword] = React.useState('');
   // Second factor. Shown only after the server asked for it (402), so the
-  // common no-2FA sign-in stays a two-field form.
+  // common no-2FA sign-in stays a two-field form, and only for the account it
+  // was asked for: another address or server may not have one.
   const [totp, setTotp] = React.useState('');
-  const [totpRequired, setTotpRequired] = React.useState(false);
+  const [totpAskedFor, setTotpAskedFor] = React.useState<string | null>(null);
+  const totpRequired = totpAskedFor === totpAccount(serverUrl, email);
+  const askForTotp = React.useCallback((server: string, address: string) => {
+    setTotp('');
+    setTotpAskedFor(totpAccount(server, address));
+  }, []);
   // Access-token (Bearer) sign-in in place of username and password, for
   // providers that hand out API tokens (Fastmail accepts nothing else).
   const [tokenMode, setTokenMode] = React.useState(start.tokenMode);
@@ -175,17 +190,18 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
   // returning user taps instead of retyping. Never contains passwords.
   const [recentEmails, setRecentEmails] = React.useState<string[]>([]);
 
-  // TLS client certificate (#3). Every request from discovery on presents
-  // the picked certificate (lib/client-cert secureFetch), so a server behind
-  // a proxy that demands one has to get it before the first sign-in - the
-  // settings screen that also offers it is only reachable afterwards. The
-  // choice is device-wide, as in the settings.
+  // TLS client certificate (#3). Every request to the server it was picked
+  // for presents it from discovery on (lib/client-cert secureFetch), so a
+  // server behind a proxy that demands one has to get it before the first
+  // sign-in - the settings screen that also offers it is only reachable
+  // afterwards. The device keeps one, as in the settings.
   const certSupported = isClientCertSupported();
-  const [certAlias, setCertAlias] = React.useState<string | null>(null);
+  const [cert, setCert] = React.useState<ClientCert | null>(null);
+  const certLabel = cert && clientCertAliasFor(cert, normalizeServerUrl(serverInput)) ? clientCertLabel(cert) : null;
   const [certBusy, setCertBusy] = React.useState(false);
   React.useEffect(() => {
     if (!certSupported) return;
-    void getClientCertAlias().then(setCertAlias).catch(() => undefined);
+    void getClientCert().then(setCert).catch(() => undefined);
   }, [certSupported]);
   React.useEffect(() => {
     void AsyncStorage.getItem(RECENT_EMAILS_KEY).then((raw) => {
@@ -216,14 +232,18 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
 
   const pickCert = React.useCallback(async () => {
     if (certBusy) return;
+    // Only this server gets the certificate, so it has to be named first.
+    const server = normalizeServerUrl(serverInput);
+    if (!server) {
+      setNotice({ title: t('login.mobile.server_subtitle', 'Enter the address you use to reach your webmail.') });
+      return;
+    }
+    if (!(await mayReplaceClientCert(cert, server, t))) return;
     setCertBusy(true);
     setNotice(null);
     try {
-      // The host narrows the system picker to certificates issued for it.
-      const normalized = normalizeServerUrl(serverInput);
-      const host = normalized ? new URL(normalized).hostname : null;
-      const alias = await pickClientCertAlias(host);
-      if (alias !== null) setCertAlias(alias);
+      const picked = await pickClientCert(server);
+      if (picked) setCert(picked);
     } catch (err) {
       setNotice({
         title: t('login.mobile.server_cert_failed', 'Could not pick a certificate'),
@@ -232,13 +252,13 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
     } finally {
       setCertBusy(false);
     }
-  }, [certBusy, serverInput, t]);
+  }, [cert, certBusy, serverInput, t]);
   const clearCert = React.useCallback(async () => {
     if (certBusy) return;
     setCertBusy(true);
     try {
-      await clearClientCertAlias();
-      setCertAlias(null);
+      await clearClientCert();
+      setCert(null);
     } finally {
       setCertBusy(false);
     }
@@ -331,7 +351,7 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
       setEmail(pending.username);
       setPassword(pending.password);
       setServerUrl(pending.serverUrl);
-      setTotpRequired(true);
+      askForTotp(pending.serverUrl, pending.username);
       setTokenMode(false);
       setBusy(null);
       setNotice(describeLoginError(err, { serverUrl: target, t }));
@@ -339,7 +359,7 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
       setStep('password');
       return true;
     },
-    [step, t],
+    [askForTotp, step, t],
   );
 
   const runHandoff = React.useCallback(
@@ -352,16 +372,16 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
         // The typed address lets the sign-in find an identity provider the
         // server only accepts tokens from (#195).
         const address = isEmailAddress(email.trim()) ? email.trim() : undefined;
-        await loginViaWebmail(target, {
+        const signedIn = await loginViaWebmail(target, {
           addAccount: isAddMode,
           signal: attempt.signal,
           address,
           clientId: clientId.trim() || undefined,
         });
         if (!isLive(attempt)) return;
-        // loginViaWebmail resolves quietly when the user closes the browser —
-        // that's a cancellation, not a failure, so leave them where they were.
-        finishIfSignedIn(wasAuthenticated);
+        // False when the user closed the browser: that's a cancellation, not a
+        // failure, so leave them where they were.
+        if (signedIn) finishIfSignedIn(wasAuthenticated);
       } catch (err) {
         if (!isLive(attempt) || isSignInCancelled(err)) return;
         if (continueWithSecondFactor(err, target)) return;
@@ -485,7 +505,7 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
     } catch (err) {
       if (!isLive(attempt) || isSignInCancelled(err)) return;
       if (err instanceof Error && err.name === 'TotpRequiredError') {
-        setTotpRequired(true);
+        if (!totpRequired) askForTotp(serverUrl, email);
         setNotice(describeLoginError(err, { serverUrl: target, t }));
         return;
       }
@@ -493,7 +513,7 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
     } finally {
       if (endAttempt(attempt)) setBusy(null);
     }
-  }, [accessToken, beginAttempt, email, endAttempt, finishIfSignedIn, isAddMode, login, loginWithToken, password, serverInput, serverUrl, tokenMode, totp, totpRequired, t]);
+  }, [accessToken, askForTotp, beginAttempt, email, endAttempt, finishIfSignedIn, isAddMode, login, loginWithToken, password, serverInput, serverUrl, tokenMode, totp, totpRequired, t]);
 
   // A sign-in code, however it arrived: scanned, pasted, or a tapped
   // `bulwarkmail://` link.
@@ -746,7 +766,7 @@ export default function LoginScreen({ onLogin, isAddMode = false, onCancel }: Lo
             failedDomain={failedDomain}
             notice={notice}
             clientCert={certSupported ? {
-              alias: certAlias,
+              alias: certLabel,
               busy: certBusy,
               onPick: () => { void pickCert(); },
               onClear: () => { void clearCert(); },

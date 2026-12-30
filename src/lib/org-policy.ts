@@ -16,6 +16,7 @@
  *
  * policy.json is written by hand, so everything read here is checked.
  */
+import { appThemeId } from '../theme/builtin-themes';
 import { parseTrustedAuthservIds } from './trusted-authserv';
 
 export interface SettingRestriction {
@@ -176,7 +177,7 @@ function sanitizeThemePolicy(raw: unknown): ThemePolicy {
   return {
     disabledBuiltinThemes: stringList(raw.disabledBuiltinThemes),
     disabledThemes: stringList(raw.disabledThemes),
-    defaultThemeId: typeof raw.defaultThemeId === 'string' && raw.defaultThemeId ? raw.defaultThemeId : null,
+    defaultThemeId: typeof raw.defaultThemeId === 'string' && raw.defaultThemeId ? appThemeId(raw.defaultThemeId) : null,
     defaultColorMode: COLOR_MODES.find((m) => m === raw.defaultColorMode) ?? null,
     lockColorMode: raw.lockColorMode === true,
   };
@@ -216,7 +217,7 @@ export function sanitizePolicy(raw: unknown): OrgPolicy | null {
     features: sanitizeFeatures(raw.features),
     defaults: sanitizeDefaults(raw.defaults),
     themePolicy: sanitizeThemePolicy(raw.themePolicy),
-    forceEnabledThemes: stringList(raw.forceEnabledThemes),
+    forceEnabledThemes: stringList(raw.forceEnabledThemes).map(appThemeId),
     ...(isRecord(raw.organisation) ? { organisation: raw.organisation } : {}),
     scopes: sanitizeScopes(raw.scopes),
     // The directory rules (webmail lib/directory-scope.ts); global only.
@@ -374,6 +375,7 @@ export function isFeatureEnabled(policy: OrgPolicy | null | undefined, feature: 
  * What a policy does to the app's settings, by the app's setting keys.
  *  - defaults: values for settings the user hasn't chosen
  *  - locks: values pinned whatever the user chose
+ *  - locked: settings locked without a value, which stay as they are
  *  - restrictions: allowed values and bounds a value must keep to
  *  - blocked: values a setting may not hold (a disabled theme)
  *  - hidden: settings not offered
@@ -381,6 +383,7 @@ export function isFeatureEnabled(policy: OrgPolicy | null | undefined, feature: 
 export interface SettingsRules {
   defaults: Record<string, unknown>;
   locks: Record<string, unknown>;
+  locked?: string[];
   restrictions: Record<string, SettingRestriction>;
   blocked: Record<string, unknown[]>;
   hidden: string[];
@@ -427,6 +430,7 @@ export function settingsRulesFromPolicy(
     if (restriction.locked !== true) continue;
     const value = hasOwn(restriction, 'value') ? restriction.value : hasOwn(policy.defaults, key) ? policy.defaults[key] : undefined;
     if (value !== undefined) rules.locks[local] = value;
+    else rules.locked = [...(rules.locked ?? []), local];
   }
 
   for (const [gate, key] of GATED_SETTINGS) {
@@ -442,7 +446,8 @@ export function settingsRulesFromPolicy(
   // Themes: forced > the user's choice > the policy default; a disabled one
   // can't be kept. With themes turned off, the built-in default.
   const known = new Set(opts.themeIds);
-  const disabled = tp.disabledBuiltinThemes.filter((id) => known.has(id));
+  // One the webmail has as a package now is hidden there under the package's id.
+  const disabled = [...new Set([...tp.disabledBuiltinThemes, ...tp.disabledThemes.map(appThemeId)])].filter((id) => known.has(id));
   if (disabled.length) rules.blocked.activeThemeId = disabled;
   const forced = policy.forceEnabledThemes.find((id) => known.has(id));
   if (!isFeatureEnabled(policy, 'themesEnabled')) rules.locks.activeThemeId = null;
@@ -484,7 +489,7 @@ export function lockedKeys(rules: SettingsRules, explicit: ReadonlySet<string>):
 
 /** Whether the user may not change `key`: locked, and not one of the reading aids. */
 export function isLockedSetting(rules: SettingsRules, key: string): boolean {
-  return hasOwn(rules.locks, key) && !UNLOCKABLE_SETTING_KEYS.has(key);
+  return (hasOwn(rules.locks, key) || !!rules.locked?.includes(key)) && !UNLOCKABLE_SETTING_KEYS.has(key);
 }
 
 function allowedBy(key: string, value: unknown, rules: SettingsRules, ctx: PolicyPatchContext): boolean {

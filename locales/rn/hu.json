@@ -213,6 +213,10 @@
       "created_on": "Létrehozva: {date}",
       "duplicate_failed": "Nem sikerült a duplikálás",
       "duplicate_no_book": "Címjegyzék nélkül nem duplikálható.",
+      "gender_animate": "Élő",
+      "gender_common": "Közös nem",
+      "gender_inanimate": "Élettelen",
+      "gender_neuter": "Semleges nem",
       "no_address_book": "Nincs címjegyzék",
       "not_found": "A névjegy nem található",
       "open_dialer_failed": "Nem nyitható meg a tárcsázó",
@@ -380,6 +384,7 @@
     "save_draft": "Piszkozat mentése",
     "save_failed_no_drafts": "Nincs Piszkozatok mappa, ahová ezt a piszkozatot menteni lehetne.",
     "save_failed_no_identity": "Nem sikerült betölteni a feladói azonosságaidat, ezért ez a piszkozat nem menthető. Ellenőrizd a kapcsolatot, vagy bezárás előtt másold ki a szöveget.",
+    "save_without_failed_files": "A piszkozat a sikertelenül feltöltött fájlok nélkül lesz mentve.",
     "schedule_custom": "Dátum és idő kiválasztása…",
     "schedule_in_1h": "1 óra múlva",
     "schedule_in_3h": "3 óra múlva",
@@ -422,6 +427,11 @@
     "secure_missing_keys": "Nincs kulcs a következőhöz: {recipients}. Importálj egyet a Beállítások → Titkosítás alatt.",
     "secure_no_key": "Ezen az eszközön nincs kulcs a következőhöz: {email}. Importálj egyet a Beállítások → Titkosítás alatt.",
     "secure_offline": "Az aláírt vagy titkosított üzenetek nem várakozhatnak a Postázandó mappában. Küldd el, amikor online vagy.",
+    "bcc_not_sent": "Nem lett elküldve ezeknek a titkos másolatot kapó címzetteknek: {recipients}",
+    "bcc_unconfirmed": "Nincs megerősítve ezeknél a titkos másolatot kapó címzetteknél, akik talán már megkapták az üzenetet: {recipients}",
+    "bcc_not_cancelled": "Ezek a titkos másolatot kapó címzettek így is megkapják az üzenetet: {recipients}",
+    "draft_encrypted_note": "Titkosított piszkozat. Nyisd meg a Bulwarkban feloldott kulccsal.",
+    "readable_draft_left": "A piszkozat egy korábbi változata még titkosítatlanul a Piszkozatokban van. Töröld ott.",
     "secure_unlock_reason": "A kulcsod írja alá ezt az üzenetet.",
     "send_unconfirmed_body": "A szerver nem erősítette meg a küldést. Mielőtt újra elküldöd, nézd meg az Elküldött mappát. A piszkozatot megtartottuk.",
     "send_unconfirmed_title": "A küldés nincs megerősítve",
@@ -1064,7 +1074,8 @@
         "description_synced_mobile": "A listán szereplő feladóknál a külső tartalom mindig betöltődik. A címjegyzéken keresztül szinkronizálva: {count}.",
         "sync_add_failed": "Nem sikerült szinkronizálni a címjegyzékkel",
         "sync_remove_failed": "Nem sikerült eltávolítani a címjegyzékből",
-        "synced_badge": "A címjegyzéken keresztül szinkronizálva"
+        "synced_badge": "A címjegyzéken keresztül szinkronizálva",
+        "undo_other_account": "Ez a feladó egy másik fiók címjegyzékében volt. Az ismételt hozzáadáshoz válts vissza arra a fiókra."
       },
       "disable_threading": {
         "description": "E-mailek megjelenítése egyedi üzenetként ahelyett, hogy beszélgetésekbe lennének csoportosítva",
@@ -1276,6 +1287,7 @@
       "nothing_cached": "Még nincs semmi gyorsítótárazva",
       "queued_changes": "{count, plural, one {# módosítás} other {# módosítás}} vár szinkronizálásra",
       "scanning": "Legutóbbi levelek vizsgálata…",
+      "show_banner": "Offline szinkronizálás sávjának megjelenítése",
       "sync_now": "Szinkronizálás most",
       "syncing": "Szinkronizálás…",
       "title": "Offline levelek",
@@ -1369,6 +1381,7 @@
         "disable_hint": "A kétfaktoros hitelesítés kikapcsolásához add meg a jelszavadat.",
         "enable_error": "Nem sikerült engedélyezni a kétfaktoros hitelesítést.",
         "enabled_message": "A következő bejelentkezéskor kódot kérünk tőled.",
+        "enabled_sign_in_again": "Jelentkezz be újra a jelszavaddal és egy kóddal a hitelesítő alkalmazásodból.",
         "enabled_title": "Kétfaktoros hitelesítés engedélyezve",
         "enrol_hint": "Add hozzá ezt a titkos kulcsot a hitelesítő alkalmazásodhoz, majd a megerősítéshez írd be a 6 jegyű kódot.",
         "inactive": "Inaktív",
@@ -1697,15 +1710,24 @@
       "invalid_reason": "Érvénytelen aláírás ({kind}): {reason}",
       "locked": "Titkosítva ({kind}). Az olvasáshoz oldd fel a kulcsodat.",
       "no_key": "Titkosítva ({kind}) egy olyan kulcshoz, amely nincs ezen az eszközön.",
+      "not_downloaded": "Az üzenetet nem sikerült letölteni, ezért a titkosítása és az aláírása nem lett ellenőrizve.",
       "self_signed": "A tanúsítvány önaláírt, nem ismert hitelesítésszolgáltató adta ki.",
       "signed": "Érvényes aláírás ({kind})",
       "signed_by": "Érvényes aláírás ({kind}), aláíró: {signer}",
       "signer_mismatch": "Az aláíró nem azonos a Feladó mezőben látható feladóval.",
+      "too_large": "Az üzenet nagyobb, mint {size}, ezért az alkalmazás nem fejti vissza, és nem ellenőrzi az aláírását.",
       "unknown_key": "Aláírva ({kind}) egy olyan kulccsal, amelyet nem importáltál.",
       "unsupported": "Titkosítva ezzel: {algorithm}. Ezt az alkalmazás nem tudja visszafejteni.",
       "key_offered": "Az üzenet nyilvános kulcsot tartalmaz ehhez: {email}. Ujjlenyomat: {fingerprint}",
       "save_key": "Kulcs mentése ehhez: {email}",
-      "save_key_failed": "A kulcsot nem sikerült menteni"
+      "save_key_failed": "A kulcsot nem sikerült menteni",
+      "signer_unverified": "Az aláírás egyezik, az aláíró nincs ellenőrizve",
+      "trust_title": "Megjelöli megbízhatóként ezt a tanúsítványt?",
+      "trust_message": "Az ezzel a tanúsítvánnyal aláírt üzenetek ellenőrzöttként jelennek meg, ha innen érkeznek: {emails}. Az alkalmazás ezzel titkosítja az ezekre a címekre küldött üzeneteket is. Előbb vesse össze az ujjlenyomatot a feladóval.\n\nSHA-256: {fingerprint}",
+      "trust": "Megjelölés",
+      "signer_unnamed": "Az aláíró kulcsában vagy tanúsítványában nincs e-mail-cím, ezért nem párosítható a Feladó mezőben látható feladóval.",
+      "partly_signed": "Az üzenetnek csak egy része van aláírva; az aláírás nem terjed ki a teljes üzenetre",
+      "cert_expired": "A tanúsítvány az üzenet beérkezése után járt le."
     },
     "check_description": "Lefuttatja ezen az eszközön az összes algoritmust, amelyet a PGP és az S/MIME használ.",
     "check_run": "Ellenőrzés indítása",
@@ -1761,7 +1783,9 @@
     "wrong_passphrase": "Ez a jelszó nem megfelelő."
   },
   "notifications": {
-    "vacation_filters_off": "Távolléti beállítások elmentve, de a szűrőid ki vannak kapcsolva. Mentsd újra, hogy visszakapcsold őket."
+    "none_in_spam": "Nincs változás: ezek közül egyik üzenet sincs a Spam mappában.",
+    "vacation_filters_off": "Távolléti beállítások elmentve, de a szűrőid ki vannak kapcsolva. Mentsd újra, hogy visszakapcsold őket.",
+    "view_moved": "Nincs változás: időközben egy másik mappa nyílt meg."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "A szerver már nem fogadja el a mentett bejelentkezést ehhez a fiókhoz: {account}. A fiók levelei rejtve maradnak ezen az eszközön, amíg újra be nem jelentkezel."

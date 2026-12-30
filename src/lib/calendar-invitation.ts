@@ -1,52 +1,13 @@
 import type { CalendarEvent, Participant, Email, Attachment, BodyPart, EmailAddress } from '../api/types';
+import { eventOrganizer, normalizeEmailAddress, normalizedParticipantEmail } from './calendar-address';
 import { parseDuration, parseLocalDateTime } from './calendar-utils';
 import { getEffectiveTimeZone, isValidTimeZone, localDateTimeToInstant, toDisplayDate } from './calendar-timezone';
 import { authenticationResultsUsable, isImportedMessage } from './email-headers';
 
-// ─── Address helpers ─────────────────────────────────────
+// ─── Organizer ───────────────────────────────────────────
 
-export function normalizeEmail(value?: string | null): string | null {
-  if (!value) return null;
-  const normalized = value.trim().replace(/^mailto:/i, '').toLowerCase();
-  return normalized || null;
-}
-
-export function getParticipantEmail(p: Participant): string | null {
-  const direct = normalizeEmail(p.email);
-  if (direct) return direct;
-  if (p.calendarAddress) {
-    const addr = normalizeEmail(p.calendarAddress);
-    if (addr) return addr;
-  }
-  if (p.sendTo) {
-    for (const addr of Object.values(p.sendTo)) {
-      const n = normalizeEmail(addr);
-      if (n) return n;
-    }
-  }
-  return null;
-}
-
-export function isOrganizerParticipant(p: Participant): boolean {
+function isOrganizerParticipant(p: Participant): boolean {
   return Boolean(p.roles?.owner || p.roles?.chair);
-}
-
-export function getOrganizerEmail(event: Partial<CalendarEvent>): string | null {
-  if (event.participants) {
-    for (const p of Object.values(event.participants)) {
-      if (isOrganizerParticipant(p)) {
-        const e = getParticipantEmail(p);
-        if (e) return e;
-      }
-    }
-  }
-  if (event.organizerCalendarAddress) return normalizeEmail(event.organizerCalendarAddress);
-  return null;
-}
-
-/** The organizer of a stored event: its ORGANIZER address first, as the server keeps it. */
-function storedEventOrganizer(event: Partial<CalendarEvent>): string | null {
-  return normalizeEmail(event.organizerCalendarAddress) ?? getOrganizerEmail(event);
 }
 
 /**
@@ -57,31 +18,22 @@ export function isFromOrganizerOf(
   events: readonly Partial<CalendarEvent>[],
   email: Pick<Email, 'from'> | null | undefined,
 ): boolean {
-  const sender = normalizeEmail(email?.from?.[0]?.email);
-  return !!sender && events.length > 0 && events.every((event) => storedEventOrganizer(event) === sender);
+  const sender = normalizeEmailAddress(email?.from?.[0]?.email);
+  return !!sender && events.length > 0 && events.every((event) => eventOrganizer(event).email === sender);
 }
 
 /** The organizer email of the first stored event in `events` that names one. */
 export function storedOrganizerEmail(events: readonly Partial<CalendarEvent>[]): string | null {
   for (const event of events) {
-    const organizer = storedEventOrganizer(event);
+    const organizer = eventOrganizer(event).email;
     if (organizer) return organizer;
   }
   return null;
 }
 
 export function getOrganizerName(event: Partial<CalendarEvent>): string | null {
-  if (event.participants) {
-    for (const p of Object.values(event.participants)) {
-      if (isOrganizerParticipant(p)) return p.name || getParticipantEmail(p);
-    }
-    if (event.organizerCalendarAddress) {
-      for (const p of Object.values(event.participants)) {
-        if (p.calendarAddress === event.organizerCalendarAddress) return p.name || getParticipantEmail(p);
-      }
-    }
-  }
-  return getOrganizerEmail(event);
+  const { email, participant } = eventOrganizer(event);
+  return participant?.name || email;
 }
 
 // Find the participant entry that matches one of the given user emails.
@@ -92,7 +44,7 @@ export function findParticipantByEmail(
   if (!event.participants || emails.length === 0) return null;
   const wanted = new Set(emails.map((e) => e.toLowerCase()).filter(Boolean));
   for (const [id, p] of Object.entries(event.participants)) {
-    const e = getParticipantEmail(p);
+    const e = normalizedParticipantEmail(p);
     if (e && wanted.has(e)) return { id, participant: p };
   }
   return null;
@@ -154,6 +106,19 @@ const KNOWN_METHODS = new Set<InvitationMethod>([
   'publish', 'request', 'reply', 'add', 'cancel', 'refresh', 'counter', 'declinecounter',
 ]);
 
+/** Methods that ask for a yes, maybe or no; an unnamed one may be such an invitation. */
+export function asksForAnswer(method: InvitationMethod): boolean {
+  return method === 'request' || method === 'unknown';
+}
+
+/**
+ * Methods that only talk about a meeting (an attendee's answer, a proposed
+ * new time): nothing in them to answer or to add to a calendar.
+ */
+export function isResponseOnly(method: InvitationMethod): boolean {
+  return method === 'reply' || method === 'refresh' || method === 'counter' || method === 'declinecounter';
+}
+
 function normalizeMethod(value?: string | null): InvitationMethod {
   if (!value) return 'unknown';
   const v = value.trim().toLowerCase();
@@ -177,7 +142,8 @@ function looksLikeReply(event: Partial<CalendarEvent>): boolean {
     (p) =>
       p.roles?.attendee &&
       !isOrganizerParticipant(p) &&
-      (p.participationStatus !== 'needs-action' ||
+      // Left out, it is `needs-action` (RFC 8984, 4.4.6).
+      ((p.participationStatus ?? 'needs-action') !== 'needs-action' ||
         !!p.participationComment ||
         !!p.scheduleStatus?.length),
   );
@@ -291,6 +257,15 @@ export function calendarInvitationKey(
   jmapAccountId?: string,
 ): string | null {
   return attachment ? `${jmapAccountId ?? ''}|${email.id}|${attachment.blobId}` : null;
+}
+
+/**
+ * The user's own copy of the meeting `uid`. The loaded events also hold
+ * those of shared calendars, where the same meeting is another person's:
+ * an answer must not go to that one.
+ */
+export function findOwnEventByUid(events: readonly CalendarEvent[], uid: string): CalendarEvent | undefined {
+  return events.find((e) => e.uid === uid && !e.isShared);
 }
 
 // ─── Authentication-Results / trust ──────────────────────
@@ -526,7 +501,7 @@ function hasAuthenticationFailure(auth?: AuthenticationResults | null): boolean 
 }
 
 function getPrimaryAddressEmail(addresses?: EmailAddress[] | null): string | null {
-  return normalizeEmail(addresses?.[0]?.email);
+  return normalizeEmailAddress(addresses?.[0]?.email);
 }
 
 export interface InvitationTrustAssessment {
@@ -563,7 +538,7 @@ export function getInvitationTrustAssessment(
   ownAddresses: readonly string[] = [],
   internalMailDomains: readonly string[] = [],
 ): InvitationTrustAssessment {
-  const organizerEmail = getOrganizerEmail(event);
+  const organizerEmail = eventOrganizer(event).email;
   const senderEmail = getPrimaryAddressEmail(email?.from) || getPrimaryAddressEmail(email?.replyTo);
   const auth = getEmailAuthenticationResults(email);
   const hasAnyAuthHeader = Boolean(email?.headers?.some((h) => h.name.toLowerCase() === 'authentication-results'));

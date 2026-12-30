@@ -49,6 +49,7 @@ import {
   resolveFileNodeId,
   setFileNodeShare,
   supportsSharing,
+  updateFileNodes,
   uploadFileBatch,
 } from '../files';
 import { directoryNotice } from '../../lib/principal-directory';
@@ -229,6 +230,21 @@ describe('setFileNodeShare', () => {
 });
 
 describe('getAllFileNodesAcrossAccounts', () => {
+  it('stays in the login it began in', async () => {
+    const served = jmapClient as unknown as { username?: string };
+    setSession({ accounts: { 'acc-1': { name: 'me', isPersonal: true }, 'acc-2': { name: 'Team', isPersonal: false } } });
+    mockRequest.mockImplementationOnce(async () => {
+      served.username = 'someone-else';
+      return { methodResponses: [['FileNode/get', { list: [] }, '0']] };
+    });
+    try {
+      await expect(getAllFileNodesAcrossAccounts()).rejects.toMatchObject({ name: 'LoginSwitchedError' });
+      expect(mockRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      delete served.username;
+    }
+  });
+
   it('namespaces ids of nodes from other principals and tags them isShared', async () => {
     setSession({
       primaryAccounts: { [CAPABILITIES.FILES]: 'acc-1' },
@@ -717,6 +733,24 @@ describe('copyFileTree', () => {
     await expect(copyFileTree(tree[0], tree, null, 'Docs (1)')).rejects.toThrow();
     expect(destroys).toEqual([['new-3'], ['new-2'], ['new-1']]);
   });
+
+  it('stays in the account it began in', async () => {
+    const served = jmapClient as unknown as { username?: string };
+    const { creates } = serve();
+    const answer = mockRequest.getMockImplementation() as (calls: unknown) => Promise<unknown>;
+    mockRequest.mockImplementationOnce(async (calls: unknown) => {
+      const response = await answer(calls);
+      served.username = 'someone-else';
+      return response;
+    });
+    try {
+      await expect(copyFileTree(tree[0], tree, null, 'Docs (1)')).rejects.toMatchObject({ name: 'LoginSwitchedError' });
+      expect(creates).toHaveLength(1);
+      expect(mockRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      delete served.username;
+    }
+  });
 });
 
 describe('fileNodeKind', () => {
@@ -948,6 +982,32 @@ describe('file names', () => {
   });
 });
 
+// 1.4.0: "Name is not in Unicode Normalization Form C." An iPhone or a Mac writes "\u00fc" as u and the two dots.
+describe('names with their accents in two parts', () => {
+  const sent = () => mockRequest.mock.calls.map(([calls]) => calls[0][1]);
+
+  it('go out in one form from a new folder, a rename and a move', async () => {
+    mockRequest.mockImplementation(async ([[method, args, id]]: [[string, { update?: object }, string]]) => ({
+      methodResponses: [[method, args.update ? { updated: Object.fromEntries(Object.keys(args.update).map((key) => [key, null])) } : { created: { 'new-dir': { id: 'd1' } } }, id]],
+    }));
+    await createFolder('Bu\u0308cher', null);
+    await renameFileNode('n1', 'Mu\u0308ller.txt');
+    await updateFileNodes({ n1: { name: 'Mu\u0308ller.txt' }, n2: { parentId: null } });
+    expect(sent()).toEqual([
+      expect.objectContaining({ create: { 'new-dir': { name: 'B\u00fccher' } } }),
+      expect.objectContaining({ update: { n1: { name: 'M\u00fcller.txt' } } }),
+      expect.objectContaining({ update: { n1: { name: 'M\u00fcller.txt' }, n2: { parentId: null } } }),
+    ]);
+  });
+
+  it('are taken when the folder has the name in the other form', async () => {
+    (uploadBlob as ReturnType<typeof vi.fn>).mockResolvedValue({ blobId: 'blob', size: 1, type: 'text/plain' });
+    mockRequest.mockResolvedValue({ methodResponses: [['FileNode/set', { created: { 'new-file': { id: 'n' } } }, '0']] });
+    await uploadFileBatch([{ uri: 'file:///1', name: 'Mu\u0308ller.txt' }, { uri: 'file:///2', name: 'K\u00f6ln.txt' }], null, ['M\u00fcller.txt', 'Ko\u0308ln.txt']);
+    expect(sent().map((args) => args.create['new-file'].name)).toEqual(['M\u00fcller (1).txt', 'K\u00f6ln (1).txt']);
+  });
+});
+
 describe('media type of new files', () => {
   const create = async (type: string) => {
     mockRequest.mockResolvedValue({ methodResponses: [['FileNode/set', { created: { 'new-file': { id: 'n1' } } }, '0']] });
@@ -1027,6 +1087,19 @@ describe('uploadFileBatch', () => {
     expect(calls[0]).toMatchObject({ update: { 'n-a': { blobId: 'blob-a', modified: null } } });
   });
 
+  it('replaces a file once when two picked files have its name', async () => {
+    mockUploadBlob.mockImplementation(async (uri: string) => ({ blobId: `blob-${uri.slice(-1)}`, size: 1, type: 'text/plain' }));
+    mockRequest.mockImplementation(async (sent: Array<[string, Record<string, unknown>, string]>) => (sent[0][1].update
+      ? { methodResponses: [['FileNode/set', { updated: { 'n-a': null } }, '0']] }
+      : { methodResponses: [['FileNode/set', { created: { 'new-file': { id: 'n-new' } } }, '0']] }));
+    const replace = new Map([['a.txt', 'n-a']]);
+
+    const result = await uploadFileBatch([assets[0], { ...assets[1], name: 'a.txt' }], 'dir-1', ['a.txt'], { replace });
+
+    expect(result.replaced).toEqual(['n-a']);
+    expect(result.uploaded.map((n) => n.name)).toEqual(['a (1).txt']);
+  });
+
   it('goes on after a file the server refuses and reports it', async () => {
     mockUploadBlob.mockImplementation(async (uri: string) => ({ blobId: `blob-${uri.slice(-1)}`, size: 1, type: 'text/plain' }));
     mockRequest.mockImplementation(async (calls: Array<[string, { create: Record<string, { name: string }> }, string]>) => {
@@ -1075,6 +1148,30 @@ describe('uploadFileBatch', () => {
     const result = await uploadFileBatch(assets, null, [], { signal: controller.signal });
     expect(mockUploadBlob).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ uploaded: [], replaced: [], failed: [] });
+  });
+
+  it('stays in the account it began in, and names the files left', async () => {
+    const served = jmapClient as unknown as { username?: string };
+    const controller = new AbortController();
+    mockRequest.mockResolvedValue({ methodResponses: [['FileNode/set', { created: { 'new-file': { id: 'n1' } } }, '0']] });
+    mockUploadBlob.mockImplementation(async (uri: string) => {
+      if (uri === 'file:///b') {
+        served.username = 'someone-else';
+        controller.abort();
+      }
+      return { blobId: 'blob', size: 1, type: 'text/plain' };
+    });
+    try {
+      const result = await uploadFileBatch(assets, 'dir-1', [], { signal: controller.signal, replace: new Map([['b.txt', 'n-b']]) });
+      expect(result.uploaded.map((n) => n.name)).toEqual(['a.txt']);
+      expect(result.replaced).toEqual([]);
+      expect(result.failed.map((f) => [f.name, (f.error as Error).name]))
+        .toEqual([['b.txt', 'LoginSwitchedError'], ['c.txt', 'LoginSwitchedError']]);
+      expect(mockUploadBlob).toHaveBeenCalledTimes(2);
+      expect(mockRequest).toHaveBeenCalledTimes(1);
+    } finally {
+      delete served.username;
+    }
   });
 });
 

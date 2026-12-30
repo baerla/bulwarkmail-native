@@ -33,6 +33,11 @@ function escapeString(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+/** Text as itself in a `:matches` pattern, where `*`, `?` and `\` say something else (RFC 5228 2.7.1). */
+function escapeMatchPattern(value: string): string {
+  return value.replace(/[*?\\]/g, '\\$&');
+}
+
 /**
  * Collapses line breaks (and strips NUL bytes) in values that must stay on a
  * single line in a Sieve script (header values, folder names, addresses,
@@ -84,6 +89,18 @@ function formatStringArg(values: string[], transform: (s: string) => string = (s
   return `[${values.map((v) => `"${escapeString(singleLine(transform(v)))}"`).join(', ')}]`;
 }
 
+/** A file extension as it is matched: ".pdf" and "*.pdf" are "pdf". */
+function attachmentExtensions(value: string | string[]): string[] {
+  return toValueList(value).map((v) => v.replace(/^[.*]+/, '').trim()).filter(Boolean);
+}
+
+/** Whether a condition compares with a text and has none: its value list would be empty, which Sieve does not allow. */
+function lacksValue({ field, comparator, value }: FilterCondition): boolean {
+  if (field === 'all' || field === 'size') return false;
+  if (field === 'attachment') return comparator !== 'has_any' && attachmentExtensions(value).length === 0;
+  return toValueList(value).length === 0;
+}
+
 function generateCondition(condition: FilterCondition): string {
   const { field, comparator, value } = condition;
 
@@ -111,9 +128,9 @@ function generateCondition(condition: FilterCondition): string {
       case 'not_is':
         return `not body :is ${formatStringArg(values)}`;
       case 'starts_with':
-        return `body :matches ${formatStringArg(values, (v) => `${v}*`)}`;
+        return `body :matches ${formatStringArg(values, (v) => `${escapeMatchPattern(v)}*`)}`;
       case 'ends_with':
-        return `body :matches ${formatStringArg(values, (v) => `*${v}`)}`;
+        return `body :matches ${formatStringArg(values, (v) => `*${escapeMatchPattern(v)}`)}`;
       case 'matches':
         return `body :matches ${formatStringArg(values)}`;
       case 'regex':
@@ -152,8 +169,7 @@ function generateCondition(condition: FilterCondition): string {
     if (comparator === 'has_any') {
       return `header :mime :anychild :contains "Content-Disposition" "attachment"`;
     }
-    const normalised = values.map((v) => v.replace(/^[.*]+/, '').trim()).filter(Boolean);
-    return `header :mime :anychild :matches ["Content-Disposition", "Content-Type"] ${formatStringArg(normalised, (ext) => `*.${ext}*`)}`;
+    return `header :mime :anychild :matches ["Content-Disposition", "Content-Type"] ${formatStringArg(attachmentExtensions(value), (ext) => `*.${ext}*`)}`;
   }
 
   const rawHeaderName = field === 'header'
@@ -191,9 +207,9 @@ function generateCondition(condition: FilterCondition): string {
     case 'not_is':
       return `not header :is "${headerName}" ${formatStringArg(values)}`;
     case 'starts_with':
-      return `header :matches "${headerName}" ${formatStringArg(values, (v) => `${v}*`)}`;
+      return `header :matches "${headerName}" ${formatStringArg(values, (v) => `${escapeMatchPattern(v)}*`)}`;
     case 'ends_with':
-      return `header :matches "${headerName}" ${formatStringArg(values, (v) => `*${v}`)}`;
+      return `header :matches "${headerName}" ${formatStringArg(values, (v) => `*${escapeMatchPattern(v)}`)}`;
     case 'matches':
       return `header :matches "${headerName}" ${formatStringArg(values)}`;
     case 'regex':
@@ -594,6 +610,10 @@ export function generateScript(
     // of" rule, so the rule sits out; the metadata keeps it for editing.
     if (rule.conditions.some(hasInvalidHeaderName)) {
       console.warn(`[filters] Skipping rule "${rule.name}": a header name the server would refuse`);
+      continue;
+    }
+    if (rule.conditions.some(lacksValue)) {
+      console.warn(`[filters] Skipping rule "${rule.name}": a condition without a value`);
       continue;
     }
     // Without its period a rule would act all the time - a forwarding rule

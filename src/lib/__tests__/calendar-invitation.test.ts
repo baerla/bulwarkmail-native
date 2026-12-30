@@ -1,17 +1,21 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { format } from 'date-fns';
-import type { Email } from '../../api/types';
+import type { CalendarEvent, Email } from '../../api/types';
 import { useSettingsStore } from '../../stores/settings-store';
 import {
+  asksForAnswer,
   calendarInvitationKey,
   extractMethodFromContentType,
   extractMethodFromRawIcs,
   findCalendarAttachment,
+  findOwnEventByUid,
   getEmailAuthenticationResults,
   getInvitationDisplayRange,
   getInvitationMethod,
   getInvitationTrustAssessment,
+  getOrganizerName,
   invitationZoneLabel,
+  isResponseOnly,
   parseAuthenticationResults,
 } from '../calendar-invitation';
 
@@ -85,6 +89,16 @@ describe('method detection', () => {
     expect(getInvitationMethod(request)).toBe('request');
     // A REPLY without participant signals is no longer treated as a request.
     expect(getInvitationMethod({ title: 'x' }, { rawIcs: 'METHOD:REPLY\n' })).toBe('reply');
+  });
+
+  it('reads an attendee without a status as not answered yet', () => {
+    const invited = {
+      participants: {
+        a: { roles: { owner: true }, email: 'boss@example.org' },
+        b: { roles: { attendee: true }, email: 'me@example.org' },
+      },
+    };
+    expect(getInvitationMethod(invited)).toBe('request');
   });
 
   it('finds inline text/calendar body parts, not just attachments', () => {
@@ -301,6 +315,25 @@ describe('getInvitationTrustAssessment', () => {
   });
 });
 
+describe('what a method asks for', () => {
+  it('takes a proposed new time for no invitation to answer or add', () => {
+    const counter = getInvitationMethod(request, { rawIcs: 'BEGIN:VCALENDAR\r\nMETHOD:COUNTER\r\n' });
+    expect(asksForAnswer(counter)).toBe(false);
+    expect(isResponseOnly(counter)).toBe(true);
+    expect(asksForAnswer('request')).toBe(true);
+    expect(isResponseOnly('publish')).toBe(false);
+  });
+});
+
+describe('findOwnEventByUid', () => {
+  it("passes over a shared calendar's copy of the same meeting", () => {
+    const shared = { id: 'team:e1', uid: 'u1', isShared: true } as CalendarEvent;
+    const own = { id: 'e1', uid: 'u1' } as CalendarEvent;
+    expect(findOwnEventByUid([shared, own], 'u1')).toBe(own);
+    expect(findOwnEventByUid([shared], 'u1')).toBeUndefined();
+  });
+});
+
 describe('calendarInvitationKey', () => {
   const invite = {
     id: 'e1',
@@ -320,5 +353,23 @@ describe('calendarInvitationKey', () => {
     expect(calendarInvitationKey(invite, findCalendarAttachment(invite))).toBe('|e1|b1');
     expect(calendarInvitationKey(other, findCalendarAttachment(other))).toBe('|e1|b2');
     expect(calendarInvitationKey({ id: 'e2' }, null)).toBeNull();
+  });
+});
+
+// A guest who leads the meeting (ROLE=CHAIR) can be listed before its organizer.
+describe('a chair who does not organize', () => {
+  const chair = { calendarAddress: 'mailto:chair@example.org', name: 'Carla Chair', roles: { chair: true } };
+  const boss = { calendarAddress: 'mailto:boss@example.com', name: 'Bea Boss' };
+
+  it('is not shown as the organizer, nor compared with the sender', () => {
+    const event = { organizerCalendarAddress: 'mailto:Boss@example.com', participants: { chair, boss } };
+    expect(getOrganizerName(event)).toBe('Bea Boss');
+    expect(getInvitationTrustAssessment(event, { from: [{ email: 'boss@example.com' }] } as never, 'request').organizerEmail).toBe('boss@example.com');
+  });
+
+  it('stands in only where nobody is named or marked', () => {
+    expect(getOrganizerName({ participants: { chair, boss: { ...boss, roles: { owner: true } } } })).toBe('Bea Boss');
+    expect(getOrganizerName({ participants: { boss, chair } })).toBe('Carla Chair');
+    expect(getOrganizerName({ organizerCalendarAddress: 'mailto:gone@example.com', participants: { chair } })).toBe('gone@example.com');
   });
 });

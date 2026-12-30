@@ -1,5 +1,7 @@
+import { hasOwnerMark } from './calendar-participant-roles';
 import type { CalendarEvent, Participant } from '../api/types';
 import type { MessageParams } from '../i18n/format';
+import { calendarEmail, participantMatchesEmail } from './calendar-address';
 import { generateUUID } from './uuid';
 
 // Port of the webmail's lib/calendar-participants.ts.
@@ -17,25 +19,6 @@ export interface StatusCounts {
   declined: number;
   tentative: number;
   'needs-action': number;
-}
-
-/**
- * Check if a participant matches any of the given email addresses.
- * Checks p.email, p.calendarAddress (mailto:...), and p.sendTo values.
- */
-function participantMatchesEmail(p: Participant, lowerEmails: string[]): boolean {
-  if (p.email && lowerEmails.includes(p.email.toLowerCase())) return true;
-  if (p.calendarAddress) {
-    const addr = p.calendarAddress.replace(/^mailto:/i, '').toLowerCase();
-    if (addr && lowerEmails.includes(addr)) return true;
-  }
-  if (p.sendTo) {
-    for (const addr of Object.values(p.sendTo)) {
-      const normalized = addr.replace(/^mailto:/i, '').toLowerCase();
-      if (normalized && lowerEmails.includes(normalized)) return true;
-    }
-  }
-  return false;
 }
 
 /** Best-effort scheduling address for a participant, without the mailto: scheme. */
@@ -322,32 +305,95 @@ export function participantLimitMessage(error: unknown, t: Translate): string | 
   );
 }
 
+interface KnownParticipant {
+  id: string;
+  status: ParticipationStatus | undefined;
+  /** What it takes part as (optional, chair, ...), without the organizer's `owner`. */
+  roles: Record<string, boolean> | undefined;
+  /** 'individual', 'location' (a room), 'resource', ... */
+  kind: string | undefined;
+  /** What else the organizer set for it: whether a reply is expected, who sends its invitation, a note. */
+  settings: Pick<Participant, 'expectReply' | 'scheduleAgent' | 'description'>;
+}
+
+function attendeeSettings(p: Participant): KnownParticipant['settings'] {
+  // An organizer's entry expects no reply because it is the organizer's.
+  if (p.roles?.owner) return {};
+  return {
+    ...(typeof p.expectReply === 'boolean' ? { expectReply: p.expectReply } : {}),
+    ...(p.scheduleAgent ? { scheduleAgent: p.scheduleAgent } : {}),
+    ...(p.description ? { description: p.description } : {}),
+  };
+}
+
+function attendeeRoles(p: Participant): Record<string, boolean> | undefined {
+  const roles = Object.entries(p.roles ?? {}).filter(([role, has]) => has && role !== 'owner');
+  if (roles.length === 0) return undefined;
+  // The object itself while nothing is left out, no mark of an owner either: writeParticipantRoles knows people nobody changed by it.
+  return roles.length === Object.keys(p.roles!).length && !hasOwnerMark(p) ? p.roles : Object.fromEntries(roles);
+}
+
 /**
  * An event's participants by address (lowercased): the id each was first
- * listed under, and its answer - a real one over a missing or needs-action
- * one when an address is listed twice (see getParticipantList).
+ * listed under, its roles and kind, and its answer - a real one over a
+ * missing or needs-action one when an address is listed twice (see
+ * getParticipantList).
  */
 function participantsByAddress(
   participants: CalendarEvent['participants'] | null | undefined,
-): Map<string, { id: string; status: ParticipationStatus | undefined }> {
-  const known = new Map<string, { id: string; status: ParticipationStatus | undefined }>();
+): Map<string, KnownParticipant> {
+  const known = new Map<string, KnownParticipant>();
   for (const [id, p] of Object.entries(participants ?? {})) {
     const key = getParticipantEmail(p).trim().toLowerCase();
     if (!key) continue;
     const seen = known.get(key);
-    if (!seen) known.set(key, { id, status: p.participationStatus });
-    else if ((!seen.status || seen.status === 'needs-action') && p.participationStatus) seen.status = p.participationStatus;
+    if (!seen) {
+      known.set(key, { id, status: p.participationStatus, roles: attendeeRoles(p), kind: p.kind, settings: attendeeSettings(p) });
+      continue;
+    }
+    if ((!seen.status || seen.status === 'needs-action') && p.participationStatus) seen.status = p.participationStatus;
+    seen.roles ??= attendeeRoles(p);
+    seen.kind ??= p.kind;
+    seen.settings = { ...attendeeSettings(p), ...seen.settings };
   }
   return known;
+}
+
+/** What an answer or a delivery left on somebody. Stalwart mails it to the other guests with the next change (1.0.3 to 1.4.0). */
+const LEFT_BEHIND = ['participationComment', 'scheduleStatus', 'scheduleUpdated', 'scheduleSequence'] as const;
+
+/**
+ * Whether `given` already says all that the editor would write in `next`, and
+ * gets its mails from the server. A name only the contacts know is none that
+ * the meeting has to take over. A guest marked as an owner is written anew,
+ * without the mark, and so is whoever has something LEFT_BEHIND.
+ */
+function saysTheSame(given: Participant | undefined, next: Participant): given is Participant {
+  const owner = !!next.roles?.owner;
+  if (!given?.calendarAddress || hasOwnerMark(given) !== owner || LEFT_BEHIND.some((name) => given[name] != null)) return false;
+  const same = (name: 'name' | 'participationStatus' | 'scheduleAgent' | 'kind', unsaid = '') =>
+    (given[name] ?? unsaid).trim() === (next[name] ?? unsaid);
+  return (given.roles ? given.roles === next.roles : !owner)
+    && (!given.name || same('name'))
+    && (owner || same('kind', 'individual'))
+    && same('participationStatus', owner ? 'accepted' : 'needs-action')
+    && same('scheduleAgent', 'server');
 }
 
 /**
  * The participants an editor save writes: the organizer, then each attendee
  * once. `existing` is the event's current map. An address already in it
- * keeps its participant id and its answer, so a save neither resets the
- * attendees' answers - the user's own on an invitation included - nor leaves
- * a recurrence override pointing at a participant id that is gone. With
+ * keeps its participant id, its answer, its roles, its kind and what else
+ * the organizer set for it, and one without an address stays, so a save
+ * neither resets the attendees' answers - the user's own on an invitation
+ * included - nor makes an optional attendee required or a room a person, nor
+ * leaves a recurrence override pointing at a participant id that is gone. With
  * `askAgain` every attendee but the organizer answers anew (needs-action).
+ *
+ * Whoever the editor changes nothing about stays as they are (saysTheSame), and
+ * goes back as the server gave them (writeParticipantRoles): Stalwart 1.4 mails
+ * all guests about any changed ATTENDEE line. The organizer keeps their roles
+ * too, as many programs write ROLE=CHAIR for them, and their delegate.
  */
 export function buildParticipantMap(
   organizer: { name: string; email: string },
@@ -370,7 +416,8 @@ export function buildParticipantMap(
   // A blank name is left out: written, it reaches the attendees' copies as
   // an empty CN.
   const organizerName = organizer.name?.trim();
-  participants[idFor(organizerKey)] = {
+  const before = existing?.[known.get(organizerKey)?.id ?? ''];
+  const boss: Participant = {
     '@type': 'Participant',
     ...(organizerName ? { name: organizerName } : {}),
     email: organizer.email,
@@ -378,12 +425,14 @@ export function buildParticipantMap(
     // owner only, NOT attendee: with roles.attendee set, Stalwart's server-side
     // scheduling emits the organizer as an ATTENDEE line in addition to the
     // ORGANIZER line, so the recipient sees the organizer listed twice.
-    roles: { owner: true },
+    ...(before?.roles?.owner ? { ...(before.isOwner ? { isOwner: true } : {}), roles: before.roles } : { roles: { owner: true } }),
+    ...(before?.sentBy ? { sentBy: before.sentBy } : {}),
     participationStatus: organizerStatus && organizerStatus !== 'needs-action' ? organizerStatus : 'accepted',
     scheduleAgent: 'server',
     expectReply: false,
     kind: 'individual',
   };
+  participants[idFor(organizerKey)] = saysTheSame(before, boss) ? before : boss;
 
   // The organizer already has an entry above, and an address must not appear
   // twice in the invite list, so drop both cases case-insensitively (#731).
@@ -396,18 +445,26 @@ export function buildParticipantMap(
     seen.add(key);
 
     const name = a.name?.trim();
-    participants[idFor(key)] = {
+    const guest: Participant = {
       '@type': 'Participant',
       ...(name ? { name } : {}),
       email,
       calendarAddress: `mailto:${email}`,
-      roles: { attendee: true },
+      roles: known.get(key)?.roles ?? { attendee: true },
       participationStatus: (options.askAgain ? undefined : known.get(key)?.status) ?? 'needs-action',
       scheduleAgent: 'server',
       expectReply: true,
-      kind: 'individual',
+      ...known.get(key)?.settings,
+      kind: known.get(key)?.kind ?? 'individual',
     };
+    const current = existing?.[known.get(key)?.id ?? ''];
+    participants[idFor(key)] = saysTheSame(current, guest) ? current : guest;
   });
+
+  // The editor lists attendees by address and can't show these.
+  for (const [id, p] of Object.entries(existing ?? {})) {
+    if (!getParticipantEmail(p).trim() && !p.roles?.owner && !(id in participants)) participants[id] = p;
+  }
 
   return participants;
 }

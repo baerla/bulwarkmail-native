@@ -2,8 +2,11 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createPersistStorage, memoizeSlice } from './persist-storage';
+import { accountsLoaded, useAccountStore } from './account-store';
+import { useSettingsStore } from './settings-store';
 import { t } from './locale-store';
 import { useNetworkStore } from './network-store';
+import { chosenSharedDefault } from '../lib/collection-defaults';
 import { friendlyLoadError } from '../lib/friendly-error';
 import type { ContactCard, AddressBook, AddressBookRights, StateChange, EmailAddress } from '../api/types';
 import {
@@ -38,6 +41,7 @@ import {
   isGroup,
   matchesContactSearch,
 } from '../lib/contact-utils';
+import { cardsForMemberKey, cleanGroupMembers, memberKeyFor, memberKeyMatchesContact } from '../lib/contact-related';
 import { sanitizeDisplayName, splitMailbox } from '../lib/rfc5322-mailbox';
 import { listPrincipals, supportsSharing } from '../api/files';
 import {
@@ -138,9 +142,10 @@ export interface ContactsState {
   renameKeyword: (oldKeyword: string, newKeyword: string) => Promise<void>;
   /**
    * Delete a category: take it off every contact that has it. Resolves to
-   * the contacts it came off, for an Undo (webmail 1.19 removeKeyword).
+   * the ids of the contacts it came off, for an Undo (webmail 1.19
+   * removeKeyword), and the names of those that kept it (a read-only one).
    */
-  removeKeyword: (keyword: string) => Promise<string[]>;
+  removeKeyword: (keyword: string) => Promise<{ ids: string[]; failed: string[] }>;
   /** Put a category back on these contacts (the Undo of removeKeyword). */
   addKeyword: (keyword: string, contactIds: string[]) => Promise<void>;
   moveContactsToAddressBook: (ids: string[], addressBookId: string) => Promise<void>;
@@ -178,7 +183,12 @@ export interface ContactsState {
   // read an existing book; the book is created lazily on the first add.
   loadTrustedSendersBook: (createIfMissing?: boolean) => Promise<void>;
   addToTrustedSendersBook: (email: string) => Promise<void>;
-  removeFromTrustedSendersBook: (email: string) => Promise<void>;
+  /**
+   * Ends the trust in a sender. A card that holds more than the address stays:
+   * it leaves the trusted book for the others it is in, or for the default
+   * one. Resolves to an undo that puts everything back.
+   */
+  removeFromTrustedSendersBook: (email: string) => Promise<() => Promise<void>>;
   isTrustedAddressBookSender: (email: string) => boolean;
 
   setSelectedCategory: (category: ContactCategory) => void;
@@ -252,8 +262,11 @@ export function withCard(contacts: ContactCard[], card: ContactCard): ContactCar
     : [...contacts, card];
 }
 
+// Kept with the account it was picked in (registry id): book and group ids
+// repeat across accounts.
 function persistCategory(category: ContactCategory): void {
-  void AsyncStorage.setItem(SELECTED_CATEGORY_STORAGE_KEY, JSON.stringify(category)).catch(
+  const stored = { ...category, login: useAccountStore.getState().activeAccountId };
+  void AsyncStorage.setItem(SELECTED_CATEGORY_STORAGE_KEY, JSON.stringify(stored)).catch(
     (err) => console.warn('[contacts-store] persist category failed', err),
   );
 }
@@ -271,6 +284,19 @@ export function collectContactEmails(contacts: ContactCard[]): string[] {
   return Array.from(seen);
 }
 
+/** What a card the trusted senders list made can hold: a name and one address. */
+const TRUST_CARD_FIELDS = new Set([
+  '@type', 'version', 'id', 'uid', 'addressBookIds', 'kind', 'name', 'emails', 'created', 'updated', 'prodId', 'language',
+]);
+
+/** Whether a card is only an entry of the trusted senders list, with nothing else to lose. */
+function isBareTrustCard(card: ContactCard): boolean {
+  if (card.kind && card.kind !== 'individual') return false;
+  if (Object.keys(card.emails ?? {}).length > 1) return false;
+  return Object.entries(card).every(([key, value]) => TRUST_CARD_FIELDS.has(key) || value == null
+    || (typeof value === 'object' && Object.keys(value).length === 0));
+}
+
 /** Parse "Name <email>" (or a bare address) into its parts. */
 function parseTrustedSenderInput(input: string): { name?: string; email: string } {
   const trimmed = input.trim();
@@ -278,58 +304,6 @@ function parseTrustedSenderInput(input: string): { name?: string; email: string 
   const name = angleMatch ? angleMatch[1].trim() : undefined;
   const email = (angleMatch ? angleMatch[2] : trimmed).toLowerCase().trim();
   return { name: name || undefined, email };
-}
-
-/**
- * Strip a deleted card's id / uid / `urn:uuid:` variants from every group's
- * member map so drawer counts and group views stop counting it until the next
- * full refresh (webmail cleanGroupMembers).
- */
-export function cleanGroupMembers(contacts: ContactCard[], removedIds: Set<string>): ContactCard[] {
-  const removedKeys = new Set<string>();
-  for (const c of contacts) {
-    if (!removedIds.has(c.id)) continue;
-    removedKeys.add(c.id);
-    if (c.uid) {
-      removedKeys.add(c.uid);
-      removedKeys.add(c.uid.startsWith('urn:uuid:') ? c.uid.slice(9) : c.uid);
-    }
-    if (c.originalId) removedKeys.add(c.originalId);
-  }
-  if (removedKeys.size === 0) return contacts;
-  return contacts.map((c) => {
-    let changed = false;
-    let next = c;
-    if (c.kind === 'group' && c.members) {
-      const newMembers: Record<string, boolean> = {};
-      for (const [key, val] of Object.entries(c.members)) {
-        const bareKey = key.startsWith('urn:uuid:') ? key.slice(9) : key;
-        if (removedKeys.has(key) || removedKeys.has(bareKey)) {
-          changed = true;
-        } else {
-          newMembers[key] = val;
-        }
-      }
-      if (changed) next = { ...next, members: newMembers };
-    }
-    if (c.relatedTo) {
-      let relChanged = false;
-      const newRelated: NonNullable<ContactCard['relatedTo']> = {};
-      for (const [key, val] of Object.entries(c.relatedTo)) {
-        const bareKey = key.startsWith('urn:uuid:') ? key.slice(9) : key;
-        if (removedKeys.has(key) || removedKeys.has(bareKey)) {
-          relChanged = true;
-        } else {
-          newRelated[key] = val;
-        }
-      }
-      if (relChanged) {
-        changed = true;
-        next = { ...next, relatedTo: Object.keys(newRelated).length > 0 ? newRelated : undefined };
-      }
-    }
-    return changed ? next : c;
-  });
 }
 
 /**
@@ -368,6 +342,10 @@ export function normalizeSuggestions(results: RecipientSuggestion[]): RecipientS
 let addressBooksPromise: Promise<void> | null = null;
 let contactsPromise: Promise<void> | null = null;
 let trustedSendersPromise: Promise<void> | null = null;
+/** The last load of the address books left out a shared account whose request failed. */
+let addressBooksIncomplete = false;
+/** The contacts changed, here or on the server, since the load in flight asked for them. */
+let contactsOutdated = false;
 let directoryPromise: Promise<void> | null = null;
 
 // One up with every reset (an account switch, a sign-out), as in the calendar
@@ -376,6 +354,11 @@ let directoryPromise: Promise<void> | null = null;
 // itself: landing after the switch, it put the previous account's cards and
 // books under the next one, and a loop of writes went on in the new account.
 let storeGeneration = 0;
+
+/** What is `held` of the shared accounts in `failed`: kept while their request fails. */
+function heldOf<T extends { accountId?: string; isShared?: boolean }>(held: T[], failed: ReadonlySet<string>): T[] {
+  return failed.size === 0 ? [] : held.filter((item) => item.isShared && !!item.accountId && failed.has(item.accountId));
+}
 
 /** The store was reset (another account) while a contacts write was under way. */
 export class ContactsAccountChangedError extends Error {
@@ -455,12 +438,35 @@ export const useContactsStore = create<ContactsState>()(
         };
       };
 
+      /**
+       * Takes deleted cards out of the list and out of the groups and related
+       * contacts that name them, and saves the changed `relatedTo` entries
+       * (#1707). A card that can't be saved keeps its entries on the server.
+       */
+      const dropDeleted = (deleted: ContactCard[]): void => {
+        // The list as it is now: others may have changed meanwhile, and a
+        // reload may have dropped the cards already.
+        const listed = get().contacts;
+        const ids = new Set(deleted.map((c) => c.id));
+        const present = new Set(listed.map((c) => c.id));
+        const before = [...listed, ...deleted.filter((c) => !present.has(c.id))];
+        const cleaned = cleanGroupMembers(before, ids, get().addressBooks);
+        contactsOutdated = true;
+        set({ contacts: cleaned.filter((c) => !ids.has(c.id)) });
+        cleaned.forEach((next, i) => {
+          if (ids.has(next.id) || next.relatedTo === before[i].relatedTo) return;
+          void get().updateContact(next.id, { relatedTo: next.relatedTo ?? {} }).catch(() => undefined);
+        });
+      };
+
       const loadAddressBooks = async (): Promise<void> => {
         const { stale } = generationGuard();
         try {
-          const addressBooks = (await fetchAllAddressBooks()) ?? [];
+          const failed = new Set<string>();
+          const addressBooks = (await fetchAllAddressBooks((accountId) => failed.add(accountId))) ?? [];
           if (stale()) return;
-          set({ addressBooks });
+          addressBooksIncomplete = failed.size > 0;
+          set({ addressBooks: [...addressBooks, ...heldOf(get().addressBooks, failed)] });
         } catch (err) {
           if (stale()) return;
           set({
@@ -497,12 +503,20 @@ export const useContactsStore = create<ContactsState>()(
 
         hydrate: async () => {
           if (get().hydrated) return;
+          const { stale } = generationGuard();
           try {
             const raw = await AsyncStorage.getItem(SELECTED_CATEGORY_STORAGE_KEY);
+            await accountsLoaded();
+            if (stale()) return;
             if (raw) {
-              const parsed = JSON.parse(raw) as ContactCategory;
+              const parsed = JSON.parse(raw) as ContactCategory & { login?: string | null };
               if (parsed && typeof parsed === 'object' && 'type' in parsed) {
-                set({ selectedCategory: parsed });
+                const { login, ...category } = parsed;
+                const { accounts, activeAccountId } = useAccountStore.getState();
+                // Stored without its account by earlier builds: certain only
+                // while there is one.
+                const own = login === undefined ? accounts.length <= 1 : login === activeAccountId;
+                if (own) set({ selectedCategory: category as ContactCategory });
               }
             }
           } catch (err) {
@@ -533,24 +547,38 @@ export const useContactsStore = create<ContactsState>()(
             // No books yet (a reset for another account, a first start): load
             // them with the cards. An account switch reloads only the cards,
             // so Settings > Contacts listed none until Refresh.
-            if (!addressBooksPromise && get().addressBooks.length === 0) void get().fetchAddressBooks();
+            if (!addressBooksPromise && (addressBooksIncomplete || get().addressBooks.length === 0)) void get().fetchAddressBooks();
             // Books first: AddressBook/get is the call that makes Stalwart mint
             // the default book, so ContactCard/query must never run alongside it.
             if (addressBooksPromise) await addressBooksPromise;
             if (stale()) return;
             set({ loading: true, error: null });
             try {
-              let contacts: ContactCard[];
               const filtered = !!filter && Object.keys(filter).length > 0;
-              if (filtered) {
-                const ids = (await queryContacts(filter)) ?? [];
-                contacts = ids.length > 0 ? ((await fetchContactsByIds(ids)) ?? []) : [];
-              } else {
-                contacts = (await fetchAllContacts()) ?? [];
+              for (;;) {
+                contactsOutdated = false;
+                let contacts: ContactCard[];
+                const failed = new Set<string>();
+                if (filtered) {
+                  const ids = (await queryContacts(filter)) ?? [];
+                  contacts = ids.length > 0 ? ((await fetchContactsByIds(ids)) ?? []) : [];
+                } else {
+                  contacts = (await fetchAllContacts((accountId) => failed.add(accountId))) ?? [];
+                }
+                if (stale()) return;
+                contacts = [...contacts, ...heldOf(get().contacts, failed)];
+                if (!contactsOutdated) {
+                  // From here on a change starts a load of its own.
+                  contactsPromise = null;
+                  // A filtered load leaves only some of the cards in state; a
+                  // shared account that failed is asked again on the next open.
+                  set({ contacts, loading: false, contactsFetchedAt: filtered || failed.size > 0 ? 0 : Date.now() });
+                  return;
+                }
+                // The answer may predate a change that came meanwhile, so it
+                // is read again. An empty list shows it until then.
+                set({ contactsFetchedAt: 0, ...(get().contacts.length === 0 ? { contacts } : {}) });
               }
-              if (stale()) return;
-              // A filtered load leaves only some of the cards in state.
-              set({ contacts, loading: false, contactsFetchedAt: filtered ? 0 : Date.now() });
             } catch (err) {
               if (stale()) return;
               set({
@@ -595,6 +623,7 @@ export const useContactsStore = create<ContactsState>()(
             await get().fetchAddressBooks();
           }
           if (contactChanged) {
+            contactsOutdated = true;
             await get().refresh();
           }
         },
@@ -609,6 +638,7 @@ export const useContactsStore = create<ContactsState>()(
             : await write(contact);
           const created = tagCreated(saved, book);
           check();
+          contactsOutdated = true;
           set({ contacts: withCard(get().contacts, created) });
           requestDeviceSync(CONTACTS_AUTHORITY);
           return created;
@@ -626,6 +656,7 @@ export const useContactsStore = create<ContactsState>()(
             await write(patch);
           }
           check();
+          contactsOutdated = true;
           set({
             contacts: get().contacts.map((c) => {
               if (c.id !== id) return c;
@@ -655,24 +686,17 @@ export const useContactsStore = create<ContactsState>()(
         deleteContact: async (id) => {
           const { check } = generationGuard();
           const { originalId, accountId } = contactTarget(id);
-          const before = get().contacts;
-          const cleaned = cleanGroupMembers(before, new Set([id]));
+          const card = get().contacts.find((c) => c.id === id);
           await apiDeleteContacts([originalId], accountId);
           check();
-          set({ contacts: cleaned.filter((c) => c.id !== id) });
-          // Best-effort persist scrubbed relatedTo references on writable cards (#1707).
-          for (let i = 0; i < before.length; i++) {
-            const orig = before[i];
-            const next = cleaned[i];
-            if (orig.id !== id && orig.relatedTo !== next.relatedTo) {
-              void get().updateContact(orig.id, { relatedTo: next.relatedTo ?? {} }).catch(() => undefined);
-            }
-          }
+          contactsOutdated = true;
+          if (card) dropDeleted([card]);
           requestDeviceSync(CONTACTS_AUTHORITY);
         },
 
         bulkDelete: async (ids) => {
           if (ids.length === 0) return;
+          const cards = get().contacts.filter((c) => ids.includes(c.id));
           // Group by owning account; each account gets one ContactCard/set.
           const byAccount = new Map<string | undefined, Array<{ id: string; originalId: string }>>();
           for (const id of ids) {
@@ -700,10 +724,9 @@ export const useContactsStore = create<ContactsState>()(
             }
           }
           check();
-          set({
-            contacts: cleanGroupMembers(get().contacts, removed).filter((c) => !removed.has(c.id)),
-            ...(failed > 0 ? { error: `Failed to delete ${failed} contact${failed === 1 ? '' : 's'}` } : {}),
-          });
+          contactsOutdated = true;
+          if (removed.size > 0) dropDeleted(cards.filter((c) => removed.has(c.id)));
+          if (failed > 0) set({ error: `Failed to delete ${failed} contact${failed === 1 ? '' : 's'}` });
           if (removed.size > 0) requestDeviceSync(CONTACTS_AUTHORITY);
         },
 
@@ -725,6 +748,7 @@ export const useContactsStore = create<ContactsState>()(
             const { uid: _uid, ...patch } = data;
             await apiUpdateContact(serverId, patch, accountId);
             check();
+            contactsOutdated = true;
             const storeId = accountId ? namespaceId(accountId, serverId) : serverId;
             if (!get().contacts.some((c) => c.id === storeId)) {
               refetch = true;
@@ -757,6 +781,7 @@ export const useContactsStore = create<ContactsState>()(
                 continue;
               }
               check();
+              contactsOutdated = true;
               set({ contacts: withCard(get().contacts, created) });
               imported++;
             } catch (err) {
@@ -804,12 +829,15 @@ export const useContactsStore = create<ContactsState>()(
           const affected = get().contacts.filter((c) => c.keywords?.[oldKw]);
           const failed: string[] = [];
           let updated = 0;
+          const { check } = generationGuard();
           for (const contact of affected) {
             const { [oldKw]: _old, ...rest } = contact.keywords || {};
             try {
               await get().updateContact(contact.id, { keywords: { ...rest, [newKw]: true } });
               updated += 1;
             } catch {
+              // The ids left name other contacts in the next account.
+              check();
               const name = getContactDisplayName(contact) || contact.id;
               failed.push(name);
             }
@@ -827,17 +855,28 @@ export const useContactsStore = create<ContactsState>()(
 
         removeKeyword: async (keyword) => {
           const kw = keyword.trim();
-          if (!kw) return [];
-          const done: string[] = [];
+          const ids: string[] = [];
+          const failed: string[] = [];
+          if (!kw) return { ids, failed };
+          const { check } = generationGuard();
           for (const contact of get().contacts.filter((c) => c.keywords?.[kw])) {
             const { [kw]: _gone, ...rest } = contact.keywords || {};
             // Through the normal update, so each contact goes to its own account.
-            await get().updateContact(contact.id, { keywords: rest });
-            done.push(contact.id);
+            try {
+              await get().updateContact(contact.id, { keywords: rest });
+              ids.push(contact.id);
+            } catch (err) {
+              // The ids left name other contacts in the next account.
+              check();
+              console.warn('[contacts-store] removing a category failed for one contact', err);
+              failed.push(getContactDisplayName(contact) || contact.id);
+            }
           }
           const category = get().selectedCategory;
-          if (category.type === 'keyword' && category.keyword === kw) get().setSelectedCategory({ type: 'all' });
-          return done;
+          if (failed.length === 0 && category.type === 'keyword' && category.keyword === kw) {
+            get().setSelectedCategory({ type: 'all' });
+          }
+          return { ids, failed };
         },
 
         addKeyword: async (keyword, contactIds) => {
@@ -864,6 +903,7 @@ export const useContactsStore = create<ContactsState>()(
             if (sourceAccount === targetAccount) {
               await apiUpdateContact(source.originalId, { addressBookIds: { [target.originalId]: true } }, source.accountId);
               check();
+              contactsOutdated = true;
               set({
                 contacts: get().contacts.map((c) =>
                   c.id === id ? { ...c, addressBookIds: { [addressBookId]: true } } : c,
@@ -872,17 +912,24 @@ export const useContactsStore = create<ContactsState>()(
             } else {
               // Cross-account: create in the target account, then delete the source.
               const { id: _id, addressBookIds: _ab, uid: _uid, created: _c, updated: _u, ...data } = stripClientFields(contact);
+              // The list may come from the cache, which keeps no media: read
+              // it, and move nothing when that fails.
+              const current = await apiGetContactMedia(source.originalId, source.accountId);
+              check();
+              if (current === undefined) throw new Error('The contact no longer exists');
+              delete data.media;
               // A blobId names a photo in the source account and need not
               // resolve for the target one; send the bytes. If a download
               // fails the entry goes as it is: the create then either resolves
               // it or fails, and the source card is only deleted after a
               // successful create.
-              const media = await inlineContactMedia(contact, 'keep');
+              const media = await inlineContactMedia({ ...contact, media: current ?? undefined }, 'keep');
               if (media) data.media = media;
               check();
               const created = tagCreated(await apiCreateContact(data, target.originalId, target.accountId), target.book);
               check();
               await apiDeleteContacts([source.originalId], source.accountId);
+              contactsOutdated = true;
               set({ contacts: get().contacts.map((c) => (c.id === id ? created : c)) });
             }
           }
@@ -896,9 +943,7 @@ export const useContactsStore = create<ContactsState>()(
           for (const id of contactIds) {
             const contact = get().contacts.find((c) => c.id === id);
             if (!contact || isGroup(contact)) continue;
-            // Members are referenced by UID (RFC 9553 §2.1.6); fall back to the
-            // id for legacy cards that never got one (#644).
-            members[contact.uid || contact.originalId || contact.id] = true;
+            members[memberKeyFor(contact, group)] = true;
           }
           await get().updateContact(groupId, { members });
         },
@@ -908,11 +953,12 @@ export const useContactsStore = create<ContactsState>()(
           if (!trimmed) throw new Error('Group name is required');
           const bookId = addressBookId || get().getDefaultAddressBookId();
           if (!bookId) throw new Error('No address book available');
+          const { accountId } = bookTarget(bookId);
           const members: Record<string, boolean> = {};
           for (const id of memberIds) {
             const contact = get().contacts.find((c) => c.id === id);
             if (!contact || isGroup(contact)) continue;
-            members[contact.uid || contact.originalId || contact.id] = true;
+            members[memberKeyFor(contact, { accountId })] = true;
           }
           return get().createContact(
             {
@@ -977,6 +1023,7 @@ export const useContactsStore = create<ContactsState>()(
           // The confirmation names the cards that go with it.
           await apiDeleteAddressBook(originalId, accountId, { removeContents: true });
           check();
+          contactsOutdated = true;
           // The server destroys the cards filed in the book along with it, so
           // drop them from the cache instead of leaving orphans under "All".
           set({
@@ -1027,6 +1074,10 @@ export const useContactsStore = create<ContactsState>()(
 
         getDefaultAddressBookId: () => {
           const books = get().addressBooks;
+          const chosen = chosenSharedDefault(
+            'book', books, useAccountStore.getState().activeAccountId, useSettingsStore.getState().sharedCollectionDefaults,
+          );
+          if (chosen) return chosen.id;
           const own = books.filter((b) => !b.isShared && b.myRights?.mayWrite !== false);
           const candidates = own.length > 0 ? own : books.filter((b) => b.myRights?.mayWrite !== false);
           return (candidates.find((b) => b.isDefault) || candidates[0])?.id ?? null;
@@ -1226,16 +1277,51 @@ export const useContactsStore = create<ContactsState>()(
         removeFromTrustedSendersBook: async (input) => {
           const { email } = parseTrustedSenderInput(input);
           const bookId = get().trustedSendersBookId;
-          if (!bookId || !email) return;
+          if (!bookId || !email) return async () => undefined;
           const { check } = generationGuard();
           const cards = await getContactsInBook(bookId);
           check();
           const matches = cards.filter((c) =>
             c.emails && Object.values(c.emails).some((e) => e.address?.toLowerCase().trim() === email));
-          if (matches.length > 0) await apiDeleteContacts(matches.map((m) => m.id));
+          const otherBooks = (c: ContactCard) => Object.fromEntries(
+            Object.entries(c.addressBookIds ?? {}).filter(([id, inBook]) => inBook && id !== bookId));
+          const filedElsewhere = (c: ContactCard) => Object.keys(otherBooks(c)).length > 0;
+          const bare = matches.filter((c) => !filedElsewhere(c) && isBareTrustCard(c));
+          const kept = matches.filter((c) => !bare.includes(c));
+          let home: string | undefined;
+          if (!kept.every(filedElsewhere)) {
+            const books = ((await fetchPrimaryAddressBooks()) ?? [])
+              .filter((b) => b.name !== TRUSTED_SENDERS_BOOK_NAME && b.id !== bookId && b.myRights?.mayWrite !== false);
+            check();
+            home = (books.find((b) => b.isDefault) ?? books[0])?.id;
+            if (!home) throw new Error('No address book to keep the contact in');
+          }
+
+          const file = async (id: string, addressBookIds: Record<string, boolean>) => {
+            await apiUpdateContact(id, { addressBookIds });
+            check();
+            contactsOutdated = true;
+            set({ contacts: get().contacts.map((c) => (c.id === id && !c.isShared ? { ...c, addressBookIds } : c)) });
+          };
+          for (const c of kept) await file(c.id, filedElsewhere(c) ? otherBooks(c) : { [home!]: true });
+          if (bare.length > 0) await apiDeleteContacts(bare.map((c) => c.id));
           check();
-          set({ trustedSenderEmails: get().trustedSenderEmails.filter((e) => e !== email) });
+          // The other addresses of a card that left the book are off the list too.
+          const stillTrusted = new Set(collectContactEmails(cards.filter((c) => !matches.includes(c))));
+          const ended = new Set([email, ...collectContactEmails(matches)].filter((e) => !stillTrusted.has(e)));
+          set({ trustedSenderEmails: get().trustedSenderEmails.filter((e) => !ended.has(e)) });
           if (matches.length > 0) requestDeviceSync(CONTACTS_AUTHORITY);
+
+          return async () => {
+            check();
+            for (const c of kept) await file(c.id, c.addressBookIds);
+            const back = collectContactEmails(kept).filter((e) => !get().trustedSenderEmails.includes(e));
+            set({ trustedSenderEmails: [...get().trustedSenderEmails, ...back] });
+            if (kept.length > 0) requestDeviceSync(CONTACTS_AUTHORITY);
+            // Does nothing when a card put back has the address.
+            const name = bare[0]?.name?.full;
+            await get().addToTrustedSendersBook(name ? `${name} <${email}>` : input);
+          };
         },
 
         isTrustedAddressBookSender: (email) =>
@@ -1251,6 +1337,7 @@ export const useContactsStore = create<ContactsState>()(
           // The next account's first load must not join one still under way
           // for this one.
           addressBooksPromise = null;
+          addressBooksIncomplete = false;
           contactsPromise = null;
           trustedSendersPromise = null;
           directoryPromise = null;
@@ -1258,6 +1345,9 @@ export const useContactsStore = create<ContactsState>()(
             addressBooks: [],
             contacts: [],
             selectedCategory: { type: 'all' },
+            // The stored category is the one the app was closed with, not
+            // the next account's.
+            hydrated: true,
             loading: false,
             error: null,
             contactsFetchedAt: 0,
@@ -1346,23 +1436,6 @@ export function selectCreateTargetBookId(
   return book && book.myRights?.mayWrite !== false ? book.id : undefined;
 }
 
-function bareContactKey(key: string): string {
-  const withoutMail = key.replace(/^urn:uuid:/i, '');
-  const colonIdx = withoutMail.indexOf(':');
-  return colonIdx > 0 && !withoutMail.includes('@') ? withoutMail.slice(colonIdx + 1) : withoutMail;
-}
-
-function memberKeyMatchesContact(key: string, contact: ContactCard): boolean {
-  const bare = bareContactKey(key);
-  if (key === contact.id || bare === contact.id || bare === bareContactKey(contact.id)) return true;
-  if (contact.originalId && (key === contact.originalId || bare === contact.originalId)) return true;
-  if (contact.uid) {
-    const bareUid = contact.uid.replace(/^urn:uuid:/i, '');
-    if (key === contact.uid || bare === contact.uid || bare === bareUid) return true;
-  }
-  return false;
-}
-
 function extractAddressMember(key: string): string | null {
   const stripped = key.trim().replace(/^mailto:/i, '');
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(stripped) ? stripped : null;
@@ -1373,7 +1446,8 @@ export function selectGroupMembers(state: Pick<ContactsState, 'contacts'>, group
   if (!group?.members) return [];
   const memberKeys = Object.keys(group.members).filter((k) => group.members![k]);
   if (memberKeys.length === 0) return [];
-  return state.contacts.filter((c) => memberKeys.some((k) => memberKeyMatchesContact(k, c)));
+  const members = new Set(memberKeys.flatMap((k) => cardsForMemberKey(k, group, state.contacts)));
+  return state.contacts.filter((c) => members.has(c));
 }
 
 /**
@@ -1392,7 +1466,7 @@ export function selectAddressOnlyGroupMembers(
   for (const key of memberKeys) {
     const addr = extractAddressMember(key);
     if (!addr) continue;
-    if (state.contacts.some((c) => memberKeyMatchesContact(key, c))) continue;
+    if (cardsForMemberKey(key, group, state.contacts).length > 0) continue;
     const norm = addr.toLowerCase();
     if (!seen.has(norm)) {
       seen.add(norm);
@@ -1419,7 +1493,8 @@ export function selectGroupsForContact(
     if (!isGroup(g) || g.id === contact.id || !g.members) return false;
     for (const [key, active] of Object.entries(g.members)) {
       if (!active) continue;
-      if (memberKeyMatchesContact(key, contact)) return true;
+      if (memberKeyMatchesContact(key, contact)
+        && cardsForMemberKey(key, g, state.contacts).some((c) => c.id === contact.id)) return true;
       const addr = extractAddressMember(key);
       if (addr && emails.has(addr.toLowerCase())) return true;
     }

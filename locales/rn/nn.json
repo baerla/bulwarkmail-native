@@ -219,6 +219,10 @@
       "created_on": "Oppretta {date}",
       "duplicate_failed": "Klarte ikkje duplisere",
       "duplicate_no_book": "Kan ikkje duplisere utan ei adressebok.",
+      "gender_animate": "Levande",
+      "gender_common": "Felleskjønn",
+      "gender_inanimate": "Ikkje-levande",
+      "gender_neuter": "Inkjekjønn",
       "no_address_book": "Inga adressebok",
       "not_found": "Fann ikkje kontakten",
       "open_dialer_failed": "Klarte ikkje opne telefonappen",
@@ -384,6 +388,7 @@
     "save_draft": "Lagre utkast",
     "save_failed_no_drafts": "Det finst inga Utkast-mappe å lagre dette utkastet i.",
     "save_failed_no_identity": "Klarte ikkje laste avsendaridentitetane dine, så dette utkastet kan ikkje lagrast. Sjekk tilkoplinga, eller kopier teksten før du lukkar.",
+    "save_without_failed_files": "Utkastet blir lagra utan filene som ikkje kunne lastast opp.",
     "schedule_custom": "Vel dato og tid …",
     "schedule_in_1h": "Om 1 time",
     "schedule_in_3h": "Om 3 timar",
@@ -401,6 +406,11 @@
     "secure_missing_keys": "Ingen nøkkel for {recipients}. Importer ein under Innstillingar → Kryptering.",
     "secure_no_key": "Det finst ingen nøkkel for {email} på denne eininga. Importer ein under Innstillingar → Kryptering.",
     "secure_offline": "Signerte eller krypterte meldingar kan ikkje vente i utboksen. Send meldinga når du er tilkopla.",
+    "bcc_not_sent": "Ikkje sendt til desse blindkopimottakarane: {recipients}",
+    "bcc_unconfirmed": "Ikkje stadfesta for desse blindkopimottakarane, som kanskje alt har meldinga: {recipients}",
+    "bcc_not_cancelled": "Desse blindkopimottakarane får meldinga likevel: {recipients}",
+    "draft_encrypted_note": "Kryptert utkast. Opne det i Bulwark med nøkkelen din låst opp.",
+    "readable_draft_left": "Ein tidlegare versjon av dette utkastet ligg framleis i Utkast, ukryptert. Slett han der.",
     "secure_unlock_reason": "Nøkkelen din signerer denne meldinga.",
     "send_now": "Send no",
     "send_timeout_body": "Meldinga kan allereie vere send. Sjekk Sendt-mappa før du sender ho på nytt.",
@@ -570,6 +580,7 @@
   "encryption": {
     "armored_key": "ASCII-armert nøkkel",
     "banner": {
+      "cert_expired": "Sertifikatet har gått ut etter at meldinga vart motteken.",
       "checking": "Sjekkar kryptering og signatur …",
       "decrypted": "Dekryptert ({kind})",
       "failed": "Klarte ikkje dekryptere: {reason}",
@@ -578,12 +589,20 @@
       "key_offered": "Meldinga inneheld ein offentleg nøkkel for {email}. Fingeravtrykk: {fingerprint}",
       "locked": "Kryptert ({kind}). Lås opp nøkkelen din for å lese ho.",
       "no_key": "Kryptert ({kind}) til ein nøkkel som ikkje er på denne eininga.",
+      "not_downloaded": "Meldinga kunne ikkje lastast ned, så krypteringa og signaturen er ikkje sjekka.",
+      "partly_signed": "Berre ein del av denne meldinga er signert; signaturen dekkjer ikkje heile meldinga",
       "save_key": "Lagre nøkkel for {email}",
       "save_key_failed": "Klarte ikkje lagre nøkkelen",
       "self_signed": "Sertifikatet er sjølvsignert, ikkje utferda av ein kjend instans.",
       "signed": "Gyldig signatur ({kind})",
       "signed_by": "Gyldig signatur ({kind}) frå {signer}",
       "signer_mismatch": "Den som har signert, er ikkje avsendaren som står i Frå.",
+      "signer_unnamed": "Nøkkelen eller sertifikatet til underskrivaren har inga e-postadresse og kan difor ikkje knytast til avsendaren som er vist under Frå.",
+      "signer_unverified": "Signaturen stemmer, underskrivaren er ikkje stadfesta",
+      "too_large": "Meldinga er større enn {size}, så appen dekrypterer ho ikkje og sjekkar ikkje signaturen.",
+      "trust": "Stol på",
+      "trust_message": "Meldingar som er signerte med dette sertifikatet, blir viste som stadfesta når dei kjem frå {emails}. Appen bruker det òg til å kryptere meldingar til desse adressene. Samanlikn fingeravtrykket med avsendaren først.\n\nSHA-256: {fingerprint}",
+      "trust_title": "Stole på dette sertifikatet?",
       "unknown_key": "Signert ({kind}) med ein nøkkel du ikkje har importert.",
       "unsupported": "Kryptert med {algorithm}, som appen ikkje kan dekryptere."
     },
@@ -845,10 +864,12 @@
     }
   },
   "notifications": {
+    "none_in_spam": "Ikkje endra: Ingen av desse meldingane ligg i Søppelpost.",
     "vacation_filters_off": "Fråværsinnstillingane er lagra, men filtera dine er slått av. Lagre igjen for å slå dei på att.",
     "archive_own_copies": "{count, plural, one {Ikkje arkivert: Du sende denne meldinga, så ho vert liggjande i Sendt.} other {Ikkje arkivert: Du sende desse meldingane, så dei vert liggjande i Sendt.}}",
     "row_only_drafts": "{count, plural, one {Ikkje endra: Dette er eit utkast. Opne Utkast for å endre det.} other {Ikkje endra: Dette er utkast. Opne Utkast for å endre dei.}}",
-    "spam_own_copies": "{count, plural, one {Ikkje rapportert som søppelpost: Du sende denne meldinga.} other {Ikkje rapportert som søppelpost: Du sende desse meldingane.}}"
+    "spam_own_copies": "{count, plural, one {Ikkje rapportert som søppelpost: Du sende denne meldinga.} other {Ikkje rapportert som søppelpost: Du sende desse meldingane.}}",
+    "view_moved": "Ikkje endra: Ei anna mappe vart opna i mellomtida."
   },
   "offline": {
     "banner": "Du er fråkopla",
@@ -1250,7 +1271,8 @@
         "description_synced_mobile": "Eksternt innhald blir alltid lasta for avsendarar på denne lista. {count} synkronisert via adresseboka di.",
         "sync_add_failed": "Klarte ikkje synkronisere til adresseboka",
         "sync_remove_failed": "Klarte ikkje fjerne frå adresseboka",
-        "synced_badge": "Synkronisert via adresseboka"
+        "synced_badge": "Synkronisert via adresseboka",
+        "undo_other_account": "Denne avsendaren stod i adresseboka til ein annan konto. Byt tilbake til den kontoen for å leggje til avsendaren igjen."
       },
       "mark_read_on_reply": {
         "description": "Ei melding du svarar på eller vidaresender, vert merkt som lesen, òg når meldingar aldri vert merkte som lesne ved opning.",
@@ -1495,6 +1517,7 @@
       "nothing_cached": "Ingenting mellomlagra enno",
       "queued_changes": "{count, plural, one {# endring} other {# endringar}} ventar på synkronisering",
       "scanning": "Skannar ny e-post …",
+      "show_banner": "Vis banner for synkronisering til fråkopla bruk",
       "sync_now": "Synkroniser no",
       "synced": "Synkronisert {when}",
       "syncing": "Synkroniserer …",
@@ -1600,6 +1623,7 @@
         "disable_hint_code": "Skriv inn passordet ditt og ein kode frå autentiseringsappen for å slå av tofaktorautentisering.",
         "enable_error": "Klarte ikkje slå på tofaktorautentisering.",
         "enabled_message": "Du blir beden om ein kode neste gong du loggar inn.",
+        "enabled_sign_in_again": "Logg inn igjen med passordet ditt og ein kode frå autentiseringsappen.",
         "enabled_title": "Tofaktor er slått på",
         "enrol_hint": "Legg til denne løyndomen i autentiseringsappen, og skriv så inn den 6-sifra koden for å stadfeste.",
         "inactive": "Inaktiv",

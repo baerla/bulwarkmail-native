@@ -213,6 +213,10 @@
       "created_on": "Oluşturulma: {date}",
       "duplicate_failed": "Çoğaltılamadı",
       "duplicate_no_book": "Adres defteri olmadan çoğaltılamaz.",
+      "gender_animate": "Canlı",
+      "gender_common": "Ortak",
+      "gender_inanimate": "Cansız",
+      "gender_neuter": "Nötr",
       "no_address_book": "Adres defteri yok",
       "not_found": "Kişi bulunamadı",
       "open_dialer_failed": "Telefon uygulaması açılamıyor",
@@ -385,6 +389,7 @@
     "save_draft": "Taslağı kaydet",
     "save_failed_no_drafts": "Bu taslağın kaydedileceği bir Taslaklar klasörü yok.",
     "save_failed_no_identity": "Gönderen kimlikleriniz yüklenemediği için bu taslak kaydedilemiyor. Bağlantınızı kontrol edin veya kapatmadan önce metninizi kopyalayın.",
+    "save_without_failed_files": "Taslak, yüklenemeyen dosyalar olmadan kaydedilir.",
     "schedule_custom": "Tarih ve saat seç…",
     "schedule_in_1h": "1 saat sonra",
     "schedule_in_3h": "3 saat sonra",
@@ -427,6 +432,11 @@
     "secure_missing_keys": "{recipients} için anahtar yok. Ayarlar → Şifreleme bölümünden bir anahtar içe aktarın.",
     "secure_no_key": "Bu cihazda {email} için anahtar yok. Ayarlar → Şifreleme bölümünden bir anahtar içe aktarın.",
     "secure_offline": "İmzalı veya şifreli iletiler Giden Kutusu'nda bekleyemez. Çevrimiçi olduğunuzda gönderin.",
+    "bcc_not_sent": "Şu Bcc alıcılara gönderilmedi: {recipients}",
+    "bcc_unconfirmed": "Şu Bcc alıcılar için onaylanmadı, ileti onlara ulaşmış olabilir: {recipients}",
+    "bcc_not_cancelled": "Şu Bcc alıcılar iletiyi yine de alır: {recipients}",
+    "draft_encrypted_note": "Şifreli taslak. Anahtarınızın kilidi açıkken Bulwark'ta açın.",
+    "readable_draft_left": "Bu taslağın önceki bir sürümü hâlâ şifrelenmemiş olarak Taslaklar klasöründe. Oradan silin.",
     "secure_unlock_reason": "Anahtarınız bu iletiyi imzalar.",
     "send_unconfirmed_body": "Sunucu gönderimi onaylamadı. Tekrar göndermeden önce Gönderilenler klasörünüzü kontrol edin. Taslağınız saklandı.",
     "send_unconfirmed_title": "Gönderim onaylanmadı",
@@ -1069,7 +1079,8 @@
         "description_synced_mobile": "Bu listedeki göndericiler için harici içerik her zaman yüklenir. Adres defteriniz aracılığıyla senkronize edilen: {count}.",
         "sync_add_failed": "Adres defteriyle senkronize edilemedi",
         "sync_remove_failed": "Adres defterinden kaldırılamadı",
-        "synced_badge": "Adres defteri aracılığıyla senkronize edildi"
+        "synced_badge": "Adres defteri aracılığıyla senkronize edildi",
+        "undo_other_account": "Bu gönderen başka bir hesabın adres defterindeydi. Yeniden eklemek için o hesaba geri dönün."
       },
       "disable_threading": {
         "description": "E-postaları konuşmaya göre gruplamak yerine ayrı iletiler olarak göster",
@@ -1281,6 +1292,7 @@
       "nothing_cached": "Henüz önbellekte bir şey yok",
       "queued_changes": "{count, plural, one {# değişiklik} other {# değişiklik}} senkronizasyonu bekliyor",
       "scanning": "Son postalar taranıyor…",
+      "show_banner": "Çevrimdışı senkronizasyon bandını göster",
       "sync_now": "Şimdi senkronize et",
       "syncing": "Senkronize ediliyor…",
       "title": "Çevrimdışı posta",
@@ -1374,6 +1386,7 @@
         "disable_hint": "İki faktörlü kimlik doğrulamayı kapatmak için parolanızı girin.",
         "enable_error": "İki faktörlü kimlik doğrulama etkinleştirilemedi.",
         "enabled_message": "Bir sonraki girişte sizden kod istenecek.",
+        "enabled_sign_in_again": "Parolanız ve kimlik doğrulayıcı uygulamanızdan bir kodla tekrar giriş yapın.",
         "enabled_title": "İki faktörlü doğrulama etkin",
         "enrol_hint": "Bu gizli anahtarı kimlik doğrulayıcı uygulamanıza ekleyin, ardından onaylamak için 6 haneli kodu girin.",
         "inactive": "Devre dışı",
@@ -1702,15 +1715,24 @@
       "invalid_reason": "Geçersiz imza ({kind}): {reason}",
       "locked": "Şifreli ({kind}). Okumak için anahtarınızın kilidini açın.",
       "no_key": "Bu cihazda olmayan bir anahtar için şifrelenmiş ({kind}).",
+      "not_downloaded": "İleti indirilemedi, bu yüzden şifrelemesi ve imzası kontrol edilmedi.",
       "self_signed": "Sertifika kendi kendine imzalanmış; bilinen bir yetkili tarafından verilmemiş.",
       "signed": "Geçerli imza ({kind})",
       "signed_by": "Geçerli imza ({kind}), imzalayan: {signer}",
       "signer_mismatch": "İmzalayan, Kimden alanında gösterilen gönderici değil.",
+      "too_large": "İleti {size} sınırını aşıyor, bu yüzden uygulama şifresini çözmüyor ve imzasını kontrol etmiyor.",
       "unknown_key": "İçe aktarmadığınız bir anahtarla imzalanmış ({kind}).",
       "unsupported": "Uygulamanın çözemediği {algorithm} ile şifrelenmiş.",
       "key_offered": "İleti, {email} için bir ortak anahtar içeriyor. Parmak izi: {fingerprint}",
       "save_key": "{email} için anahtarı kaydet",
-      "save_key_failed": "Anahtar kaydedilemedi"
+      "save_key_failed": "Anahtar kaydedilemedi",
+      "signer_unverified": "İmza eşleşiyor, imzalayan doğrulanmadı",
+      "trust_title": "Bu sertifikaya güvenilsin mi?",
+      "trust_message": "Bu sertifikayla imzalanan iletiler {emails} adresinden geldiğinde doğrulanmış olarak gösterilir. Uygulama bu adreslere gönderilen iletileri de bu sertifikayla şifreler. Önce parmak izini gönderenle karşılaştırın.\n\nSHA-256: {fingerprint}",
+      "trust": "Güven",
+      "signer_unnamed": "İmzalayanın anahtarında veya sertifikasında e-posta adresi yok; bu nedenle Kimden alanında gösterilen gönderenle eşleştirilemiyor.",
+      "partly_signed": "Bu iletinin yalnızca bir kısmı imzalı; imza iletinin tamamını kapsamıyor",
+      "cert_expired": "Sertifikanın süresi, ileti geldikten sonra doldu."
     },
     "check_description": "PGP ve S/MIME'ın kullandığı tüm algoritmaları bu cihazda çalıştırır.",
     "check_run": "Kontrolü çalıştır",
@@ -1766,7 +1788,9 @@
     "wrong_passphrase": "Bu parola doğru değil."
   },
   "notifications": {
-    "vacation_filters_off": "Ofis dışında ayarları kaydedildi, ancak filtreleriniz kapalı. Yeniden açmak için tekrar kaydedin."
+    "none_in_spam": "Değiştirilmedi: Bu iletilerin hiçbiri Spam klasöründe değil.",
+    "vacation_filters_off": "Ofis dışında ayarları kaydedildi, ancak filtreleriniz kapalı. Yeniden açmak için tekrar kaydedin.",
+    "view_moved": "Değiştirilmedi: Bu arada başka bir klasör açıldı."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "Sunucu, {account} için kaydedilmiş girişi artık kabul etmiyor. Tekrar giriş yapana kadar bu hesabın postaları bu cihazda gizli kalır."

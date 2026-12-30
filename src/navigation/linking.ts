@@ -103,7 +103,7 @@ export function parseDeepLink(url: string): DeepLink | null {
   if (!url) return null;
   if (isSignInSchemeUrl(url)) return null;
   if (/^mailto:/i.test(url)) {
-    const parsed = parseMailtoUrl(url);
+    const parsed = parseMailtoUrl(url, { forComposer: true });
     if (!parsed) return null;
     return {
       kind: 'compose',
@@ -217,16 +217,16 @@ export function parseDeepLink(url: string): DeepLink | null {
     case 'settings':
       return { kind: 'settings', tab: kind ? decodeSegment(kind) : undefined };
     case 'compose': {
-      const to = search.get('to');
       // URLSearchParams has already decoded the values; re-encode them for
       // the mailto parser, which keeps `+` literal (toString() would write
-      // spaces as `+`). The recipients come from the `to=` param alone.
+      // spaces as `+`).
       const query = Array.from(search, ([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
-      const parsed = to ? parseMailtoUrl(`mailto:?${query}`) : null;
+      const parsed = parseMailtoUrl(`mailto:?${query}`);
       return {
         kind: 'compose',
         to: toAddresses(parsed?.to ?? []),
         cc: toAddresses(parsed?.cc ?? []),
+        ...(parsed?.bcc.length ? { bcc: toAddresses(parsed.bcc) } : {}),
         subject: parsed?.subject ?? search.get('subject') ?? undefined,
         body: parsed?.body ?? search.get('body') ?? undefined,
       };

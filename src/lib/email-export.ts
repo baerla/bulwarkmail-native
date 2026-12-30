@@ -1,4 +1,4 @@
-import { Alert, Platform } from 'react-native';
+import { Alert, NativeModules, Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Sharing from 'expo-sharing';
@@ -15,6 +15,7 @@ import {
 } from './download-filename';
 import { getClientCertAlias, secureFetch } from './client-cert';
 import { sniffImageMime } from './email-html';
+import { safeAttachmentName } from './file-name-rules';
 import { stripBidiControls } from './bidi';
 import { singleLine } from './single-line';
 import { ANDROID_PACKAGE_MIME, handoffMimeType } from './file-preview';
@@ -59,13 +60,6 @@ export function attachmentSaveName(email: Email, name: string | undefined, type:
   return attachmentDownloadFilename(email, { name, type }, attachmentFileOptions());
 }
 
-function safeAttachmentName(name: string | undefined, type: string | undefined): string {
-  const fallbackExt = type?.split('/')[1]?.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
-  const cleaned = stripBidiControls(name ?? '').replace(/[\\/:*?"<>|]/g, '_').trim();
-  if (cleaned) return cleaned.slice(0, 120);
-  return `attachment.${fallbackExt}`;
-}
-
 // ─── Temp-file housekeeping ─────────────────────────────────────────────
 
 // Every temp file we hand to another app lives in one sub-directory of the
@@ -80,14 +74,40 @@ function ensureDir(dir: Directory): void {
   } catch { /* best effort - the download will surface a real error */ }
 }
 
-function deleteQuietly(file: File): void {
+function deleteQuietly(file: { readonly exists: boolean; delete(): void }): void {
   try {
     if (file.exists) file.delete();
   } catch { /* already gone or still in use - the sweep gets it later */ }
 }
 
-// Folders the in-app preview downloads into (see cachePreviewFile).
-const PREVIEW_DIR_PREFIX = 'preview-';
+// Every temp file gets a folder of its own with this prefix (see cacheBlobFile).
+const TEMP_DIR_PREFIX = 'preview-';
+// The folders of files unpacked from an archive (see writePreviewPieces).
+const UNPACKED_DIR_PREFIX = `${TEMP_DIR_PREFIX}unpacked-`;
+
+/** How much of the files unpacked earlier stays when another one is unpacked. */
+const UNPACKED_KEEP_BYTES = 250 * 1024 * 1024;
+
+/**
+ * Drop the oldest unpacked files over UNPACKED_KEEP_BYTES. One handed to
+ * another app is not deleted afterwards, as that app may still be reading it;
+ * so the latest always stays.
+ */
+function dropOldUnpackedFiles(): void {
+  try {
+    const dir = exportsDir();
+    if (!dir.exists) return;
+    // Their names start with the time they were made.
+    const newestFirst = dir.list()
+      .filter((e): e is Directory => e instanceof Directory && e.name.startsWith(UNPACKED_DIR_PREFIX))
+      .sort((a, b) => (a.name < b.name ? 1 : -1));
+    let kept = 0;
+    newestFirst.forEach((unpacked, i) => {
+      kept += unpacked.size ?? 0;
+      if (i > 0 && kept > UNPACKED_KEEP_BYTES) unpacked.delete();
+    });
+  } catch { /* housekeeping only */ }
+}
 
 function deleteStaleFiles(dir: Directory, now: number, maxAgeMs: number): void {
   for (const entry of dir.list()) {
@@ -102,10 +122,10 @@ function deleteStaleFiles(dir: Directory, now: number, maxAgeMs: number): void {
  * Remove temp files older than a day. Files shared into other apps could not
  * always be deleted right after the share sheet closed (the receiving app may
  * still be reading them), so anything that slipped through is collected here,
- * including preview folders whose file went to another app. Also removes the
- * cache copies of shared files that an earlier run was killed while uploading
- * (`api/blob`). Runs once per process, lazily before the first export, and is
- * also safe to call at launch.
+ * including the folder each file was in. Also removes the cache copies of
+ * shared files that an earlier run was killed while uploading (`api/blob`),
+ * and on iOS files left in the documents folder. Runs once per process, lazily
+ * before the first export, and is also safe to call at launch.
  */
 let sweptThisProcess = false;
 export async function sweepStaleExportFiles(maxAgeMs = STALE_EXPORT_MS): Promise<void> {
@@ -116,13 +136,22 @@ export async function sweepStaleExportFiles(maxAgeMs = STALE_EXPORT_MS): Promise
       if (entry instanceof File && isStaleUploadCopy(entry.name)) deleteQuietly(entry);
     }
   } catch { /* housekeeping only */ }
+  if (Platform.OS === 'ios') {
+    try {
+      // Copies earlier versions kept of saved files. What the app keeps in
+      // the documents folder is all in folders of its own (offline mail).
+      for (const entry of Paths.document.list()) {
+        if (entry instanceof File) deleteQuietly(entry);
+      }
+    } catch { /* housekeeping only */ }
+  }
   try {
     const dir = exportsDir();
     if (!dir.exists) return;
     const now = Date.now();
     deleteStaleFiles(dir, now, maxAgeMs);
     for (const entry of dir.list()) {
-      if (!(entry instanceof Directory) || !entry.name.startsWith(PREVIEW_DIR_PREFIX)) continue;
+      if (!(entry instanceof Directory) || !entry.name.startsWith(TEMP_DIR_PREFIX)) continue;
       try {
         deleteStaleFiles(entry, now, maxAgeMs);
         if (entry.list().length === 0) entry.delete();
@@ -137,9 +166,9 @@ export async function sweepStaleExportFiles(maxAgeMs = STALE_EXPORT_MS): Promise
 // a grace period and leave the rest to the sweep.
 function scheduleTempCleanup(file: File): void {
   if (Platform.OS === 'android') {
-    setTimeout(() => deleteQuietly(file), 60_000);
+    setTimeout(() => discardPreviewFile(file), 60_000);
   } else {
-    deleteQuietly(file);
+    discardPreviewFile(file);
   }
 }
 
@@ -230,14 +259,16 @@ function isUnauthorizedError(err: unknown): boolean {
 // Both paths bypass the JMAP client's fetch wrapper, so the OAuth token has to
 // be refreshed here: proactively before the header is captured, and once
 // reactively when the server still answers 401 (a token that expired between
-// the check and the request).
+// the check and the request). Called in the same step as `url` was read from
+// the session.
 async function downloadInto(
   url: string,
   dest: File,
   parent: Directory,
 ): Promise<File> {
+  const { login } = jmapClient;
   await jmapClient.ensureFreshToken();
-  const alias = await getClientCertAlias();
+  const alias = await getClientCertAlias(url);
   ensureDir(parent);
   const attempt = async (): Promise<File> => {
     if (!alias) {
@@ -245,13 +276,13 @@ async function downloadInto(
       // have a fully-typed `File` referencing the same uri, so we ignore the
       // return value and re-use our `dest` reference for downstream code.
       await File.downloadFileAsync(url, dest, {
-        headers: { Authorization: jmapClient.authHeader },
+        headers: { Authorization: jmapClient.authHeaderFor(login) },
         idempotent: true,
       });
       return dest;
     }
     const response = await secureFetch(url, {
-      headers: { Authorization: jmapClient.authHeader },
+      headers: { Authorization: jmapClient.authHeaderFor(login) },
     });
     if (!response.ok) {
       throw new Error(t('files.download_failed_status', 'Download failed (HTTP {status})', { status: response.status }));
@@ -265,14 +296,26 @@ async function downloadInto(
   try {
     return await attempt();
   } catch (err) {
-    if (isUnauthorizedError(err) && (await jmapClient.forceRefreshToken())) {
+    if (isUnauthorizedError(err) && (await jmapClient.forceRefreshToken(login))) {
       return attempt();
     }
     throw err;
   }
 }
 
-/** Download a blob into the exports cache directory (caller cleans up). */
+let tempSeq = 0;
+
+function newTempDir(prefix = TEMP_DIR_PREFIX): Directory {
+  tempSeq += 1;
+  return new Directory(exportsDir(), `${prefix}${Date.now().toString(36)}-${tempSeq.toString(36)}`);
+}
+
+/**
+ * Download a blob into the exports cache (caller cleans up with
+ * {@link discardPreviewFile}). Every file gets a folder of its own, so it
+ * keeps its real name while its path stays unique: deleting one never takes
+ * a file of the same name that another app still reads.
+ */
 export async function cacheBlobFile(
   blobId: string,
   filename: string,
@@ -280,10 +323,16 @@ export async function cacheBlobFile(
   accountId?: string,
 ): Promise<File> {
   void sweepStaleExportFiles();
-  const dir = exportsDir();
-  const dest = new File(dir, filename);
+  const dir = newTempDir();
   const url = getDownloadUrl(blobId, filename, mimeType, accountId);
-  return downloadInto(url, dest, dir);
+  try {
+    return await downloadInto(url, new File(dir, filename), dir);
+  } catch (err) {
+    try {
+      if (dir.exists) dir.delete();
+    } catch { /* the sweep gets it */ }
+    throw err;
+  }
 }
 
 export async function shareAttachment(
@@ -322,8 +371,7 @@ export async function shareAttachment(
 
 // Save-to-disk variant. Android saves into a folder the user picks
 // (saveIntoPickedFolder). iOS has no user-visible "Downloads" folder, so the
-// file lands in the document directory and goes to the share sheet, whose
-// "Save to Files" keeps it.
+// file goes to the share sheet, whose "Save to Files" keeps it.
 export async function downloadAttachment(
   blobId: string,
   name: string | undefined,
@@ -343,14 +391,11 @@ export async function downloadAttachment(
     try {
       await saveIntoPickedFolder(filename, mimeType, async () => (temp = await cacheBlobFile(blobId, filename, mimeType, accountId)));
     } finally {
-      if (temp) deleteQuietly(temp);
+      if (temp) discardPreviewFile(temp);
     }
     return;
   }
-  const dest = new File(Paths.document, filename);
-  const url = getDownloadUrl(blobId, filename, mimeType, accountId);
-  const downloaded = await downloadInto(url, dest, Paths.document);
-  await offerSavedFile(downloaded, filename, mimeType);
+  await offerFileToSave(await cacheBlobFile(blobId, filename, mimeType, accountId), filename, mimeType);
 }
 
 // The folder Download saved into last, where the folder picker opens next.
@@ -364,7 +409,8 @@ function pickerCancelled(err: unknown): boolean {
 
 /**
  * Android's Download: the system folder picker, then a copy of `read()`'s
- * bytes in the folder picked. The share sheet that Share opens offers no
+ * file in the folder picked, made by native code in pieces. A copy that fails
+ * leaves no file there. The share sheet that Share opens offers no
  * place on the device to keep a file on most phones. Nothing happens when
  * the user cancels the picker.
  */
@@ -379,18 +425,29 @@ async function saveIntoPickedFolder(filename: string, mimeType: string, read: ()
   lastSaveFolderUri = folder.uri;
   const source = await read();
   const saved = folder.createFile(filename, handoffMimeType(filename, mimeType));
-  saved.write(await source.bytes());
+  const { copyToDocument } = NativeModules.BulwarkFiles as { copyToDocument(from: string, to: string): Promise<void> };
+  try {
+    await copyToDocument(source.uri, saved.uri);
+  } catch (err) {
+    deleteQuietly(saved);
+    throw err;
+  }
   toast.success(t('files.saved', 'Saved {name}', { name: filename }));
 }
 
-async function offerSavedFile(file: File, filename: string, mimeType: string): Promise<void> {
-  if (!(await Sharing.isAvailableAsync())) {
-    throw new Error(t('files.share_unavailable', 'Sharing is not available on this device'));
+/** iOS's Download: the share sheet for a temp file, which is deleted afterwards. */
+async function offerFileToSave(file: File, filename: string, mimeType: string): Promise<void> {
+  try {
+    if (!(await Sharing.isAvailableAsync())) {
+      throw new Error(t('files.share_unavailable', 'Sharing is not available on this device'));
+    }
+    await Sharing.shareAsync(file.uri, {
+      mimeType: handoffMimeType(filename, mimeType),
+      dialogTitle: filename,
+    });
+  } finally {
+    discardPreviewFile(file);
   }
-  await Sharing.shareAsync(file.uri, {
-    mimeType: handoffMimeType(filename, mimeType),
-    dialogTitle: filename,
-  });
 }
 
 /**
@@ -402,28 +459,21 @@ export async function saveLocalFileCopy(file: File, mimeType: string, filename =
   const name = safeAttachmentName(filename, mimeType);
   if (!(await confirmHandoff(name, mimeType))) return;
   if (Platform.OS === 'android') return saveIntoPickedFolder(name, mimeType, async () => file);
-  const dest = new File(Paths.document, name);
-  if (dest.exists) dest.delete();
-  file.copySync(dest);
-  await offerSavedFile(dest, name, mimeType);
+  const dir = newTempDir();
+  ensureDir(dir);
+  const copy = new File(dir, name);
+  file.copySync(copy);
+  await offerFileToSave(copy, name, mimeType);
 }
 
 // ─── In-app preview files ───────────────────────────────────────────────
 
-let previewSeq = 0;
-
-function newPreviewDir(): Directory {
-  previewSeq += 1;
-  return new Directory(exportsDir(), `${PREVIEW_DIR_PREFIX}${Date.now().toString(36)}-${previewSeq.toString(36)}`);
-}
-
 /**
- * Download a blob for the in-app preview. Every preview gets its own folder
- * in the exports cache, so the file keeps its real name for Share and Open
- * with while its path stays unique: React Native's Image caches decoded
- * images by URI, and two files both called "photo.jpg" must not show the same
- * picture. Remove it with {@link discardPreviewFile} when the preview closes;
- * once it went to another app, leave it to the stale-file sweep instead.
+ * Download a blob for the in-app preview. Its path is unique (cacheBlobFile):
+ * React Native's Image caches decoded images by URI, and two files both
+ * called "photo.jpg" must not show the same picture. Remove it with
+ * {@link discardPreviewFile} when the preview closes; once it went to another
+ * app, leave it to the stale-file sweep instead.
  */
 export async function cachePreviewFile(
   blobId: string,
@@ -432,18 +482,7 @@ export async function cachePreviewFile(
   // Owning account for blobs shared by another principal (Files app).
   accountId?: string,
 ): Promise<File> {
-  void sweepStaleExportFiles();
-  const dir = newPreviewDir();
-  const filename = safeAttachmentName(name, type);
-  const url = getDownloadUrl(blobId, filename, type || 'application/octet-stream', accountId);
-  try {
-    return await downloadInto(url, new File(dir, filename), dir);
-  } catch (err) {
-    try {
-      if (dir.exists) dir.delete();
-    } catch { /* the sweep gets it */ }
-    throw err;
-  }
+  return cacheBlobFile(blobId, safeAttachmentName(name, type), type || 'application/octet-stream', accountId);
 }
 
 // Where the pickers put the copies they hand to the composer: expo-image-picker
@@ -482,7 +521,7 @@ export function isComposeAttachmentUri(uri: string, cacheUri: string = Paths.cac
 export function copyPreviewFile(uri: string, name: string | undefined, type: string | undefined): File {
   if (!isComposeAttachmentUri(uri)) throw new Error(t('email_viewer.attachment_failed', 'Could not open attachment'));
   void sweepStaleExportFiles();
-  const dir = newPreviewDir();
+  const dir = newTempDir();
   ensureDir(dir);
   const file = new File(dir, safeAttachmentName(name, type));
   new File(uri).copySync(file);
@@ -495,7 +534,7 @@ export function copyPreviewFile(uri: string, name: string | undefined, type: str
  */
 export function writePreviewFile(bytes: Uint8Array, name: string | undefined, type: string | undefined): File {
   void sweepStaleExportFiles();
-  const dir = newPreviewDir();
+  const dir = newTempDir();
   ensureDir(dir);
   const file = new File(dir, safeAttachmentName(name, type));
   file.create();
@@ -503,28 +542,44 @@ export function writePreviewFile(bytes: Uint8Array, name: string | undefined, ty
   return file;
 }
 
-/** Delete a file from {@link cachePreviewFile} or {@link writePreviewFile} together with its folder. */
+/**
+ * {@link cachePreviewFile} for a file that arrives in pieces (a ZIP entry
+ * being unpacked): `fill` hands each to `write`. Nothing stays behind when it
+ * fails.
+ */
+export async function writePreviewPieces(
+  name: string | undefined,
+  type: string | undefined,
+  fill: (write: (chunk: Uint8Array) => void) => Promise<void>,
+): Promise<File> {
+  void sweepStaleExportFiles();
+  dropOldUnpackedFiles();
+  const dir = newTempDir(UNPACKED_DIR_PREFIX);
+  ensureDir(dir);
+  const file = new File(dir, safeAttachmentName(name, type));
+  file.create();
+  const handle = file.open();
+  try {
+    await fill((chunk) => handle.writeBytes(chunk));
+  } catch (err) {
+    handle.close();
+    discardPreviewFile(file);
+    throw err;
+  }
+  handle.close();
+  return file;
+}
+
+/** Delete a temp file of this module together with the folder it has to itself. */
 export function discardPreviewFile(file: File): void {
   try {
     const dir = file.parentDirectory;
-    if (dir.name.startsWith(PREVIEW_DIR_PREFIX)) {
+    if (dir.name.startsWith(TEMP_DIR_PREFIX)) {
       if (dir.exists) dir.delete();
       return;
     }
   } catch { /* fall back to the file alone */ }
   deleteQuietly(file);
-}
-
-/** Write bytes into the exports cache (caller shares / previews / cleans up). */
-export function writeTempFile(bytes: Uint8Array, filename: string, mimeType?: string): File {
-  void sweepStaleExportFiles();
-  const dir = exportsDir();
-  ensureDir(dir);
-  const file = new File(dir, safeAttachmentName(filename, mimeType));
-  if (file.exists) file.delete();
-  file.create();
-  file.writeSync(bytes);
-  return file;
 }
 
 /**
@@ -542,7 +597,7 @@ export async function shareLocalFile(
 ): Promise<void> {
   assertCanDownload();
   if (!(await confirmHandoff(file.name, mimeType))) {
-    if (!opts.keep) deleteQuietly(file);
+    if (!opts.keep) discardPreviewFile(file);
     return;
   }
   if (!opts.forceSheet && Platform.OS === 'android' && (await openWithViewer(file, mimeType))) return;
@@ -563,7 +618,7 @@ export async function shareBytes(
   mimeType: string,
   opts: { forceSheet?: boolean } = {},
 ): Promise<void> {
-  const file = writeTempFile(bytes, filename, mimeType);
+  const file = writePreviewFile(bytes, filename, mimeType);
   await shareLocalFile(file, mimeType, filename, opts);
 }
 
@@ -584,11 +639,13 @@ export async function shareAttachmentViaSheet(
   await shareLocalFile(downloaded, mimeType, filename, { forceSheet: true });
 }
 
+// Like downloadInto, called in the same step as `url` was read.
 async function authedBlobFetch(url: string): Promise<Response> {
+  const { login } = jmapClient;
   await jmapClient.ensureFreshToken();
-  let r = await secureFetch(url, { headers: { Authorization: jmapClient.authHeader } });
-  if (r.status === 401 && (await jmapClient.forceRefreshToken())) {
-    r = await secureFetch(url, { headers: { Authorization: jmapClient.authHeader } });
+  let r = await secureFetch(url, { headers: { Authorization: jmapClient.authHeaderFor(login) } });
+  if (r.status === 401 && (await jmapClient.forceRefreshToken(login))) {
+    r = await secureFetch(url, { headers: { Authorization: jmapClient.authHeaderFor(login) } });
   }
   if (!r.ok) throw new Error(t('files.download_failed_status', 'Download failed (HTTP {status})', { status: r.status }));
   return r;
@@ -662,7 +719,7 @@ export async function fetchInlineImageDataUri(
     const mime = sniffImageMime(base64PrefixBytes(b64, 16), att.type);
     return `data:${mime};base64,${b64}`;
   } finally {
-    deleteQuietly(file);
+    discardPreviewFile(file);
   }
 }
 

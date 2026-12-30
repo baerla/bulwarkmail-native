@@ -13,7 +13,8 @@ import { Platform } from 'react-native';
 import { CAPABILITIES, type Calendar, type CalendarEvent, type ContactCard, type FileNode } from '../api/types';
 import { generateAccountId } from '../lib/account-utils';
 import { generateEmailAvatarColor, getEmailInitials } from '../lib/avatar-utils';
-import { getEventEndDate, getEventStartDate } from '../lib/calendar-utils';
+import { getEventEndDate, getEventStartDate, getTaskDueDisplayDate, isDateOnlyDue, ownEventColor } from '../lib/calendar-utils';
+import { displayNow, fromDisplayDate, getDeviceTimeZone, getEffectiveTimeZone, toDisplayDate } from '../lib/calendar-timezone';
 import { getUserParticipantId, getUserStatus } from '../lib/calendar-participants';
 import { getBirthday, getContactDisplayName, getDateParts } from '../lib/contact-utils';
 import { notificationLocale } from '../lib/push-background-task';
@@ -23,7 +24,7 @@ import { useSettingsStore } from '../stores/settings-store';
 import { useKeywordsStore, keywordToken } from '../stores/keywords-store';
 import { LIGHT_COLORS } from '../theme/tokens';
 import { addDays, startOfDay } from './format';
-import { startOfWeek } from './derive';
+import { sortTasks, startOfWeek } from './derive';
 import { fetchInboxPreview, fetchMailSection, openClient, type MailSection } from './jmap';
 import { normalizeHex } from './theme';
 import { resolveAvatarImages } from './avatar-images';
@@ -130,7 +131,8 @@ function participantAddress(p: { email?: string; calendarAddress?: string; sendT
   return raw.replace(/^mailto:/i, '');
 }
 
-function toEventItem(
+/** An event as the widgets show it, its times as display dates. */
+export function toEventItem(
   event: CalendarEvent,
   calendarsById: Map<string, { name: string; color?: string }>,
   selfEmails: string[],
@@ -179,7 +181,8 @@ function toEventItem(
     start,
     end,
     allDay: !!event.showWithoutTime || wholeDays,
-    color: normalizeHex(event.color || cal?.color),
+    ...(event.freeBusyStatus === 'free' ? { free: true } : {}),
+    color: normalizeHex(ownEventColor(event) ?? cal?.color),
     calendarName: cal?.name ?? '',
     ...(location ? { location } : {}),
     ...(video ? { videoUrl: video.uri, videoName: video.name || '' } : {}),
@@ -215,12 +218,22 @@ interface CalendarSlice {
   invitations: Invitation[];
 }
 
-/** From the start of the current month's first week through five weeks ahead: what Month and Agenda draw. */
-function calendarRange(now: number): { start: number; end: number } {
-  const first = new Date(now);
+/**
+ * From the start of the current month's first week through five weeks ahead:
+ * what Month and Agenda draw. Events come as display dates, so the range and
+ * "over" go by them too.
+ */
+function calendarRange(now: number): { start: number; end: number; now: number } {
+  const shownNow = toDisplayDate(new Date(now)).getTime();
+  const first = new Date(shownNow);
   first.setDate(1);
-  const start = startOfWeek(first.getTime(), useSettingsStore.getState().calendarFirstDayOfWeek === 0 ? 0 : 1);
-  return { start, end: Math.max(addDays(startOfDay(now), 36), addDays(start, 42)) };
+  const start = startOfWeek(first.getTime(), useSettingsStore.getState().calendarFirstDayOfWeek);
+  return { start, end: Math.max(addDays(startOfDay(shownNow), 36), addDays(start, 42)), now: shownNow };
+}
+
+/** The instants to ask the server for, from a range of display dates. */
+function queryBounds(range: { start: number; end: number }): [string, string] {
+  return [fromDisplayDate(new Date(range.start)).toISOString(), fromDisplayDate(new Date(range.end)).toISOString()];
 }
 
 function toSlice(
@@ -229,8 +242,7 @@ function toSlice(
   taskOnly: string[],
   selfEmails: string[],
   accountId: string,
-  now: number,
-  range: { start: number; end: number },
+  range: { start: number; end: number; now: number },
 ): CalendarSlice {
   const byId = new Map(calendars.map((c) => [c.id, { name: c.name, color: c.color }]));
   const live = raw.filter((e) => e.status !== 'cancelled');
@@ -247,7 +259,7 @@ function toSlice(
     const key = e.originalId || e.id;
     if (!participantId || seen.has(key)) continue;
     const item = toEventItem(e, byId, selfEmails, accountId);
-    if (item.end < now) continue;
+    if (item.end < range.now) continue;
     seen.add(key);
     invitations.push({ ...item, participantId });
   }
@@ -267,8 +279,7 @@ async function loadActiveSlice(
   selfEmails: string[],
   hidden: string[],
   custom: Set<string>,
-  now: number,
-  range: { start: number; end: number },
+  range: { start: number; end: number; now: number },
 ): Promise<CalendarSlice | null> {
   if (!jmapClient.hasAccountCapability(CAPABILITIES.CALENDARS)) {
     return { supported: false, calendars: [], taskOnly: [], events: [], invitations: [] };
@@ -287,8 +298,8 @@ async function loadActiveSlice(
   try {
     const raw = wanted.length === 0
       ? []
-      : await loadEventsInRange(calendars, wanted, new Date(range.start).toISOString(), new Date(range.end).toISOString());
-    return toSlice(raw, calendars, taskOnlyCalendarIds, selfEmails, accountId, now, range);
+      : await loadEventsInRange(calendars, wanted, ...queryBounds(range));
+    return toSlice(raw, calendars, taskOnlyCalendarIds, selfEmails, accountId, range);
   } catch (err) {
     console.warn('[widgets] calendar refresh failed', err);
     return null;
@@ -301,8 +312,7 @@ async function loadOtherSlice(
   accountId: string,
   hidden: string[],
   custom: Set<string>,
-  now: number,
-  range: { start: number; end: number },
+  range: { start: number; end: number; now: number },
 ): Promise<CalendarSlice | null> {
   try {
     const client = await open(accountId);
@@ -313,10 +323,10 @@ async function loadOtherSlice(
     const [raw, selfEmails] = await Promise.all([
       wanted.length === 0
         ? Promise.resolve([] as CalendarEvent[])
-        : loadOtherEvents(client, calendars, wanted, new Date(range.start).toISOString(), new Date(range.end).toISOString()),
+        : loadOtherEvents(client, calendars, wanted, ...queryBounds(range)),
       loadSelfEmails(client),
     ]);
-    return toSlice(raw, calendars, [], selfEmails, accountId, now, range);
+    return toSlice(raw, calendars, [], selfEmails, accountId, range);
   } catch (err) {
     console.warn('[widgets] calendar refresh of another account failed', err);
     return null;
@@ -346,8 +356,8 @@ export async function buildCalendar(
   const slices = new Map(await Promise.all(shown.map(async (a) => {
     const hidden = hiddenBy.get(a.id) ?? [];
     const slice = a.id === activeAccountId
-      ? (live ? await loadActiveSlice(a.id, selfEmails, hidden, custom, now, range) : null)
-      : await loadOtherSlice(open, a.id, hidden, custom, now, range);
+      ? (live ? await loadActiveSlice(a.id, selfEmails, hidden, custom, range) : null)
+      : await loadOtherSlice(open, a.id, hidden, custom, range);
     return [a.id, slice] as const;
   })));
 
@@ -432,6 +442,39 @@ async function buildBirthdays(now: number): Promise<Birthday[]> {
   return out.sort((a, b) => a.date - b.date).slice(0, 20);
 }
 
+/** A task as the widgets show it: its due like in the app, a display date read in the task's own zone. */
+export function toTaskItem(
+  t: CalendarEvent,
+  calendar: { name: string; color?: string } | undefined,
+  accountId: string,
+): TaskItem {
+  const due = getTaskDueDisplayDate(t)?.getTime();
+  return {
+    id: t.id,
+    serverId: t.originalId || t.id,
+    accountId,
+    ...(t.accountId ? { jmapAccountId: t.accountId } : {}),
+    title: t.title || '',
+    ...(due !== undefined ? { due } : {}),
+    ...(t.due || t.start ? { occurrence: t.due || t.start } : {}),
+    // Some clients write a due day as midnight.
+    dueHasTime: !!t.due && !isDateOnlyDue(t) && !/T00:00(:00)?$/.test(t.due),
+    done: t.progress === 'completed',
+    calendarName: calendar?.name ?? '',
+    color: normalizeHex(ownEventColor(t) ?? calendar?.color),
+  };
+}
+
+/** As many tasks as the widgets need, overdue and open ones first, with a count of the others. */
+const MAX_TASKS = 40;
+
+export function widgetTasks(items: TaskItem[], shownNow: number): Pick<WidgetSnapshot['tasks'], 'items' | 'more'> {
+  const sorted = sortTasks(items, shownNow);
+  const rest = sorted.slice(MAX_TASKS);
+  const done = rest.filter((t) => t.done).length;
+  return { items: sorted.slice(0, MAX_TASKS), ...(rest.length > 0 ? { more: { open: rest.length - done, done } } : {}) };
+}
+
 async function buildTasks(previous: WidgetSnapshot, accountId: string, reload: boolean): Promise<WidgetSnapshot['tasks']> {
   if (!useSettingsStore.getState().enableCalendarTasks) return { supported: false, items: [] };
   const { useCalendarStore } = require('../stores/calendar-store') as typeof import('../stores/calendar-store');
@@ -444,23 +487,9 @@ async function buildTasks(previous: WidgetSnapshot, accountId: string, reload: b
       .filter((t) => t.progress !== 'cancelled')
       .map((t) => {
         const calId = Object.keys(t.calendarIds ?? {}).find((id) => t.calendarIds[id]);
-        const cal = calId ? byId.get(calId) : undefined;
-        // A LocalDateTime without an offset parses as device-local time.
-        const due = t.due ? Date.parse(t.due) : NaN;
-        return {
-          id: t.id,
-          serverId: t.originalId || t.id,
-          accountId,
-          ...(t.accountId ? { jmapAccountId: t.accountId } : {}),
-          title: t.title || '',
-          ...(Number.isFinite(due) ? { due } : {}),
-          dueHasTime: !!t.due && !t.showWithoutTime && !/T00:00(:00)?$/.test(t.due),
-          done: t.progress === 'completed',
-          calendarName: cal?.name ?? '',
-          color: normalizeHex(t.color || cal?.color),
-        };
+        return toTaskItem(t, calId ? byId.get(calId) : undefined, accountId);
       });
-    return { supported: true, items: items.slice(0, 40) };
+    return { supported: true, ...widgetTasks(items, displayNow().getTime()) };
   } catch {
     return previous.tasks;
   }
@@ -532,7 +561,7 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   if (!settings.hydrated) await settings.hydrate();
   const keywordsState = useKeywordsStore.getState();
   if (!keywordsState.hydrated) await keywordsState.hydrate();
-  const { theme, timeFormat, calendarFirstDayOfWeek, widgetOpacity, widgetOpacities } = useSettingsStore.getState();
+  const { theme, timeFormat, calendarTimeFormat, calendarFirstDayOfWeek, widgetOpacity, widgetOpacities } = useSettingsStore.getState();
 
   // With no UI in this runtime (a widget or push task started it), sign the
   // app's client in to the active account, so calendar and tasks load as
@@ -541,6 +570,11 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   const live = borrowed || singletonServes(activeAccountId);
   const open = clientCache();
   const client = live ? jmapClient : await open(activeAccountId);
+  // The app may switch accounts at any wait below: what the client and the
+  // stores hold from then on is another account's, so the refresh is given up.
+  const assertStillServed = () => {
+    if (live && !singletonServes(activeAccountId)) throw new Error('Another account took over during the refresh');
+  };
   const next: WidgetSnapshot = {
     ...previous,
     version: 1,
@@ -551,7 +585,8 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
     widgetOpacities,
     locale: await notificationLocale(),
     hour12: timeFormat === '12h',
-    weekStart: calendarFirstDayOfWeek === 0 ? 0 : 1,
+    calendarHour12: calendarTimeFormat === '12h',
+    weekStart: calendarFirstDayOfWeek,
     activeAccountId,
     archiveEnabled: await readArchiveEnabled(accounts.find((a) => a.id === activeAccountId)),
   };
@@ -573,6 +608,7 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
 
   const keywordTokens = useKeywordsStore.getState().keywords.map((k) => keywordToken(k.id));
   const section = await fetchMailSection(client, activeAccountId, keywordTokens);
+  assertStillServed();
 
   const others = accounts.filter((a) => a.id !== activeAccountId);
   const previews = await Promise.all(others.map(async (a) => {
@@ -620,18 +656,24 @@ async function buildSnapshot(previous: WidgetSnapshot): Promise<WidgetSnapshot> 
   // Other accounts' calendars load without the app; the active account's
   // only with it (buildCalendar keeps its previous events otherwise).
   next.calendar = await buildCalendar(now, section.selfEmails, next, activeAccountId, accounts, live, open);
+  assertStillServed();
   if (live) {
     const [tasks, files, scheduled] = await Promise.all([
       buildTasks(next, activeAccountId, borrowed),
       buildFiles(next),
       buildScheduled(next),
     ]);
+    assertStillServed();
     next.tasks = tasks;
     next.files = files;
     next.mail.scheduled = scheduled;
     next.appDataAt = now;
+    // The zone those times were made in.
+    const zone = getEffectiveTimeZone();
+    next.calendarTimeZone = zone === getDeviceTimeZone() ? undefined : zone;
   }
   next.images = await avatarImages(next, useSettingsStore.getState().senderFavicons);
+  assertStillServed();
   return next;
 }
 

@@ -20,6 +20,7 @@ import { useSettingsStore } from './settings-store';
 import { useFilterStore } from './filter-store';
 import { useVacationStore } from './vacation-store';
 import { useOutboxStore } from './outbox-store';
+import { useOfflineCacheStore } from './offline-cache-store';
 import { useSearchHistoryStore } from './search-history-store';
 import { useCalendarSubscriptionsStore } from './calendar-subscriptions-store';
 import { flushPersistedWrites } from './persist-storage';
@@ -53,6 +54,7 @@ import {
   teardownPushNotifications,
   teardownPushNotificationsForAccount,
 } from '../lib/push-notifications';
+import { clearOtherMailNotifications, clearUnnamedMailNotifications, forgetMailNotifications } from '../lib/mail-notifications';
 import { reconcileServerFingerprint } from '../lib/server-change';
 import { readServerFingerprint, sessionFingerprint } from '../lib/server-fingerprint';
 import { deviceSyncSignedIn, releaseDeviceSyncBeforeSignOut } from '../device-sync/app/lifecycle';
@@ -142,13 +144,19 @@ export interface AuthState {
   ) => Promise<void>;
   /** Access-token (Bearer) sign-in with a token the user pasted, e.g. a Fastmail API token. */
   loginWithToken: (serverUrl: string, token: string, opts?: SignInOptions) => Promise<void>;
-  loginViaWebmail: (webmailUrl: string, opts?: SignInOptions) => Promise<void>;
+  /** The browser sign-ins resolve false when the user closed the browser. */
+  loginViaWebmail: (webmailUrl: string, opts?: SignInOptions) => Promise<boolean>;
   /** OAuth/OIDC (PKCE) straight against the mail server's authorization server. */
-  loginViaOAuth: (serverUrl: string, opts?: SignInOptions) => Promise<void>;
+  loginViaOAuth: (serverUrl: string, opts?: SignInOptions) => Promise<boolean>;
   loginViaPairing: (webmailUrl: string, code: string, opts?: SignInOptions) => Promise<void>;
   logout: () => Promise<void>;
-  /** False when the user chose to stay signed in (device sync had changes it could not upload). */
-  logoutAll: () => Promise<boolean>;
+  /**
+   * False when the user chose to stay signed in (device sync had changes it
+   * could not upload). `keepUnsent` is for a sign-out the user did not ask
+   * for (the organisation's session limit): the queued changes and messages
+   * and the drafts kept on the device wait for the next sign-in.
+   */
+  logoutAll: (opts?: { keepUnsent?: boolean }) => Promise<boolean>;
   switchAccount: (accountId: string) => Promise<void>;
   /** Sign a non-active account out and drop its caches; the active one stays. */
   removeAccount: (accountId: string) => Promise<void>;
@@ -185,6 +193,7 @@ function clearAllFeatureStores(): void {
   useContactsStore.getState().reset();
   useCalendarStore.getState().reset();
   useFilterStore.getState().clearState();
+  useVacationStore.getState().reset();
   clearVerifiedBrandSenders();
   clearDeviceWideAccountData();
   // Cache writes are held back briefly; get the signed-out data off disk now.
@@ -204,6 +213,33 @@ function clearDeviceWideAccountData(): void {
   void import('../lib/session-limits').then((m) => m.forgetActivity()).catch(() => undefined);
   // Cookies a server or its proxy set for the app (lib/app-cookies).
   void clearAppCookies();
+  void clearUnnamedMailNotifications();
+}
+
+// The message copies an account kept for reading offline, and the window and
+// total chosen for them.
+async function forgetOfflineMail(accountId: string): Promise<void> {
+  const offline = useOfflineCacheStore.getState();
+  try {
+    await offline.clearAccount(accountId);
+    // The stored choices may not have been read yet.
+    await offline.hydrateChoices();
+    offline.forgetChoice(accountId);
+  } catch (err) {
+    console.warn('[auth-store] could not drop the offline mail of a removed account:', err);
+  }
+}
+
+// What was kept for one login alone. `keepUnsent`: see logoutAll.
+async function forgetAccountData(accountId: string, keepUnsent = false): Promise<void> {
+  void forgetCachedIdentities(accountId);
+  if (!keepUnsent) {
+    // Drafts its composers kept on the device while signed out of the server.
+    void clearRescuedDrafts(accountId);
+    // Queued offline mutations and sends belonging only to this login.
+    await useOutboxStore.getState().clearAccount(accountId).catch(() => undefined);
+  }
+  await forgetOfflineMail(accountId);
 }
 
 // An account left the registry: signed out, or evicted because its
@@ -212,11 +248,9 @@ function clearDeviceWideAccountData(): void {
 // until nobody is signed in. When it was the last account, the device-wide
 // data goes too.
 async function forgetRemovedAccount(accountId: string): Promise<void> {
-  void forgetCachedIdentities(accountId);
-  // Drafts its composers kept on the device while signed out of the server.
-  void clearRescuedDrafts(accountId);
-  // Queued offline mutations and sends belonging only to this login.
-  await useOutboxStore.getState().clearAccount(accountId).catch(() => undefined);
+  // Its credentials are gone by now, so no push finds anything new for it.
+  await forgetMailNotifications(accountId);
+  await forgetAccountData(accountId);
   try {
     const feeds = useCalendarSubscriptionsStore;
     // On a cold start the stored list may not have been read yet; written
@@ -249,6 +283,7 @@ function clearAccountFeatureStores(accountId: string | null): void {
   useContactsStore.getState().reset();
   useCalendarStore.getState().reset();
   useFilterStore.getState().clearState();
+  useVacationStore.getState().reset();
   void flushPersistedWrites();
 }
 
@@ -501,6 +536,10 @@ async function signIn(
         useContactsStore.getState().reset();
         useCalendarStore.getState().reset();
       }
+      // As on a switch: what the filters and the vacation card hold belongs
+      // to the login before this one.
+      useFilterStore.getState().clearState();
+      useVacationStore.getState().reset();
       await checkServerChange(signedIn.accountId, signedIn.session);
       if (!isCurrent()) throw new SessionSupersededError();
       throwIfCancelled(signal);
@@ -697,6 +736,11 @@ async function retireReplacedRefreshToken(accountId: string, previous: OAuthToke
 // user can read; x:Account/get is refused to everyone but admins. Fire-and-
 // forget; a failure keeps whatever the registry already had.
 async function syncAccountDisplayName(accountId: string): Promise<void> {
+  // Once another account change began, the identities and the client are no
+  // longer this account's.
+  const generation = accountChange;
+  const isCurrent = () => generation === accountChange
+    && useAuthStore.getState().activeAccountId === accountId;
   try {
     const accountStore = useAccountStore.getState();
     const entry = accountStore.getAccountById(accountId);
@@ -705,6 +749,7 @@ async function syncAccountDisplayName(accountId: string): Promise<void> {
     // Through the settings store's cache: the first message open (quick
     // reply, read receipts) then reuses this read instead of its own.
     await useSettingsStore.getState().ensureIdentities();
+    if (!isCurrent()) return;
     const identities = useSettingsStore.getState().identities;
     const primary = identities.find((i) => i.email?.toLowerCase() === entry.email?.toLowerCase())
       ?? identities.find((i) => i.email?.toLowerCase() === entry.username?.toLowerCase())
@@ -713,6 +758,7 @@ async function syncAccountDisplayName(accountId: string): Promise<void> {
     if (primary?.email && !entry.email.includes('@')) updates.email = primary.email;
     if (isStalwartSupported()) {
       const fullName = await fetchAccountDisplayName().catch(() => null);
+      if (!isCurrent()) return;
       if (fullName) updates.displayName = fullName;
     }
     if (Object.keys(updates).length === 0) return;
@@ -741,14 +787,14 @@ async function completeOAuthHandoff(
 }
 
 // The browser sign-in, then the JMAP session with its tokens. Closing the
-// browser is a quiet exit.
+// browser is a quiet exit: false, nobody signed in.
 async function signInWithPkce(
   set: (partial: Partial<AuthState>) => void,
   get: () => AuthState,
   serverUrl: string,
   browserSignIn: () => Promise<OAuthTokens>,
   opts?: SignInOptions,
-): Promise<void> {
+): Promise<boolean> {
   let tokens: OAuthTokens;
   try {
     tokens = await browserSignIn();
@@ -756,7 +802,7 @@ async function signInWithPkce(
   } catch (err) {
     if (err instanceof HandoffCancelledError) {
       set({ isLoading: false, error: null });
-      return;
+      return false;
     }
     if (isSignInCancelled(err)) throw err;
     const message = err instanceof Error ? err.message : 'Sign-in failed';
@@ -765,6 +811,7 @@ async function signInWithPkce(
   }
   try {
     await completeOAuthHandoff(set, get, { flow: 'oauth', serverUrl, tokens }, opts);
+    return true;
   } catch (err) {
     set({ isLoading: false, error: oauthSignInMessage(err) });
     throw err;
@@ -788,9 +835,9 @@ async function signInAtExternalProvider(
   webmailUrl: string,
   provider: OAuthMetadata,
   opts?: SignInOptions,
-): Promise<void> {
+): Promise<boolean> {
   const origin = /^(https?:\/\/[^/?#]+)/i.exec(webmailUrl)?.[1] ?? webmailUrl.replace(/\/+$/, '');
-  await signInWithPkce(set, get, origin, async () => {
+  return signInWithPkce(set, get, origin, async () => {
     const clientId = clientIdOf(opts) ?? (await findWebmailClientId(webmailUrl)) ?? DEFAULT_CLIENT_ID;
     cancelledSignIn(set, opts);
     return loginWithPkce(origin, provider, { clientId, addAccount: opts?.addAccount });
@@ -934,14 +981,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const external = opts?.address ? await discoverExternalProvider(webmailUrl, opts.address) : null;
       cancelledSignIn(set, opts);
       if (external) {
-        await signInAtExternalProvider(set, get, webmailUrl, external, opts);
-        return;
+        return signInAtExternalProvider(set, get, webmailUrl, external, opts);
       }
       const metadata = await discoverOAuthMetadata(webmailUrl);
       cancelledSignIn(set, opts);
       if (metadata) {
-        await get().loginViaOAuth(webmailUrl, opts);
-        return;
+        return get().loginViaOAuth(webmailUrl, opts);
       }
       const message = 'No Bulwark webmail or sign-in service found at this address. Use a password instead.';
       set({ isLoading: false, error: message });
@@ -955,7 +1000,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (err instanceof HandoffCancelledError) {
         // User closed the browser tab — quiet exit, no error banner.
         set({ isLoading: false, error: null });
-        return;
+        return false;
       }
       if (isSignInCancelled(err)) throw err;
       const message = err instanceof Error ? err.message : 'Sign-in failed';
@@ -968,7 +1013,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // registration + feature-store wiring all behave identically to a
       // manual sign-in.
       await get().login(result.serverUrl, result.username, result.password, { ...opts, webmailUrl });
-      return;
+      return true;
     }
 
     // OAuth — the webmail did the dance against Stalwart and handed us a
@@ -976,6 +1021,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // ensure/forceRefreshToken keep it alive going forward.
     try {
       await completeOAuthHandoff(set, get, result, { ...opts, webmailUrl });
+      return true;
     } catch (err) {
       set({ isLoading: false, error: oauthSignInMessage(err) });
       throw err;
@@ -986,7 +1032,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null });
     refuseAddWhenFull(set, opts);
     const base = serverUrl.replace(/\/+$/, '');
-    await signInWithPkce(set, get, base, async () => {
+    return signInWithPkce(set, get, base, async () => {
       const metadata = await discoverOAuthMetadata(base);
       if (!metadata) throw new HandoffError('This server does not offer OAuth sign-in');
       return loginWithPkce(base, metadata, { addAccount: opts?.addAccount, clientId: clientIdOf(opts) });
@@ -1096,7 +1142,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await jmapClient.clearAccountCredentials(currentId);
       accountStore.removeAccount(currentId);
       clearVerifiedBrandSenders(currentId);
-      await forgetRemovedAccount(currentId);
     } else {
       await jmapClient.logout();
     }
@@ -1107,6 +1152,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Neither the switch below nor a failed one, which puts back the account
     // it left, may bring the signed-out account back.
     set({ serverUrl: null, username: null, session: null, accountId: null, activeAccountId: null });
+    // Once the stores let go of the account: a sync still running would add
+    // to its offline mail otherwise.
+    if (currentId) await forgetRemovedAccount(currentId);
 
     // Switch to the next remaining account, if any. The registry is read
     // afresh each time: the state taken above still lists the account just
@@ -1176,7 +1224,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     });
   },
 
-  logoutAll: async () => {
+  logoutAll: async (opts) => {
     beginAccountChange();
     pendingSwitch = null;
     const accountStore = useAccountStore.getState();
@@ -1186,10 +1234,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     await teardownPushNotifications().catch(() => undefined);
     for (const id of ids) await revokeStoredRefreshToken(id);
     await jmapClient.clearAllCredentials(ids);
+    // For all of them before anything that takes long, and while they are
+    // still registered.
+    for (const id of ids) await forgetMailNotifications(id);
     jmapClient.reset();
     clearAllFeatureStores();
 
     for (const id of ids) accountStore.removeAccount(id);
+    for (const id of ids) await forgetAccountData(id, opts?.keepUnsent);
 
     set({
       isAuthenticated: false,
@@ -1404,6 +1456,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
       }
 
+      if (useAccountStore.persist.hasHydrated()) {
+        void clearOtherMailNotifications(useAccountStore.getState().accounts);
+      }
+
       const target = accountStore.getActiveAccount() ?? accountStore.getDefaultAccount();
       if (!target) {
         set({ isLoading: false, hasRestoredSession: true });
@@ -1415,7 +1471,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const limits = await import('../lib/session-limits');
       const ended = await limits.sessionEndedWhileAway().catch(() => null);
       if (ended) {
-        if (await get().logoutAll()) {
+        if (await get().logoutAll({ keepUnsent: true })) {
           limits.announceSessionEnd(ended.kind, ended.limits);
           return false;
         }
@@ -1725,6 +1781,8 @@ jmapClient.onAuthFailure(() => {
   const state = useAuthStore.getState();
   if (!state.isAuthenticated || !state.session) return;
   authFailureInFlight = true;
+  // The session read next can be another server's: the outbox waits for its check.
+  useOutboxStore.getState().suspend();
   useAuthStore.setState({ session: null });
   void state.retrySession().finally(() => {
     authFailureInFlight = false;

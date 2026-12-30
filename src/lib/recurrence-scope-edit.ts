@@ -7,7 +7,7 @@
  */
 
 import { differenceInCalendarDays } from 'date-fns';
-import type { CalendarEvent, RecurrenceRule } from '../api/types';
+import type { CalendarEvent, Participant, RecurrenceRule } from '../api/types';
 import type { RecurrenceEditScope } from '../components/calendar/RecurrenceScopeDialog';
 import { getEventStartDate, getPrimaryCalendarId } from './calendar-utils';
 import {
@@ -422,7 +422,7 @@ function seriesOverrides(
   // twice (live).
   if (options.ruleChanged && !to.recurrenceRules?.length) return null;
   const turned = from.showWithoutTime !== to.showWithoutTime;
-  const opened = resolveOverrideKey({ start: occurrence.start, recurrenceId: occurrence.recurrenceId ?? master.start }, overrides);
+  const opened = occurrence.recurrenceId ?? master.start;
 
   const result: OverrideMap = {};
   for (const { key, target, override } of rekeyed(overrides, (key) => overrideKeyIn(key, from, to))) {
@@ -703,9 +703,9 @@ async function overrideForEveryone(
   return true;
 }
 
-/** The recurrence id `occurrence` has in `master`, the key of its override there. */
-function splitKeyOf(occurrence: CalendarEvent, master: CalendarEvent): string {
-  return resolveOverrideKey(occurrence, master.recurrenceOverrides) ?? occurrence.recurrenceId ?? occurrence.start;
+/** The recurrence id `occurrence` has in its series, the key of its override there. */
+function splitKeyOf(occurrence: CalendarEvent): string {
+  return resolveOverrideKey(occurrence) ?? occurrence.start;
 }
 
 /**
@@ -729,7 +729,7 @@ async function truncateSeries(
   const originalRules: RecurrenceRule[] | null = master.recurrenceRules
     ? JSON.parse(JSON.stringify(master.recurrenceRules))
     : null;
-  const splitKey = splitKeyOf(occurrence, master);
+  const splitKey = splitKeyOf(occurrence);
   const until = untilBefore(splitKey, master);
   const truncatedRules = (master.recurrenceRules || []).map((rule) => ({
     ...rule,
@@ -889,7 +889,7 @@ export function followingSeriesData(
   options: { editor?: SeriesEdit; overrides?: OverrideMap } = {},
 ): Partial<CalendarEvent> {
   const { editor } = options;
-  const splitKey = splitKeyOf(occurrence, master);
+  const splitKey = splitKeyOf(occurrence);
   // A rule the user changed in the editor is the new series' own, its COUNT
   // included; one the user left alone continues the old series.
   const ruleChanged = editor
@@ -931,10 +931,13 @@ export function followingSeriesData(
     // alias), whatever the owner participant says; 1.0 takes the owner
     // participant (live).
     data.organizerCalendarAddress ??= master.organizerCalendarAddress;
-    data.participants = participantsAskedAgain({
-      participants: data.participants,
-      organizerCalendarAddress: data.organizerCalendarAddress,
-    }) ?? data.participants;
+    // What the old series' invitations and answers left on them stays there.
+    const participants = Object.fromEntries(Object.entries(data.participants).map(([id, p]): [string, Participant] => {
+      const { participationComment: _comment, scheduleStatus: _status, scheduleUpdated: _updated, scheduleSequence: _sequence, sentBy, isOwner, ...rest } = p;
+      // A guest's sentBy is who answered for them, the organizer's who organizes for them.
+      return [id, { ...rest, ...(p.roles?.owner ? { ...(sentBy ? { sentBy } : {}), ...(isOwner ? { isOwner } : {}) } : {}) }];
+    }));
+    data.participants = participantsAskedAgain({ participants, organizerCalendarAddress: data.organizerCalendarAddress }) ?? participants;
   }
   const overrides = followingOverrides(
     options.overrides, splitKey,

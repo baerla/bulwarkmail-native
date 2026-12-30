@@ -46,6 +46,7 @@ vi.mock('../../api/jmap-client', () => ({
 
 vi.mock('../../device-sync/app/request', () => ({ requestDeviceSync: vi.fn() }));
 
+import { useAccountStore } from '../account-store';
 import * as calendarApi from '../../api/calendar';
 import type { CalendarEvent } from '../../api/types';
 import { CalendarAccountChangedError, searchCalendarEvents, useCalendarStore } from '../calendar-store';

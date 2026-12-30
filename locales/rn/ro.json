@@ -213,6 +213,10 @@
       "created_on": "Creat la {date}",
       "duplicate_failed": "Duplicarea a eșuat",
       "duplicate_no_book": "Nu se poate duplica fără o agendă.",
+      "gender_animate": "Animat",
+      "gender_common": "Comun",
+      "gender_inanimate": "Inanimat",
+      "gender_neuter": "Neutru",
       "no_address_book": "Nicio agendă",
       "not_found": "Contactul nu a fost găsit",
       "open_dialer_failed": "Aplicația de apelare nu poate fi deschisă",
@@ -384,6 +388,7 @@
     "save_draft": "Salvați ciorna",
     "save_failed_no_drafts": "Nu există un folder Ciorne în care să fie salvată această ciornă.",
     "save_failed_no_identity": "Identitățile dvs. de expeditor nu au putut fi încărcate, așa că această ciornă nu poate fi salvată. Verificați conexiunea sau copiați textul înainte de a închide.",
+    "save_without_failed_files": "Ciorna este salvată fără fișierele care nu au putut fi încărcate.",
     "schedule_custom": "Alegeți data și ora…",
     "schedule_in_1h": "Peste 1 oră",
     "schedule_in_3h": "Peste 3 ore",
@@ -426,6 +431,11 @@
     "secure_missing_keys": "Nu există cheie pentru {recipients}. Importați una din Setări → Criptare.",
     "secure_no_key": "Pe acest dispozitiv nu există nicio cheie pentru {email}. Importați una din Setări → Criptare.",
     "secure_offline": "Mesajele semnate sau criptate nu pot aștepta în Căsuța de ieșire. Trimiteți mesajul când sunteți online.",
+    "bcc_not_sent": "Netrimis către acești destinatari Bcc: {recipients}",
+    "bcc_unconfirmed": "Neconfirmat pentru acești destinatari Bcc, care poate au deja mesajul: {recipients}",
+    "bcc_not_cancelled": "Acești destinatari Bcc primesc totuși mesajul: {recipients}",
+    "draft_encrypted_note": "Ciornă criptată. Deschideți-o în Bulwark cu cheia deblocată.",
+    "readable_draft_left": "O versiune anterioară a acestei ciorne este încă în Ciorne, necriptată. Ștergeți-o de acolo.",
     "secure_unlock_reason": "Cheia dvs. semnează acest mesaj.",
     "send_unconfirmed_body": "Serverul nu a confirmat trimiterea. Verificați folderul Trimise înainte de a trimite din nou. Ciorna dvs. a fost păstrată.",
     "send_unconfirmed_title": "Trimitere neconfirmată",
@@ -1068,7 +1078,8 @@
         "description_synced_mobile": "Conținutul extern se încarcă întotdeauna pentru expeditorii din această listă. {count, plural, one {# expeditor sincronizat} few {# expeditori sincronizați} other {# de expeditori sincronizați}} prin agenda dvs.",
         "sync_add_failed": "Nu s-a putut sincroniza cu agenda",
         "sync_remove_failed": "Nu s-a putut elimina din agendă",
-        "synced_badge": "Sincronizat prin agendă"
+        "synced_badge": "Sincronizat prin agendă",
+        "undo_other_account": "Acest expeditor era în agenda altui cont. Reveniți la acel cont pentru a-l adăuga din nou."
       },
       "disable_threading": {
         "description": "Afișați e-mailurile ca mesaje individuale, în loc să le grupați pe conversații",
@@ -1280,6 +1291,7 @@
       "nothing_cached": "Nimic în cache încă",
       "queued_changes": "{count, plural, one {# modificare așteaptă} few {# modificări așteaptă} other {# de modificări așteaptă}} sincronizarea",
       "scanning": "Se scanează e-mailurile recente…",
+      "show_banner": "Afișați bannerul de sincronizare offline",
       "sync_now": "Sincronizați acum",
       "syncing": "Se sincronizează…",
       "title": "E-mailuri offline",
@@ -1373,6 +1385,7 @@
         "disable_hint": "Introduceți parola pentru a dezactiva autentificarea în doi pași.",
         "enable_error": "Nu s-a putut activa autentificarea în doi pași.",
         "enabled_message": "La următoarea autentificare vi se va cere un cod.",
+        "enabled_sign_in_again": "Autentificați-vă din nou cu parola și un cod din aplicația de autentificare.",
         "enabled_title": "Autentificarea în doi pași este activată",
         "enrol_hint": "Adăugați acest secret în aplicația de autentificare, apoi introduceți codul de 6 cifre pentru confirmare.",
         "inactive": "Inactivă",
@@ -1701,15 +1714,24 @@
       "invalid_reason": "Semnătură nevalidă ({kind}): {reason}",
       "locked": "Criptat ({kind}). Deblocați cheia pentru a-l citi.",
       "no_key": "Criptat ({kind}) pentru o cheie care nu se află pe acest dispozitiv.",
+      "not_downloaded": "Mesajul nu a putut fi descărcat, așa că criptarea și semnătura lui nu au fost verificate.",
       "self_signed": "Certificatul este autosemnat, nu este emis de o autoritate cunoscută.",
       "signed": "Semnătură validă ({kind})",
       "signed_by": "Semnătură validă ({kind}) de la {signer}",
       "signer_mismatch": "Semnatarul nu este expeditorul afișat în câmpul „De la”.",
+      "too_large": "Mesajul depășește {size}, așa că aplicația nu îl decriptează și nu îi verifică semnătura.",
       "unknown_key": "Semnat ({kind}) cu o cheie pe care nu ați importat-o.",
       "unsupported": "Criptat cu {algorithm}, pe care aplicația nu îl poate decripta.",
       "key_offered": "Mesajul conține o cheie publică pentru {email}. Amprentă: {fingerprint}",
       "save_key": "Salvează cheia pentru {email}",
-      "save_key_failed": "Cheia nu a putut fi salvată"
+      "save_key_failed": "Cheia nu a putut fi salvată",
+      "signer_unverified": "Semnătura corespunde, semnatar neverificat",
+      "trust_title": "Ai încredere în acest certificat?",
+      "trust_message": "Mesajele semnate cu acest certificat vor apărea ca verificate când vin de la {emails}. Aplicația îl folosește și pentru a cripta mesajele către aceste adrese. Compară mai întâi amprenta cu expeditorul.\n\nSHA-256: {fingerprint}",
+      "trust": "Am încredere",
+      "signer_unnamed": "Cheia sau certificatul semnatarului nu are o adresă de e-mail, așa că nu poate fi asociat cu expeditorul afișat la „De la”.",
+      "partly_signed": "Doar o parte din acest mesaj este semnată; semnătura nu acoperă întregul mesaj",
+      "cert_expired": "Certificatul a expirat după primirea mesajului."
     },
     "check_description": "Rulează pe acest dispozitiv toți algoritmii folosiți de PGP și S/MIME.",
     "check_run": "Rulați verificarea",
@@ -1765,7 +1787,9 @@
     "wrong_passphrase": "Fraza de acces nu este corectă."
   },
   "notifications": {
-    "vacation_filters_off": "Setările de absență au fost salvate, dar filtrele dvs. sunt dezactivate. Salvați din nou pentru a le reactiva."
+    "none_in_spam": "Nicio modificare: niciunul dintre aceste mesaje nu se află în Spam.",
+    "vacation_filters_off": "Setările de absență au fost salvate, dar filtrele dvs. sunt dezactivate. Salvați din nou pentru a le reactiva.",
+    "view_moved": "Nicio modificare: între timp a fost deschis alt dosar."
   },
   "offlineWipe": {
     "hidden_until_sign_in": "Serverul nu mai acceptă autentificarea salvată pentru {account}. E-mailurile acestui cont rămân ascunse pe acest dispozitiv până când vă autentificați din nou."

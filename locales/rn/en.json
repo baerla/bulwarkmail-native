@@ -251,6 +251,10 @@
       "created_on": "Created {date}",
       "duplicate_failed": "Duplicate failed",
       "duplicate_no_book": "Cannot duplicate without an address book.",
+      "gender_animate": "Animate",
+      "gender_common": "Common",
+      "gender_inanimate": "Inanimate",
+      "gender_neuter": "Neuter",
       "no_address_book": "No address book",
       "not_found": "Contact not found",
       "open_dialer_failed": "Cannot open dialer",
@@ -458,6 +462,7 @@
     "save_draft": "Save draft",
     "save_failed_no_drafts": "There is no Drafts folder to save this draft to.",
     "save_failed_no_identity": "Your sender identities could not be loaded, so this draft cannot be saved. Check your connection, or copy your text before closing.",
+    "save_without_failed_files": "The draft is saved without the files that could not be uploaded.",
     "schedule_custom": "Pick date & time…",
     "schedule_in_1h": "In 1 hour",
     "schedule_in_3h": "In 3 hours",
@@ -479,6 +484,11 @@
     "secure_missing_keys": "No key for {recipients}. Import one under Settings → Encryption.",
     "secure_no_key": "There is no key for {email} on this device. Import one under Settings → Encryption.",
     "secure_offline": "Signed or encrypted messages can't wait in the Outbox. Send it when you are online.",
+    "bcc_not_sent": "Not sent to these Bcc recipients: {recipients}",
+    "bcc_unconfirmed": "Not confirmed for these Bcc recipients, who may have the message already: {recipients}",
+    "bcc_not_cancelled": "These Bcc recipients get the message all the same: {recipients}",
+    "draft_encrypted_note": "Encrypted draft. Open it in Bulwark with your key unlocked.",
+    "readable_draft_left": "An earlier version of this draft is still in Drafts, not encrypted. Delete it there.",
     "secure_unlock_reason": "Your key signs this message.",
     "send_confirm": {
       "message": "It goes to {count, plural, one {# recipient} other {# recipients}}.",
@@ -757,6 +767,7 @@
   "encryption": {
     "armored_key": "Armored key",
     "banner": {
+      "cert_expired": "The certificate has expired since the message arrived.",
       "checking": "Checking encryption and signature…",
       "decrypted": "Decrypted ({kind})",
       "failed": "Could not decrypt: {reason}",
@@ -765,12 +776,20 @@
       "key_offered": "The message contains a public key for {email}. Fingerprint: {fingerprint}",
       "locked": "Encrypted ({kind}). Unlock your key to read it.",
       "no_key": "Encrypted ({kind}) to a key that is not on this device.",
+      "not_downloaded": "The message could not be downloaded, so its encryption and signature were not checked.",
+      "partly_signed": "Part of this message is signed; the signature does not cover the whole message",
       "save_key": "Save key for {email}",
       "save_key_failed": "Could not save the key",
       "self_signed": "The certificate is self-signed, not issued by a known authority.",
       "signed": "Valid signature ({kind})",
       "signed_by": "Valid signature ({kind}) from {signer}",
       "signer_mismatch": "The signer is not the sender shown in From.",
+      "signer_unnamed": "The signer’s key or certificate has no email address, so it can’t be matched to the sender shown in From.",
+      "signer_unverified": "Signature matches, signer not verified",
+      "too_large": "The message is over {size}, so the app does not decrypt it or check its signature.",
+      "trust": "Trust",
+      "trust_message": "Messages signed with this certificate will show as verified when they come from {emails}. The app also encrypts mail to these addresses with it. Compare the fingerprint with the sender first.\n\nSHA-256: {fingerprint}",
+      "trust_title": "Trust this certificate?",
       "unknown_key": "Signed ({kind}) with a key you have not imported.",
       "unsupported": "Encrypted with {algorithm}, which the app cannot decrypt."
     },
@@ -1051,10 +1070,12 @@
     "archive_own_copies": "{count, plural, one {Not archived: you sent this message, so it stays in Sent.} other {Not archived: you sent these messages, so they stay in Sent.}}",
     "emails_marked_read": "{count, plural, one {# email marked as read} other {# emails marked as read}}",
     "emails_marked_unread": "{count, plural, one {# email marked as unread} other {# emails marked as unread}}",
+    "none_in_spam": "Not changed: none of these messages is in Spam.",
     "row_only_drafts": "{count, plural, one {Not changed: this is a draft. Open Drafts to change it.} other {Not changed: these are drafts. Open Drafts to change them.}}",
     "spam_own_copies": "{count, plural, one {Not reported as spam: you sent this message.} other {Not reported as spam: you sent these messages.}}",
     "tag_removed_count": "{count, plural, one {Tag removed from # email} other {Tag removed from # emails}}",
-    "vacation_filters_off": "Out of office settings saved, but your filters are switched off. Save again to turn them back on."
+    "vacation_filters_off": "Out of office settings saved, but your filters are switched off. Save again to turn them back on.",
+    "view_moved": "Not changed: another folder was opened in the meantime."
   },
   "offline": {
     "banner": "You are offline",
@@ -1483,7 +1504,8 @@
         "description_synced_mobile": "External content always loads for senders on this list. {count} synced via your address book.",
         "sync_add_failed": "Could not sync to address book",
         "sync_remove_failed": "Could not remove from address book",
-        "synced_badge": "Synced via address book"
+        "synced_badge": "Synced via address book",
+        "undo_other_account": "This sender was in the address book of another account. Switch back to that account to add it again."
       }
     },
     "experimental": {
@@ -1718,6 +1740,7 @@
       "nothing_cached": "Nothing cached yet",
       "queued_changes": "{count, plural, one {# change} other {# changes}} waiting to sync",
       "scanning": "Scanning recent mail…",
+      "show_banner": "Show offline sync banner",
       "sync_now": "Sync now",
       "synced": "Synced {when}",
       "syncing": "Syncing…",
@@ -1845,6 +1868,7 @@
         "disable_hint_code": "Enter your password and a code from your authenticator app to turn off two-factor authentication.",
         "enable_error": "Failed to enable two-factor authentication.",
         "enabled_message": "You will be asked for a code at next sign-in.",
+        "enabled_sign_in_again": "Sign in again with your password and a code from your authenticator app.",
         "enabled_title": "Two-factor enabled",
         "enrol_hint": "Add this secret to your authenticator app, then enter the 6-digit code to confirm.",
         "inactive": "Inactive",

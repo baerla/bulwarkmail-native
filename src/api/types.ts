@@ -456,11 +456,19 @@ export interface Participant {
   calendarAddress?: string;
   kind?: string;
   roles?: Record<string, boolean>;
+  /** Stalwart 1.4 on: `required`, `optional`, `chair` or `informational`. Read `roles` instead (readParticipantRoles). */
+  role?: string | null;
+  /** Stalwart 1.4 on: the server's mark for an owner of the event. Read `roles.owner` instead (readParticipantRoles). */
+  isOwner?: boolean;
+  /** The delegate who organizes or answers for this person. */
+  sentBy?: string;
   participationStatus?: 'needs-action' | 'accepted' | 'declined' | 'tentative' | 'delegated' | string;
   participationComment?: string;
   // 'server' asks Stalwart to deliver the iTIP messages for this participant.
   scheduleAgent?: 'server' | 'client' | 'none' | string;
   scheduleStatus?: string[];
+  scheduleUpdated?: string;
+  scheduleSequence?: number;
   expectReply?: boolean;
   description?: string;
 }
@@ -573,6 +581,8 @@ export interface CalendarEvent {
   priority?: number;
   percentComplete?: number;
   color?: string;
+  keywords?: Record<string, boolean>;
+  categories?: Record<string, boolean>;
   // Client-only: account the event/occurrence belongs to (for shared/virtual).
   localAccountId?: string;
   // Client-only: JMAP account the event was fetched from. Absent for the

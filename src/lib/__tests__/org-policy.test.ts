@@ -135,6 +135,7 @@ describe('settingsRulesFromPolicy', () => {
     const themed = settingsRulesFromPolicy(policy({ themePolicy: { defaultThemeId: 'builtin-qui', disabledBuiltinThemes: ['builtin-nord', 'builtin-unknown'] } }), opts);
     expect(themed.defaults.activeThemeId).toBe('builtin-qui');
     expect(themed.blocked.activeThemeId).toEqual(['builtin-nord']);
+    expect(settingsRulesFromPolicy(policy({ themePolicy: { disabledThemes: ['nord', 'corp'] } }), opts).blocked.activeThemeId).toEqual(['builtin-nord']);
     expect(settingsRulesFromPolicy(policy({ forceEnabledThemes: ['webmail-zip', 'builtin-nord'] }), opts).locks.activeThemeId).toBe('builtin-nord');
     expect(settingsRulesFromPolicy(policy({ features: { themesEnabled: false } }), opts).locks.activeThemeId).toBeNull();
   });
@@ -157,6 +158,13 @@ describe('policySettingsPatch', () => {
     const rules = settingsRulesFromPolicy(policy({ restrictions: { density: { locked: true, value: 'compact' } } }), opts);
     expect(policySettingsPatch({ ...state, density: 'comfortable' }, rules, ctx(['density']))).toEqual({ density: 'compact' });
     expect(isLockedSetting(rules, 'density')).toBe(true);
+  });
+
+  it('keeps a setting locked without a value as it is', () => {
+    const rules = settingsRulesFromPolicy(policy({ restrictions: { density: { locked: true }, fontSize: { locked: true } } }), opts);
+    expect(isLockedSetting(rules, 'density')).toBe(true);
+    expect(isLockedSetting(rules, 'fontSize')).toBe(false);
+    expect(policySettingsPatch({ ...state, density: 'comfortable' }, rules, ctx(['density']))).toEqual({});
   });
 
   it('treats a lock on a reading aid as a default the user may change', () => {
