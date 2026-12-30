@@ -28,7 +28,8 @@ vi.mock('expo-file-system', () => {
     get size() { return files.get(this.uri) ?? 0; }
     create() { files.set(this.uri, 0); }
     delete() { files.delete(this.uri); }
-    write(b: Uint8Array) { files.set(this.uri, b.length); }
+    writeSync(b: Uint8Array) { files.set(this.uri, b.length); }
+    write(b: Uint8Array) { this.writeSync(b); }
     open() {
       return { writeBytes: (b: Uint8Array) => files.set(this.uri, this.size + b.length), close: () => undefined };
     }

@@ -917,7 +917,7 @@ export default function UnifiedInboxScreen({ navigation, role = 'inbox', view, w
             <Pressable style={styles.retryMore} onPress={() => { void loadMore(true); }} accessibilityRole="button">
               <Text style={styles.retryMoreText}>{t('common.retry', 'Retry')}</Text>
             </Pressable>
-          ) : null}
+          ) : undefined}
           contentContainerStyle={styles.listContent}
           {...rowHoverListProps}
         />

@@ -55,6 +55,13 @@ After each sync, append the conflicting files and the rule used to the log below
 - 2026-12-11: 49 upstream commits merged. Conflicts: `locales/pt/common.json` (took upstream), `src/lib/session-recovery.ts` (took upstream's backoff retry; fork only had a loosened `AppState` type, upstream's uses `AppStateStatus`). Typecheck/tests not yet run: `npm install` was blocked by the git-dependency setting.
 - 2026-12-23: upstream 0.1.100 merged. Conflicts: `package.json`/lockfile (newer version per dependency; upstream's `@react-navigation/*` was newer; `expo-print` added at its SDK 58 version), `licences.json` (regenerated with `scripts/generate-licences.mjs`), `App.tsx`, `EmailBodyView.tsx`, `linking.ts`, `account-store.ts`, `widgets/sync.ts`, `catalog.json`, `proguard-rules.pro`, `AndroidManifest.xml` (both sides), `AccountSecuritySettings.tsx`, `settings-store.ts`, `settings-search.ts` (took app lock, left out block screenshots), `locales/rn/en.json` (took upstream), `e2e-ios.yml`/`release-ios.yml` (stay deleted).
 
+- 2026-12-30: upstream 0.1.104 merged. Conflicts: `calendar-store.ts` (kept the fork's per-account storage in `lib/calendar-visibility`, dropped upstream's v1 map and its tests), `widgets/build.ts`/`render.tsx` (kept multi-account widgets, ported upstream's display time zone and account-switch guard), `email-export.ts` (upstream, with `copySync`), `UnifiedInboxScreen.tsx`, `AccountSecuritySettings.tsx` (upstream), workflows (upstream's pinned actions and no release caches, Node 22; new `play-bundle` job taken), `confirm-link.yaml` (upstream timeouts, fork app name).
+
+### Rules added 2026-12-30
+- Hidden calendars: upstream stores them as a map under `webmail:calendar:hidden:v1`; the fork uses `lib/calendar-visibility` (v2), which the widgets read. Keep the fork's.
+- Workflows must pass `scripts/check-action-pins.mjs`: take upstream's commit-pinned `uses:` lines.
+- New upstream tests may mock `expo-file-system` without `writeSync`/`copySync`; add them to the mock.
+
 ### Rules added 2026-12-23
 - "Block screenshots" (`expo-screen-capture`, `screen-privacy.ts`, `screen_privacy` keys) is removed on purpose: it crashed startup on Android 14+. Drop it again when upstream brings it back.
 - Run `npm run widgets:sync` after the merge: upstream's manifest has a literal package name in `WIDGET_CLICK`, the fork uses `${applicationId}`.

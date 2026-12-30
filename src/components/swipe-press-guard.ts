@@ -1,6 +1,8 @@
 import type { GestureResponderEvent } from 'react-native';
 import { decidePanActivation, type OpenSide, type SwipeConfig } from './swipe-gesture';
 
+type TouchId = GestureResponderEvent['nativeEvent']['changedTouches'][number]['identifier'];
+
 /**
  * Keeps a swipe from also pressing the row under it.
  *
@@ -12,7 +14,7 @@ import { decidePanActivation, type OpenSide, type SwipeConfig } from './swipe-ge
  * JS merged into one, where the rule no longer sees the sideways start.
  */
 export function createSwipePressGuard(getConfig: () => SwipeConfig, getOpenSide: () => OpenSide) {
-  let down: { id: string; x: number; y: number } | null = null;
+  let down: { id: TouchId; x: number; y: number } | null = null;
   let claimed = false;
   return {
     /** The pan has claimed the current touch. */
