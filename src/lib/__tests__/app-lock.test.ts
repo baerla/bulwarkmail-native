@@ -94,7 +94,9 @@ describe('app lock (#203)', () => {
       authenticate: () => new Promise<boolean>((resolve) => { finishAuth = resolve; }),
     };
     const pending = authenticateDevice('Unlock', 'Confirm');
-    expect(isLeavingApp('background')).toBe(false);
+    // Also with the prompt open: one that never settles must not stop the lock.
+    expect(isLeavingApp('background')).toBe(true);
+    expect(isLeavingApp('inactive')).toBe(false);
     finishAuth(true);
     await pending;
     const now = Date.now();

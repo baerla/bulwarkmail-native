@@ -13,6 +13,8 @@ interface BulwarkAppLockNative {
   initialAppLockEnabled?: boolean;
   isAvailable(): Promise<AppLockAvailability>;
   isEnabled?(): Promise<boolean>;
+  guardWindows?(enabled: boolean, color: string): void;
+  revealWindows?(): void;
   authenticate(title: string, subtitle: string): Promise<boolean>;
   setAppLockEnabled(enabled: boolean): Promise<void>;
 }
@@ -68,18 +70,24 @@ export function isDeviceAuthInProgress(now = Date.now()): boolean {
   return activeAuthCount > 0 || (lastAuthEndedAt > 0 && now - lastAuthEndedAt < AUTH_DISMISS_GRACE_MS);
 }
 
-/** Whether a device credential prompt is open right now. */
-export function isDevicePromptOpen(): boolean {
-  return activeAuthCount > 0;
+/**
+ * Forget prompts that can't answer any more: the screen they were on is gone,
+ * and Android never settles their promise.
+ */
+export function forgetDevicePrompts(): void {
+  activeAuthCount = 0;
+  lastAuthEndedAt = 0;
 }
 
 /**
- * Whether an app state change means the user leaves the app. An open prompt
- * takes the app out of the foreground itself, and iOS can still report
- * 'inactive' while the prompt closes; 'background' after that is the user.
+ * Whether an app state change means the user may be leaving the app.
+ * 'background' always counts, also with a prompt open: a prompt that never
+ * settles would otherwise keep the app from locking again, and a successful
+ * unlock clears what was recorded. 'inactive' is what a prompt itself causes
+ * on iOS, also while it closes.
  */
 export function isLeavingApp(next: string, now = Date.now()): boolean {
-  if (next === 'active' || isDevicePromptOpen()) return false;
+  if (next === 'active') return false;
   return next === 'background' || !isDeviceAuthInProgress(now);
 }
 
@@ -150,6 +158,19 @@ export function resetAppLockStateForTest(): void {
   lockEnabled = null;
   lockedNow = null;
   lockListeners.clear();
+}
+
+/**
+ * Android: what MainActivity does with its windows while the app is away
+ * (AppLockWindowGuard). With the lock `enabled` they are covered when they stop,
+ * until revealWindows, and the switcher gets no snapshot.
+ */
+export function guardWindows(enabled: boolean, color: string): void {
+  nativeModule()?.guardWindows?.(enabled, color);
+}
+
+export function revealWindows(): void {
+  nativeModule()?.revealWindows?.();
 }
 
 /** Keep the native lock flag in sync so Android redacts lock-screen mail notifications. */

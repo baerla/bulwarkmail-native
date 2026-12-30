@@ -1,14 +1,16 @@
 import React from 'react';
-import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
+import { AppState, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { Lock } from './icons';
 import Button from './Button';
 import { MODAL_ORIENTATIONS } from '../lib/modal-orientations';
 import {
   authenticateDevice,
+  forgetDevicePrompts,
   getInitialAppLockEnabled,
+  guardWindows,
   isDeviceAuthInProgress,
-  isDevicePromptOpen,
   isLeavingApp,
+  revealWindows,
   setAppLockState,
   shouldLockAfterBackground,
   syncNativeAppLockEnabled,
@@ -62,6 +64,7 @@ export function AppLockGate() {
       if (ok) {
         backgroundedAtRef.current = null;
         setLocked(false);
+        revealWindows();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('settings.security.app_lock.failed', 'Could not verify your device credentials.'));
@@ -70,6 +73,19 @@ export function AppLockGate() {
       setUnlocking(false);
     }
   }, [t, setLocked]);
+
+  // A gate that goes away takes its screen, and any prompt on it, with it.
+  // The window guard stays as it is: the gate that replaces this one may have
+  // set it already, and switching it off here would leave that one unguarded.
+  React.useEffect(() => forgetDevicePrompts, []);
+
+  // Android covers the windows natively while the app is away: a Modal set
+  // from here comes too late for the way back (see AppLockWindowGuard).
+  React.useEffect(() => {
+    if (!hydrated) return;
+    guardWindows(appLockEnabled, c.background);
+    if (!appLockEnabled) revealWindows();
+  }, [hydrated, appLockEnabled, c.background]);
 
   React.useEffect(() => {
     if (!hydrated) return;
@@ -96,15 +112,16 @@ export function AppLockGate() {
       const prev = appStateRef.current;
       appStateRef.current = next;
       if (next !== 'active') {
-        if (!authenticatingRef.current && isLeavingApp(next)) {
+        if (isLeavingApp(next)) {
           if (backgroundedAtRef.current === null) backgroundedAtRef.current = Date.now();
-          setPrivacyCover(true);
+          // Android has its native cover.
+          if (Platform.OS !== 'android') setPrivacyCover(true);
         }
         return;
       }
       if (prev !== 'active') {
         setPrivacyCover(false);
-        if (authenticatingRef.current || isDevicePromptOpen()) return;
+        if (authenticatingRef.current) return;
         // Still locked: the prompt was just dismissed, so it isn't opened again at once.
         if (lockedRef.current && isDeviceAuthInProgress()) return;
         const mustLock = shouldLockAfterBackground(appLockEnabled, appLockGraceSeconds, backgroundedAtRef.current, Date.now());
@@ -113,6 +130,7 @@ export function AppLockGate() {
           void promptUnlock();
         } else {
           backgroundedAtRef.current = null;
+          if (!lockedRef.current) revealWindows();
         }
       }
     });
@@ -130,7 +148,8 @@ export function AppLockGate() {
       supportedOrientations={MODAL_ORIENTATIONS}
       onRequestClose={() => undefined}
     >
-      <View style={styles.screen} testID="app-lock-gate">
+      {/* AppLockWindowGuard.kt finds this window by the nativeID and leaves it uncovered. */}
+      <View style={styles.screen} testID="app-lock-gate" nativeID="app-lock-gate" collapsable={false}>
         {locked && (
           <View style={styles.content}>
             <Lock size={32} color={c.text} />

@@ -2,6 +2,7 @@ package com.anonymous.bulwarkmobile
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.graphics.Color
 import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -113,6 +114,23 @@ class BulwarkAppLockModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun isEnabled(promise: Promise) {
         promise.resolve(isAppLockEnabled(reactApplicationContext))
+    }
+
+    @ReactMethod
+    fun guardWindows(enabled: Boolean, color: String) {
+        UiThreadUtil.runOnUiThread {
+            val coverColor = runCatching { Color.parseColor(color) }.getOrDefault(Color.BLACK)
+            AppLockWindowGuard.update(
+                reactApplicationContext.getCurrentActivity() as? MainActivity,
+                enabled,
+                coverColor,
+            )
+        }
+    }
+
+    @ReactMethod
+    fun revealWindows() {
+        UiThreadUtil.runOnUiThread { AppLockWindowGuard.reveal() }
     }
 
     @ReactMethod

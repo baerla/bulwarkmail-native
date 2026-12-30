@@ -30,11 +30,20 @@ class MainActivity : ReactActivity() {
   override fun onResume() {
     super.onResume()
     isInForeground = true
+    AppLockWindowGuard.applySecure(this)
   }
 
   override fun onPause() {
     isInForeground = false
+    AppLockWindowGuard.applySecure(this)
     super.onPause()
+  }
+
+  // Not in onPause: a permission dialog or the unlock prompt only pauses, and
+  // the app stays in view behind it.
+  override fun onStop() {
+    AppLockWindowGuard.cover(this)
+    super.onStop()
   }
 
   override fun onNewIntent(intent: Intent) {
